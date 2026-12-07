@@ -200,3 +200,133 @@ def test_authenticated_download_does_not_log_key(monkeypatch, tmp_path, caplog):
     ))
     assert 'secret-test-key' not in caplog.text
     assert 'Successfully downloaded' in caplog.text
+
+
+def test_resolve_and_get_commands(monkeypatch, capsys):
+    requests = []
+
+    def fetch(url, **kwargs):
+        requests.append(url)
+        return SimpleNamespace(json=lambda: {
+            'results': [{'id': 'https://openalex.org/A1', 'display_name': 'Ada Lovelace', 'works_count': 10}],
+            'id': 'https://openalex.org/W2741809807',
+        })
+
+    monkeypatch.setattr(openalex._API_CLIENT, 'fetch', fetch)
+
+    openalex.main(['openalex', 'resolve', 'authors', 'Ada', '--per-page', '200'])
+    resolve_out = json.loads(capsys.readouterr().out)
+    assert resolve_out == [{'id': 'https://openalex.org/A1', 'display_name': 'Ada Lovelace', 'hint': 10}]
+    assert parse_qs(urlsplit(requests[0]).query)['per_page'] == ['100']
+
+    openalex.main(['openalex', 'get', 'works', 'W2741809807', '--select', 'id,title'])
+    get_out = json.loads(capsys.readouterr().out)
+    assert get_out['id'] == 'https://openalex.org/W2741809807'
+    assert urlsplit(requests[1]).path == '/works/W2741809807'
+    assert parse_qs(urlsplit(requests[1]).query)['select'] == ['id,title']
+
+    assert openalex._is_valid_entity_id('W2741809807')
+    assert openalex._is_valid_entity_id('https://openalex.org/W2741809807')
+    assert openalex._is_valid_entity_id('https://doi.org/10.1234/abc')
+    assert not openalex._is_valid_entity_id('bad-id')
+
+    with pytest.raises(SystemExit) as err:
+        openalex.main(['openalex', 'get', 'works', 'bad-id'])
+    assert err.value.code == 1
+
+
+def test_rate_limit_command(monkeypatch, capsys):
+    def fetch(url, **kwargs):
+        return SimpleNamespace(
+            json=lambda: {'meta': {'notice': 'ok'}},
+            headers={
+                'X-RateLimit-Limit': '100',
+                'X-RateLimit-Remaining': '99',
+                'X-RateLimit-Reset': '60',
+                'X-RateLimit-Limit-USD': '1.00',
+                'X-RateLimit-Remaining-USD': '0.95',
+            },
+        )
+
+    monkeypatch.setattr(openalex._API_CLIENT, 'fetch', fetch)
+    openalex.main(['openalex', '--api-key', 'k', 'rate-limit'])
+    out = json.loads(capsys.readouterr().out)
+    assert out == {
+        'rate_limits': {
+            'authenticated': True,
+            'x-ratelimit-limit': '100',
+            'x-ratelimit-remaining': '99',
+            'x-ratelimit-reset': '60',
+            'x-ratelimit-limit-usd': '1.00',
+            'x-ratelimit-remaining-usd': '0.95',
+            'notice': 'ok',
+        }
+    }
+
+
+def test_filter_sample_sort_and_group_by(monkeypatch, capsys, caplog):
+    requests = []
+
+    def fetch(url, **kwargs):
+        requests.append(url)
+        return SimpleNamespace(json=lambda: {'results': []})
+
+    monkeypatch.setattr(openalex._API_CLIENT, 'fetch', fetch)
+
+    openalex.main([
+        'openalex', 'filter', 'works',
+        '--sample', '5', '--seed', '42', '--sort', 'cited_by_count:desc',
+    ])
+    capsys.readouterr()
+    assert '--sort is ignored when --sample is used' in caplog.text
+    params_sample = parse_qs(urlsplit(requests[0]).query)
+    assert params_sample['sample'] == ['5']
+    assert params_sample['seed'] == ['42']
+    assert 'sort' not in params_sample
+    assert 'per_page' not in params_sample
+    assert 'page' not in params_sample
+
+    openalex.main(['openalex', 'filter', 'works', '--group-by', 'publication_year'])
+    capsys.readouterr()
+    params_group = parse_qs(urlsplit(requests[1]).query)
+    assert params_group['group_by'] == ['publication_year']
+    assert 'per_page' not in params_group
+    assert 'page' not in params_group
+
+
+def test_transient_retry_succeeds_and_exhausts(monkeypatch):
+    monkeypatch.setattr(openalex._API_CLIENT, 'wait', lambda **kwargs: None)
+    monkeypatch.setattr(openalex, '_retry_delay_secs', lambda attempt: 0.0)
+
+    attempts = []
+
+    def fetch_recover(url, **kwargs):
+        attempts.append(url)
+        if len(attempts) == 1:
+            raise openalex.http_client.HttpError('Service Unavailable', status_code=503)
+        return SimpleNamespace(json=lambda: {'ok': True})
+
+    monkeypatch.setattr(openalex._API_CLIENT, 'fetch', fetch_recover)
+    assert openalex.fetch_with_retry(openalex.BASE_URL + '/works', {}, max_retries=2) == {'ok': True}
+    assert len(attempts) == 2
+
+    exhaust_attempts = []
+
+    def fetch_fail(url, **kwargs):
+        exhaust_attempts.append(url)
+        raise openalex.http_client.HttpError('Service Unavailable', status_code=503)
+
+    monkeypatch.setattr(openalex._API_CLIENT, 'fetch', fetch_fail)
+    with pytest.raises(SystemExit) as err:
+        openalex.fetch_with_retry(openalex.BASE_URL + '/works', {}, max_retries=1)
+    assert err.value.code == 1
+    assert len(exhaust_attempts) == 2
+
+
+def test_download_pdf_rejects_non_w_id(tmp_path):
+    with pytest.raises(ValueError, match='W-number'):
+        openalex.handle_download_pdf(argparse.Namespace(
+            id='https://doi.org/10.1234/x',
+            output=str(tmp_path / 'out.pdf'),
+            api_key=None,
+        ))

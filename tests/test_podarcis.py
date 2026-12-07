@@ -790,3 +790,151 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, vault, monkeypatch
     )
     assert auto_proc.returncode == 0
     assert 'OK: 4 pages, 0 errors, 0 warnings' in auto_proc.stdout
+
+
+def test_extract_edge_cases_and_errors(tmp_path):
+    # Missing file, unsupported extension, and whitespace-only text
+    missing = tmp_path / 'missing.txt'
+    with pytest.raises(FileNotFoundError):
+        extract.extract_cmd(missing)
+
+    bad_ext = tmp_path / 'data.bin'
+    bad_ext.write_bytes(b'\x00\x01\x02')
+    with pytest.raises(ValueError, match='Unsupported file type'):
+        extract.extract_cmd(bad_ext)
+
+    empty_txt = tmp_path / 'empty.txt'
+    empty_txt.write_text('   \n\t\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='No text could be extracted'):
+        extract.extract_cmd(empty_txt)
+
+    proc = run_cli(str(missing), script=EXTRACT_SCRIPT)
+    assert proc.returncode == 1
+    assert 'FileNotFoundError' in proc.stderr
+
+    # TSV, MD, TXT and control-character stripping
+    tsv_path = tmp_path / 'data.tsv'
+    tsv_path.write_text('col1\tcol2\nv1\tv2\n', encoding='utf-8')
+    assert '| col1 | col2 |' in extract.extract_cmd(tsv_path)
+    assert '| v1 | v2 |' in extract.extract_cmd(tsv_path)
+
+    md_path = tmp_path / 'doc.md'
+    md_path.write_text('# Heading\n\nBody\x07text.\n', encoding='utf-8')
+    assert extract.extract_cmd(md_path) == '# Heading\n\nBodytext.'
+
+    txt_path = tmp_path / 'note.txt'
+    txt_path.write_text('Plain\x00 text.\n', encoding='utf-8')
+    assert extract.extract_cmd(txt_path) == 'Plain text.'
+
+    # CSV truncation at TABLE_ROWS (200)
+    big_csv = tmp_path / 'big.csv'
+    rows = ['id,val'] + [f'{i},v{i}' for i in range(1, 206)]
+    big_csv.write_text('\n'.join(rows) + '\n', encoding='utf-8')
+    big_md = extract.extract_cmd(big_csv)
+    assert '_First 200 of 205 data rows;' in big_md
+
+    # extract.table escapes '|', pads ragged rows, and skips blank rows
+    tbl = extract.table([['A|B', 'C'], ['', ''], ['1']])
+    assert tbl == '| A\\|B | C |\n| --- | --- |\n| 1 |  |'
+
+    # DOCX Title, List Bullet, and table
+    docx_path = tmp_path / 'rich.docx'
+    d = docx.Document()
+    d.add_paragraph('Doc Title', style='Title')
+    d.add_paragraph('First bullet', style='List Bullet')
+    t = d.add_table(rows=2, cols=2)
+    t.cell(0, 0).text = 'K'
+    t.cell(0, 1).text = 'V'
+    t.cell(1, 0).text = 'x'
+    t.cell(1, 1).text = 'y'
+    d.save(str(docx_path))
+    docx_md = extract.extract_cmd(docx_path)
+    assert '## Doc Title' in docx_md
+    assert '- First bullet' in docx_md
+    assert '| K | V |' in docx_md
+    assert '| x | y |' in docx_md
+
+    # PPTX table shape
+    pptx_path = tmp_path / 'table.pptx'
+    prs = pptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    shape = slide.shapes.add_table(2, 2, 0, 0, 1000, 1000)
+    shape.table.cell(0, 0).text = 'Col1'
+    shape.table.cell(0, 1).text = 'Col2'
+    shape.table.cell(1, 0).text = 'a'
+    shape.table.cell(1, 1).text = 'b'
+    prs.save(str(pptx_path))
+    pptx_md = extract.extract_cmd(pptx_path)
+    assert '| Col1 | Col2 |' in pptx_md
+    assert '| a | b |' in pptx_md
+
+
+def test_check_edge_cases_anchors_stale_and_index_json(vault):
+    (vault / 'has space.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Has Space\n'
+        'description: Target with space.\n'
+        '---\n\n'
+        'Back to [Alpha](./alpha.md).\n',
+        encoding='utf-8',
+    )
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        'stale_after: not-a-date\n'
+        '---\n\n'
+        'See [First](#notes), [Second](#notes-1), [Missing](#notes-2), '
+        'and [Space](./has%20space.md).\n\n'
+        '## Notes\n\nFirst.\n\n'
+        '## Notes\n\nSecond.\n',
+        encoding='utf-8',
+    )
+    (vault / 'index.md').write_text(
+        '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Has Space](./has%20space.md)\n',
+        encoding='utf-8',
+    )
+
+    report = podarcis.check_cmd(vault)
+    assert report['ok'] is False
+    assert [e['code'] for e in report['errors']] == ['broken_anchor']
+    assert '#notes-2' in report['errors'][0]['message']
+    assert [w['code'] for w in report['warnings']] == ['invalid_stale_after']
+
+    proc = run_cli('index', str(vault), '--json')
+    assert proc.returncode == 0
+    items = json.loads(proc.stdout)
+    paths = [i['path'] for i in items]
+    assert 'alpha.md' in paths
+    assert 'beta.md' in paths
+
+
+def test_setup_clone_nonempty_and_no_git(tmp_path):
+    reg = tmp_path / 'vaults.yaml'
+    no_git_v = tmp_path / 'NoGitVault'
+    res = podarcis.setup_cmd(no_git_v, reg, init_git=False)
+    assert res['mode'] == 'created'
+    assert (no_git_v / 'index.md').is_file()
+    assert (no_git_v / '.gitignore').is_file()
+    assert not (no_git_v / '.git').exists()
+
+    non_empty = tmp_path / 'NonEmpty'
+    non_empty.mkdir()
+    (non_empty / 'existing.txt').write_text('keep', encoding='utf-8')
+    with pytest.raises(FileExistsError):
+        podarcis.setup_cmd(non_empty, reg, clone_url=str(no_git_v))
+
+
+def test_status_non_git_and_unregistered(tmp_path, vault):
+    empty_reg = tmp_path / 'empty.yaml'
+    proc = run_cli('status', str(vault), '--registry', str(empty_reg))
+    assert proc.returncode == 0
+    assert 'git: none' in proc.stdout
+
+    proc_json = run_cli('status', str(vault), '--registry', str(empty_reg), '--json')
+    assert proc_json.returncode == 0
+    data = json.loads(proc_json.stdout)
+    assert data['name'] is None
+    assert data['git'] is None
