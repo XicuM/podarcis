@@ -42,11 +42,13 @@ uv run scripts/openalex_cli.py --help
 
 ## Design principles
 
-- **OKF-native (`references/vault.md`):** Non-reserved pages in `wiki/` use YAML frontmatter with `type`, `title`, and `description`; Markdown footnotes are the single source of truth for citations.
+- **OKF-native (`SKILL.md`):** Non-reserved pages in `wiki/` use YAML frontmatter with `type`, `title`, and `description`; Markdown footnotes are the single source of truth for citations.
 - **Ephemeral sources (`references/sources.md`):** Read papers and internal docs via MCP or `/tmp`, cite canonical URLs with `(locator, full-text|abstract-only|accessed YYYY-MM-DD)`, and keep raw binaries out of Git.
 - **Wikipedia-style coherence:** `WP:LEAD` scope contracts, `WP:SUMMARY` subtopic splitting, `WP:SYNTH` protection against unflagged cross-source leaps, and `podarcis.py check` warnings for orphans, dead ends, and disjoint citation clusters.
 
 ## Development
+
+Keep each script's adjacent `.lock` file beside it.
 
 ```bash
 uv run --no-project --with pytest \

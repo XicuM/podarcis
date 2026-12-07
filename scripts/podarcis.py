@@ -275,7 +275,7 @@ def check_cmd(
         meta, has_fm, body_start = read_front_matter(path)
         lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
         body_raw = lines[body_start if has_fm else 0:]
-        body = strip_fences([(body_start if has_fm else 0) + i + 1 for i in range(len(body_raw))] if False else body_raw)
+        body = strip_fences(body_raw)
         # Adjust line numbers to 1-based file line numbers.
         offset = body_start if has_fm else 0
         body_numbered = [(offset + ln, text) for ln, text in body]

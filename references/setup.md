@@ -5,12 +5,12 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 ## Protocol
 
 0. **Install the skill globally (skip if already installed):**
-   - If `~/.agents/skills/podarcis` does not exist, install it:
+   - Check whether Podarcis is already installed (e.g., `~/.agents/skills/podarcis-skill` or `~/.agents/skills/podarcis`). If not, install it:
      ```bash
      npx skills add XicuM/podarcis-skill -g
      ```
-     (Or `git clone https://github.com/XicuM/podarcis-skill.git ~/.agents/skills/podarcis`; symlink `~/.claude/skills/podarcis` if `~/.claude` exists.)
-   - Set `$podarcis_skill` to that installed directory and continue immediately.
+     (Or `git clone https://github.com/XicuM/podarcis-skill.git ~/.agents/skills/podarcis-skill`; symlink into `~/.claude/skills/` if `~/.claude` exists.)
+   - Use that installed directory as `<skill-dir>` and continue immediately.
 
 1. **Ask at most one question (skip if the user already gave a path or URL):**
    - *"Where should your vault live? Share a path (new or existing folder) or a Git URL to clone."*
@@ -18,7 +18,7 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 
 2. **Run one setup command:**
    ```bash
-   uv run "$podarcis_skill/scripts/podarcis.py" setup <path> [--clone <url>] [--name <slug>] [--description "<desc>"]
+   uv run "<skill-dir>/scripts/podarcis.py" setup <path> [--clone <url>] [--name <slug>] [--description "<desc>"]
    ```
    `setup` auto-detects the mode:
    - **`--clone <url>`:** Clones into `<path>` and registers it.
@@ -26,7 +26,7 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
    - **New or empty `<path>`:** Creates `wiki/index.md`, `.gitignore` (`files/`), initializes Git, and registers it.
 
 3. **Verify:**
-   - **New vault:** Run `uv run "$podarcis_skill/scripts/podarcis.py" check <name> --summary` (must show `"ok": true`).
+   - **New vault:** Run `uv run "<skill-dir>/scripts/podarcis.py" check <name> --summary` (must show `"ok": true`).
    - **Existing/cloned vault:** `setup` output is enough; optionally run `check <name> --summary` to report current health without blocking setup.
 
 ## Optional follow-ups
