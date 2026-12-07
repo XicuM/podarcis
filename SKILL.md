@@ -48,11 +48,13 @@ my-vault/                    # Any path on disk, registered in ~/.config/podarci
 ├── podarcis.yaml            # Optional per-vault overrides (max_lines, max_sections, max_pages_per_dir, search_mode, allowed_sources)
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only
+├── assets/                  # Optional, tracked: SVG/PNG/WebP figures referenced by pages
 ├── index.md                 # Reserved OKF bundle map (links to top-level concepts and <topic>/index.md)
 ├── log.md                   # Optional reserved OKF changelog
 ├── <concept>.md             # snake_case OKF concept pages
 └── <topic>/                 # Optional nested folders (recursive index.md)
     ├── index.md             # Required subfolder map (linked from parent index.md)
+    ├── assets/              # Optional co-located figures for this topic
     ├── <concept>.md         # snake_case OKF concept pages
     └── <subtopic>/          # Deeper nesting when <topic>/ exceeds max_pages_per_dir
         ├── index.md         # Required subfolder map (linked from <topic>/index.md)
@@ -98,6 +100,11 @@ Every factual claim belongs to an inline `[^id]` footnote with a matching `[^id]
 - **Internal docs (Google Drive, GitLab, Confluence):** Cite a canonical or commit-pinned URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations).
 - **Local unhosted/paywalled files:** Link relative to the page, e.g. `[PDF](./files/smith_2024.pdf) (p. 4, full-text)`.
 
+### Diagrams and images
+
+- **Diagrams (`mermaid`):** Prefer inline ` ```mermaid ` fenced blocks when a diagram can be expressed as nodes, edges, sequences, or states (plain text, Git-diffable, agent-editable). Introduce the diagram with a cited sentence (`[^id]`).
+- **Tracked images (`assets/`):** Commit binary or vector figures only when text or Mermaid cannot carry the information (plots, waveforms, screenshots, hardware photos). Store them in a co-located `assets/` folder (`./assets/<page>_<slug>.svg`, preferring SVG for vectors and compressed PNG/WebP for rasters), embed with descriptive alt text (`![Descriptive alt text](./assets/...)`), and attribute the source in the surrounding sentence or caption with a `[^id]` footnote. Never commit copyrighted figures from paywalled papers—summarize and cite the figure number instead. Keep `files/` strictly for untracked local source PDFs.
+
 ## Wiki style (Wikipedia rules)
 
 Maintain long-term coherence and high signal-to-noise across the vault with five rules:
@@ -110,11 +117,11 @@ Maintain long-term coherence and high signal-to-noise across the vault with five
 
 ## Validator checks (`podarcis.py check`)
 
-- **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`, `abstract_only_citation` (when `search_mode: academic`).
+- **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link` (relative links and image embeds), `broken_anchor`, `footnote_undefined`, `footnote_unused`, `abstract_only_citation` (when `search_mode: academic`).
 - **Warnings (exit code 0):**
   - Frontmatter, structure & config: `missing_index` (root or any nested folder with pages lacking `index.md`), `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`, `unknown_config_key` (unrecognized key in `podarcis.yaml` or `config.yaml`).
   - Citations: `footnote_no_link`, `paper_missing_coverage`, `uncited_paragraph` (prose `>= 25` words without a `[^id]` footnote or relative `.md` link, excluding lead-ins ending in `:`), `disallowed_source` (when `allowed_sources` is configured), `broken_url` (when `--check-urls` is passed).
-  - Page size & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `folder_too_crowded` (`--max-pages-per-dir 10`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `orphan_page` (concept page with no incoming links when ≥3 concept pages exist, or any subfolder `index.md` with no incoming links from outside its folder), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
+  - Page size, assets & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `folder_too_crowded` (`--max-pages-per-dir 10`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `image_missing_alt` (image embed without descriptive alt text), `orphan_asset` (unreferenced file in `assets/`), `orphan_page` (concept page with no incoming links when ≥3 concept pages exist, or any subfolder `index.md` with no incoming links from outside its folder), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
 
 ## Garden workflow
 
@@ -122,6 +129,6 @@ When asked to **garden** a vault:
 
 1. Run `uv run scripts/podarcis.py check "<vault>"` and `uv run scripts/podarcis.py index "<vault>"`.
 2. Fix all errors.
-3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; split `folder_too_crowded` folders into nested subfolders with their own `index.md` linked from the parent `index.md`; add a `missing_lead` opening paragraph; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_source` citations.
+3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; split `folder_too_crowded` folders into nested subfolders with their own `index.md` linked from the parent `index.md`; add a `missing_lead` opening paragraph; connect `orphan_page` and `dead_end_page` entries; remove `orphan_asset` files and fix `image_missing_alt` embeds; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_source` citations.
 4. Audit structure and prune redundancy (beyond validator warnings): review the `index.md` tree and pages to merge overlapping or stub concepts, delete obsolete or per-source dump pages, flatten sparse subfolders, deduplicate repeated explanations/tables into one canonical page + links, tighten verbose prose, and rename/reorganize folders whose taxonomy has drifted—updating all incoming links and `index.md` maps, then re-running `podarcis.py check`.
 5. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.

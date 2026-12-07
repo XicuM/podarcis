@@ -972,3 +972,88 @@ def test_academic_mode_forbids_abstract_only_citations(tmp_path):
     proc = run_cli('check', str(v), '--config', str(tmp_path / 'missing_cfg.yaml'))
     assert proc.returncode == 1
     assert 'abstract_only_citation' in proc.stdout
+
+
+def test_check_images_and_assets(vault):
+    (vault / 'assets').mkdir()
+    (vault / 'assets' / 'plot.svg').write_text('<svg/>', encoding='utf-8')
+    (vault / 'assets' / 'linked.png').write_bytes(b'png')
+    (vault / 'assets' / 'unused_root.png').write_bytes(b'png')
+    (vault / 'files').mkdir()
+    (vault / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
+    (vault / 'topic' / 'assets').mkdir(parents=True)
+    (vault / 'topic' / 'assets' / 'diagram.svg').write_text('<svg/>', encoding='utf-8')
+    (vault / 'topic' / 'assets' / 'unused_topic.png').write_bytes(b'png')
+
+    long_alt = ' '.join(['word'] * 26)
+    (vault / 'index.md').write_text(
+        '# Index\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
+        encoding='utf-8',
+    )
+    (vault / 'topic' / 'index.md').write_text(
+        '# Topic\n\n- [Gamma](./gamma.md)\n',
+        encoding='utf-8',
+    )
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Images and assets test.\n'
+        '---\n\n'
+        'Alpha claim.[^s1]\n\n'
+        f'![{long_alt}](./assets/plot.svg)\n\n'
+        'See also [Linked asset](./assets/linked.png).\n\n'
+        '![External](https://example.org/fig.png)\n\n'
+        '![Inline data](data:image/png;base64,AAAA)\n\n'
+        '```markdown\n'
+        '![Fenced](./assets/does_not_exist.png)\n'
+        '```\n\n'
+        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+    (vault / 'topic' / 'gamma.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Gamma\n'
+        'description: Topic image checks.\n'
+        '---\n\n'
+        'Gamma claim.[^s1]\n\n'
+        '![](./assets/diagram.svg)\n\n'
+        '![Missing](./assets/missing.png)\n\n'
+        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+
+    rep = podarcis.check_cmd(vault)
+    assert rep['ok'] is False
+    assert [(e['code'], e['page'], e['message']) for e in rep['errors']] == [
+        ('broken_link', 'topic/gamma.md', 'Broken image ./assets/missing.png.'),
+    ]
+    warn_codes = [(w['code'], w['page']) for w in rep['warnings']]
+    assert ('uncited_paragraph', 'alpha.md') not in warn_codes
+    assert ('image_missing_alt', 'topic/gamma.md') in warn_codes
+    assert ('orphan_asset', 'assets/unused_root.png') in warn_codes
+    assert ('orphan_asset', 'topic/assets/unused_topic.png') in warn_codes
+    assert ('orphan_asset', 'assets/plot.svg') not in warn_codes
+    assert ('orphan_asset', 'assets/linked.png') not in warn_codes
+    assert ('orphan_asset', 'topic/assets/diagram.svg') not in warn_codes
+    assert ('orphan_asset', 'files/paper.pdf') not in warn_codes
+
+    # Fix missing image and alt text -> ok is True, only the two orphan_asset warnings remain.
+    (vault / 'topic' / 'gamma.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Gamma\n'
+        'description: Topic image checks.\n'
+        '---\n\n'
+        'Gamma claim.[^s1]\n\n'
+        '![Topic diagram](./assets/diagram.svg)\n\n'
+        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+    rep2 = podarcis.check_cmd(vault)
+    assert rep2['ok'] is True
+    assert [(w['code'], w['page']) for w in rep2['warnings']] == [
+        ('orphan_asset', 'assets/unused_root.png'),
+        ('orphan_asset', 'topic/assets/unused_topic.png'),
+    ]

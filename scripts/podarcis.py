@@ -33,6 +33,7 @@ FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
 FOOTNOTE_DEF_RE = re.compile(r'^\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$')
 FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\]')
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
@@ -568,6 +569,7 @@ def check_cmd(
     sub_index_paths = [p for p in all_md if p.name == 'index.md' and p.parent != vault]
     incoming: dict[Path, set[Path]] = {p: set() for p in (*concept_paths, *sub_index_paths)}
     outgoing: dict[Path, set[Path]] = {p: set() for p in concept_paths}
+    referenced_assets: set[Path] = set()
     url_occurrences: list[tuple[str, int, str, str]] = []
     today = datetime.date.today()
 
@@ -639,7 +641,7 @@ def check_cmd(
                         para_buf.clear()
                     in_fence = not in_fence
                 elif not in_fence:
-                    if not s or s.startswith(('#', '>', '|', '-', '*', '---')) or re.match(r'^\d+\.\s', s) or FOOTNOTE_DEF_RE.match(text):
+                    if not s or s.startswith(('#', '>', '|', '-', '*', '---', '!')) or re.match(r'^\d+\.\s', s) or FOOTNOTE_DEF_RE.match(text):
                         if para_buf:
                             para = ' '.join(para_buf)
                             if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
@@ -691,6 +693,29 @@ def check_cmd(
                     if current_sec_refs is not None:
                         current_sec_refs.add(fid)
 
+            for alt, raw_target in IMAGE_RE.findall(plain):
+                if not is_reserved and not alt.strip():
+                    warnings.append({
+                        'code': 'image_missing_alt',
+                        'page': rel,
+                        'line': ln,
+                        'message': f'Image {raw_target} lacks descriptive alt text.',
+                    })
+                target = urllib.parse.unquote(raw_target)
+                if re.match(r'^(?:https?://|data:)', target, re.I):
+                    continue
+                file_part = target.partition('#')[0].split('?', 1)[0]
+                resolved = (path.parent / file_part).resolve()
+                if not resolved.is_file():
+                    errors.append({
+                        'code': 'broken_link',
+                        'page': rel,
+                        'line': ln,
+                        'message': f'Broken image {raw_target}.',
+                    })
+                else:
+                    referenced_assets.add(resolved)
+
             for raw_target in LINK_RE.findall(plain):
                 target = urllib.parse.unquote(raw_target)
                 if re.match(r'^(?:https?://|mailto:|data:)', target, re.I):
@@ -705,6 +730,8 @@ def check_cmd(
                 if not resolved.exists():
                     errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
                     continue
+                if resolved.is_file():
+                    referenced_assets.add(resolved)
                 link_target = (resolved / 'index.md') if (resolved.is_dir() and (resolved / 'index.md') in incoming) else resolved
                 if link_target in incoming and link_target != path:
                     incoming[link_target].add(path)
@@ -745,6 +772,22 @@ def check_cmd(
         for p in concept_paths:
             if not outgoing[p]:
                 warnings.append({'code': 'dead_end_page', 'page': p.relative_to(vault).as_posix(), 'message': 'No outgoing links to other wiki pages.'})
+
+    for asset_dir in sorted(vault.rglob('assets')):
+        if not asset_dir.is_dir():
+            continue
+        rel_parts = asset_dir.relative_to(vault).parts
+        if any(part.startswith('.') for part in rel_parts) or rel_parts[0] == 'files':
+            continue
+        for asset in sorted(asset_dir.rglob('*')):
+            if not asset.is_file() or any(part.startswith('.') for part in asset.relative_to(asset_dir).parts):
+                continue
+            if asset.resolve() not in referenced_assets:
+                warnings.append({
+                    'code': 'orphan_asset',
+                    'page': asset.relative_to(vault).as_posix(),
+                    'message': 'Asset in assets/ is not referenced by any wiki page.',
+                })
 
     if check_urls and url_occurrences:
         probe_cache: dict[str, str | None] = {}
