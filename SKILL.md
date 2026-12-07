@@ -1,6 +1,6 @@
 ---
 name: podarcis
-description: Maintain Open Knowledge Format (OKF) Markdown knowledge wikis across personal and team vaults using ephemeral source ingestion, Wikipedia-style editorial rules, and deterministic validation. Use when reading, updating, ingesting papers or docs into, or gardening an OKF or Podarcis wiki vault, or setting up a new or cloned vault.
+description: Build, query, and maintain personal or team Markdown wikis and knowledge vaults (Open Knowledge Format / Podarcis) with cited synthesis and deterministic validation. Use whenever the user asks to look up or answer from their wiki/vault/knowledge base, add or synthesize papers, PDFs, slides, or internal docs (Drive, GitLab, OpenAlex) into wiki pages, check/lint/validate/clean up/garden a vault, or create, clone, register, or configure a vault (including search_mode and allowed_sources). Not for ordinary code repo READMEs or project docs outside a wiki vault.
 license: Apache-2.0
 compatibility: Requires uv, Python 3.11+, and git (for remote vaults).
 metadata:
