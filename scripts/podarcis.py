@@ -453,6 +453,7 @@ def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str,
         int(cfg['max_sections']),
         cfg['allowed_sources'],
         max_pages_per_dir=int(cfg['max_pages_per_dir']),
+        search_mode=str(cfg['search_mode']),
     )
     if config_warnings:
         report['warnings'] = config_warnings + report['warnings']
@@ -514,6 +515,7 @@ def check_cmd(
     allowed_sources: list[str] | None = None,
     check_urls: bool = False,
     max_pages_per_dir: int = 10,
+    search_mode: str = 'open',
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
     if not vault.is_dir():
@@ -639,6 +641,13 @@ def check_cmd(
                         warnings.append({'code': 'paper_missing_coverage', 'page': rel, 'line': ln, 'message': f'Paper footnote [^{fid}] lacks full-text or abstract-only tag.'})
                     if re.search(r'\babstract-only\b', fbody, re.I):
                         abstract_only.append({'page': rel, 'id': fid})
+                        if search_mode == 'academic':
+                            errors.append({
+                                'code': 'abstract_only_citation',
+                                'page': rel,
+                                'line': ln,
+                                'message': f'Footnote [^{fid}] is tagged abstract-only, which is forbidden when search_mode is academic.',
+                            })
                     if sources:
                         for raw_url in HTTP_URL_RE.findall(fbody):
                             url = raw_url.rstrip('.,;:')
@@ -917,6 +926,7 @@ def main() -> None:
                 cfg['allowed_sources'],
                 check_urls=args.check_urls,
                 max_pages_per_dir=max_pages_per_dir,
+                search_mode=str(cfg['search_mode']),
             )
             if config_warnings:
                 report['warnings'] = config_warnings + report['warnings']

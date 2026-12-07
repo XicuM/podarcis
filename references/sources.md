@@ -49,4 +49,4 @@ Prefer reading internal docs directly via your configured MCP server or CLI (`gl
 
 - Start with metadata, abstract, and headings (`rg -n '^#{1,6} |abstract|limitations' "<tmp-dir>/paper.md"`), then read only the relevant line ranges (`sed -n '1,60p' "<tmp-dir>/paper.md"`).
 - Include methods and limitations when they affect a claim.
-- **Paywall honesty:** If only the abstract was accessible, tag the footnote `(abstract-only)` and never state quantitative results or methodological details as verified full-text claims.
+- **Paywall honesty:** If only the abstract was accessible, tag the footnote `(abstract-only)` and never state quantitative results or methodological details as verified full-text claims. In `search_mode: academic`, `abstract-only` citations fail validation (`abstract_only_citation`)—only full-text sources (open-access or local PDFs in `files/`) may be cited.

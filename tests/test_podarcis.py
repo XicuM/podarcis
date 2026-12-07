@@ -411,9 +411,10 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
     )
 
     proc = run_cli('check', str(vault), '--config', str(user_cfg), '--summary', '--json')
-    assert proc.returncode == 0
+    assert proc.returncode == 1
     summary = json.loads(proc.stdout)
-    assert summary['ok'] is True
+    assert summary['ok'] is False
+    assert summary['error_codes'] == {'abstract_only_citation': 1}
     assert summary['warning_codes'] == {'disallowed_source': 1}
 
     idx_proc = run_cli('index', str(vault))
@@ -428,7 +429,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
 
     # CLI --max-lines overrides vault podarcis.yaml (500)
     proc_cli = run_cli('check', str(vault), '--config', str(user_cfg), '--max-lines', '5', '--summary', '--json')
-    assert proc_cli.returncode == 0
+    assert proc_cli.returncode == 1
     assert json.loads(proc_cli.stdout)['warning_codes']['page_too_long'] == 2
 
 
@@ -762,12 +763,12 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, vault, monkeypatch
     assert st_proc.returncode == 0
     assert 'vault: demo [read-only]' in st_proc.stdout
     assert 'policy: search_mode=academic | allowed_sources=doi.org' in st_proc.stdout
-    assert '1 errors (frontmatter_missing=1)' in st_proc.stdout
+    assert '2 errors (abstract_only_citation=1, frontmatter_missing=1)' in st_proc.stdout
 
     st_json = json.loads(run_cli('status', 'demo', '--registry', str(reg), '--config', str(user_cfg), '--json').stdout)
     assert st_json['read_only'] is True
     assert st_json['git']['dirty'] is True
-    assert st_json['health']['errors'] == 1
+    assert st_json['health']['errors'] == 2
 
     idx_sub = run_cli('index', 'demo', 'clean_dir', '--registry', str(reg))
     assert idx_sub.returncode == 0
@@ -938,3 +939,36 @@ def test_status_non_git_and_unregistered(tmp_path, vault):
     data = json.loads(proc_json.stdout)
     assert data['name'] is None
     assert data['git'] is None
+
+
+def test_academic_mode_forbids_abstract_only_citations(tmp_path):
+    v = tmp_path / 'AcademicVault'
+    v.mkdir()
+    (v / 'index.md').write_text('# Index\n\n- [Alpha](./alpha.md)\n', encoding='utf-8')
+    (v / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Alpha concept.\n'
+        '---\n'
+        'Alpha claim.[^p1]\n\n'
+        '[^p1]: Smith (2025) — [Paper](https://doi.org/10.1234/paywalled) (abstract-only)\n',
+        encoding='utf-8',
+    )
+
+    rep_open = podarcis.check_cmd(v, search_mode='open')
+    assert rep_open['ok'] is True
+    assert rep_open['errors'] == []
+
+    rep_none = podarcis.check_cmd(v, search_mode='none')
+    assert rep_none['ok'] is True
+    assert rep_none['errors'] == []
+
+    rep_acad = podarcis.check_cmd(v, search_mode='academic')
+    assert rep_acad['ok'] is False
+    assert [e['code'] for e in rep_acad['errors']] == ['abstract_only_citation']
+
+    (v / 'podarcis.yaml').write_text('search_mode: academic\n', encoding='utf-8')
+    proc = run_cli('check', str(v), '--config', str(tmp_path / 'missing_cfg.yaml'))
+    assert proc.returncode == 1
+    assert 'abstract_only_citation' in proc.stdout

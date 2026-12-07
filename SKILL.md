@@ -91,7 +91,7 @@ Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` 
 
 ### Footnote citation rules
 
-- **Papers (`doi.org`, `openalex.org`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Include `full-text` (with a locator such as `p. 4` or section name when applicable) or `abstract-only` in the footnote definition. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts. When a direct open-access PDF URL is also available, you can pair both links in one footnote: `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
+- **Papers (`doi.org`, `openalex.org`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Include `full-text` (with a locator such as `p. 4` or section name when applicable) or `abstract-only` in the footnote definition. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts; when `search_mode: academic` is active, `abstract-only` citations are forbidden and fail validation (`abstract_only_citation`). When a direct open-access PDF URL is also available, you can pair both links in one footnote: `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
 - **Internal docs (Google Drive, GitLab, Confluence):** Cite a canonical or commit-pinned URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations).
 - **Local unhosted/paywalled files:** Link relative to the page, e.g. `[PDF](./files/smith_2024.pdf) (p. 4, full-text)`.
 - **One source of truth:** Keep inline `[^id]` and bottom `[^id]:` definitions in 1-to-1 sync; `podarcis.py check` fails on any undefined or unused footnote.
@@ -107,7 +107,7 @@ Maintain long-term coherence across the vault with four rules:
 
 ## Validator checks (`podarcis.py check`)
 
-- **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`.
+- **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`, `abstract_only_citation` (when `search_mode: academic`).
 - **Warnings (exit code 0):**
   - Frontmatter, structure & config: `missing_index` (root or any nested folder with pages lacking `index.md`), `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`, `unknown_config_key` (unrecognized key in `podarcis.yaml` or `config.yaml`).
   - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_source` (when `allowed_sources` is configured), `broken_url` (when `--check-urls` is passed).
