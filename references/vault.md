@@ -1,12 +1,11 @@
 # Vault contract
 
-A Podarcis vault is a plain Git repository (or local folder) structured as an **Open Knowledge Format (OKF)** bundle. A minimal `AGENTS.md` at the repo root makes any cloned vault work out of the box with any agent, even without Podarcis installed globally.
+A Podarcis vault is a plain Git repository (or local folder) structured as an **Open Knowledge Format (OKF)** bundle.
 
 ## Directory layout
 
 ```text
 my-vault/                    # Any path on disk, registered in ~/.config/podarcis/vaults.yaml
-├── AGENTS.md                # Standalone vault rules (~25 lines) for any agent
 ├── podarcis.yaml            # Optional: vault scope + recommended MCPs/CLIs for teammates
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only
@@ -59,20 +58,3 @@ Reserved filenames (`index.md`, `log.md`, `README.md`, `AGENTS.md`) are exempt f
 - **Summary style (`WP:SUMMARY`):** When a section grows beyond ~1–2 screens or collects its own sub-citations, move it to its own `<subtopic>.md` and leave a 2–3 sentence summary + link.
 - **No synthesis (`WP:SYNTH`):** Do not combine Claim A (Source 1) + Claim B (Source 2) to assert Conclusion C unless a cited source states C—or explicitly label C as an unverified working hypothesis.
 - **Good article check (`WP:GA`):** Well-written, verifiable, focused (no coatracks), neutral on source disagreements, and connected (no orphans or dead ends).
-
-## Minimal standalone `AGENTS.md` template
-
-Copy this into new vaults so any agent opened directly in the repo behaves consistently:
-
-```markdown
-# Vault instructions
-
-This repository is an OKF Markdown wiki under `wiki/`.
-
-- Before creating or editing pages, search `wiki/` (or run `podarcis.py index . --text`) and read `wiki/index.md`.
-- Every non-reserved page in `wiki/` needs YAML frontmatter with `type`, `title`, and `description`.
-- Opening paragraph (`WP:LEAD`) defines the page's single concept; spin out large sections (`WP:SUMMARY`) with a short summary and link.
-- Integrate new facts into the existing section and delete superseded text (no `## Update` sections). Never combine sources into unstated conclusions (`WP:SYNTH`).
-- Cite every non-trivial claim with Markdown footnotes (`[^id]: Author (Year) — [Title](url) (locator, full-text|abstract-only)`). Never claim full-text knowledge from an abstract.
-- Before committing, verify links, anchors, footnotes, and OKF metadata (`podarcis.py check .` when available).
-```

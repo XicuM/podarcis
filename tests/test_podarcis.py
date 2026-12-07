@@ -1,4 +1,4 @@
-"""Tests for Podarcis CLI: vaults, index, check, and extract."""
+"""Tests for Podarcis CLI: setup, vaults, index, check, and extract."""
 
 import json
 import subprocess
@@ -10,14 +10,16 @@ import openpyxl
 import pptx
 import pytest
 
+import extract
 import podarcis
 
 SCRIPT = Path(podarcis.__file__).resolve()
+EXTRACT_SCRIPT = Path(extract.__file__).resolve()
 
 
-def run_cli(*args: str) -> subprocess.CompletedProcess:
+def run_cli(*args: str, script: Path = SCRIPT) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(SCRIPT), *args],
+        [sys.executable, str(script), *args],
         capture_output=True,
         text=True,
     )
@@ -205,7 +207,7 @@ def test_check_ignores_fenced_code_blocks(vault):
 
 def test_extract_formats_and_out(tmp_path, pdf):
     # PDF
-    pdf_md = podarcis.extract_cmd(pdf)
+    pdf_md = extract.extract_cmd(pdf)
     assert '## Page 1' in pdf_md
     assert 'Synthetic research workflow test.' in pdf_md
 
@@ -215,7 +217,7 @@ def test_extract_formats_and_out(tmp_path, pdf):
     d.add_heading('Decisions', level=1)
     d.add_paragraph('Use OKF.')
     d.save(str(docx_path))
-    docx_md = podarcis.extract_cmd(docx_path)
+    docx_md = extract.extract_cmd(docx_path)
     assert '## Decisions' in docx_md
     assert 'Use OKF.' in docx_md
 
@@ -226,7 +228,7 @@ def test_extract_formats_and_out(tmp_path, pdf):
     slide.shapes.title.text = 'Intro'
     slide.notes_slide.notes_text_frame.text = 'Speaker note.'
     prs.save(str(pptx_path))
-    pptx_md = podarcis.extract_cmd(pptx_path)
+    pptx_md = extract.extract_cmd(pptx_path)
     assert '## Slide 1' in pptx_md
     assert '**Intro**' in pptx_md
     assert 'Speaker notes:' in pptx_md
@@ -239,7 +241,7 @@ def test_extract_formats_and_out(tmp_path, pdf):
     ws.append(['Metric', 'Value'])
     ws.append(['Accuracy', 0.95])
     wb.save(str(xlsx_path))
-    xlsx_md = podarcis.extract_cmd(xlsx_path)
+    xlsx_md = extract.extract_cmd(xlsx_path)
     assert '## Sheet Metrics' in xlsx_md
     assert '| Accuracy | 0.95 |' in xlsx_md
 
@@ -247,6 +249,75 @@ def test_extract_formats_and_out(tmp_path, pdf):
     csv_path = tmp_path / 'data.csv'
     csv_path.write_text('a,b\n1,2\n', encoding='utf-8')
     out_path = tmp_path / 'out.md'
-    proc = run_cli('extract', str(csv_path), '--out', str(out_path))
+    proc = run_cli(str(csv_path), '--out', str(out_path), script=EXTRACT_SCRIPT)
     assert proc.returncode == 0
     assert '| 1 | 2 |' in out_path.read_text(encoding='utf-8')
+
+
+def test_setup_create_register_and_clone(tmp_path):
+    reg = tmp_path / 'vaults.yaml'
+
+    # 1. Create a new vault
+    new_v = tmp_path / 'My Science Vault'
+    res = podarcis.setup_cmd(new_v, reg)
+    assert res['mode'] == 'created'
+    assert res['name'] == 'my-science-vault'
+    assert (new_v / 'wiki' / 'index.md').is_file()
+    assert not (new_v / 'AGENTS.md').exists()
+    assert (new_v / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
+    assert (new_v / '.git').is_dir()
+    assert podarcis.check_cmd(new_v)['ok'] is True
+
+    # 2. Register an existing non-empty vault without modifying its files
+    existing_v = tmp_path / 'Existing'
+    (existing_v / 'wiki').mkdir(parents=True)
+    (existing_v / 'wiki' / 'index.md').write_text('# Existing wiki\n', encoding='utf-8')
+    proc = run_cli(
+        'setup', str(existing_v),
+        '--name', 'custom',
+        '--description', 'Existing vault',
+        '--registry', str(reg),
+    )
+    assert proc.returncode == 0
+    reg_res = json.loads(proc.stdout)
+    assert reg_res['mode'] == 'registered'
+    assert (existing_v / 'wiki' / 'index.md').read_text(encoding='utf-8') == '# Existing wiki\n'
+    assert len(podarcis.vaults_cmd(reg)) == 2
+
+    # 3. Clone an existing git repo into a new path
+    subprocess.run(['git', '-C', str(new_v), 'add', '.'], check=True)
+    subprocess.run(
+        [
+            'git', '-C', str(new_v),
+            '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+            'commit', '-q', '-m', 'init',
+        ],
+        check=True,
+    )
+    cloned_v = tmp_path / 'Cloned'
+    clone_res = podarcis.setup_cmd(cloned_v, reg, clone_url=str(new_v))
+    assert clone_res['mode'] == 'cloned'
+    assert (cloned_v / 'wiki' / 'index.md').is_file()
+
+
+def test_check_summary_flag(vault):
+    proc = run_cli('check', str(vault), '--summary')
+    assert proc.returncode == 0
+    summary = json.loads(proc.stdout)
+    assert summary == {
+        'ok': True,
+        'pages': 2,
+        'errors': 0,
+        'warnings': 0,
+        'error_codes': {},
+        'warning_codes': {},
+        'abstract_only': 1,
+    }
+
+    (vault / 'wiki' / 'bad.md').write_text('# No FM\n', encoding='utf-8')
+    proc_fail = run_cli('check', str(vault), '--summary')
+    assert proc_fail.returncode == 1
+    summary_fail = json.loads(proc_fail.stdout)
+    assert summary_fail['ok'] is False
+    assert summary_fail['errors'] == 1
+    assert summary_fail['error_codes'] == {'frontmatter_missing': 1}

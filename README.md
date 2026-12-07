@@ -14,13 +14,16 @@ A portable skill for building and maintaining **Open Knowledge Format (OKF)** Ma
 npx skills add XicuM/podarcis-skill -g
 ```
 
-Then ask your agent: *"Set up a Podarcis vault"* (new or cloned from a team repo). Vaults can live anywhere on disk and are registered in `~/.config/podarcis/vaults.yaml`. Each vault is a single plain Git repo (`AGENTS.md` + `wiki/`), so teammates can `git clone` a team vault and use it immediately with any agent.
+Then ask your agent: *"Set up a Podarcis vault"* (new or cloned from a team repo). Vaults can live anywhere on disk and are registered in `~/.config/podarcis/vaults.yaml`. Each vault is a single plain Git repo (pure Markdown in `wiki/`), so teammates can `git clone` a team vault and use it immediately with any agent.
 
 ## CLI tools
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.11+.
 
 ```bash
+# Create, clone, or register a vault in one step
+uv run scripts/podarcis.py setup ~/Documents/my-vault [--clone <url>]
+
 # List registered vaults
 uv run scripts/podarcis.py vaults
 
@@ -28,10 +31,10 @@ uv run scripts/podarcis.py vaults
 uv run scripts/podarcis.py index <vault> --text
 
 # Validate OKF frontmatter, relative links, #anchors, footnotes, and page health
-uv run scripts/podarcis.py check <vault>
+uv run scripts/podarcis.py check <vault> [--summary]
 
 # Extract paged/structured Markdown from PDF, DOCX, PPTX, XLSX, CSV, or TXT
-uv run scripts/podarcis.py extract paper.pdf --out /tmp/paper.md
+uv run scripts/extract.py paper.pdf --out /tmp/paper.md
 
 # Search and download OpenAlex works
 uv run scripts/openalex_cli.py --help
@@ -48,8 +51,9 @@ uv run scripts/openalex_cli.py --help
 ```bash
 uv run --no-project --with pytest \
   --with-requirements scripts/podarcis.py \
+  --with-requirements scripts/extract.py \
   --with-requirements scripts/openalex_cli.py \
   pytest -p no:cacheprovider -o pythonpath=scripts tests
 ```
 
-Podarcis is [Apache-2.0](LICENSE) (PDF extraction uses PyMuPDF/pymupdf4llm, which are AGPL-3.0 at runtime); third-party notices are in [NOTICE.md](NOTICE.md).
+Podarcis is [Apache-2.0](LICENSE); third-party notices are in [NOTICE.md](NOTICE.md).

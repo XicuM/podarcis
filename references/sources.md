@@ -4,7 +4,7 @@ Podarcis treats sources as **ephemeral validation inputs**, not permanent copies
 
 ## Academic papers (OpenAlex + PDF extraction)
 
-Use `openalex_cli.py` to search and fetch metadata/PDFs into a fresh temp directory, then `podarcis.py extract` to convert to paged Markdown (`## Page N`):
+Use `openalex_cli.py` to search and fetch metadata/PDFs into a fresh temp directory, then `extract.py` to convert to paged Markdown (`## Page N`):
 
 ```bash
 paper_tmp=$(mktemp -d)
@@ -17,7 +17,7 @@ uv run "$podarcis_skill/scripts/openalex_cli.py" get works W2741809807 > "$paper
 uv run "$podarcis_skill/scripts/openalex_cli.py" download-pdf W2741809807 "$paper_tmp/paper.pdf"
 
 # Extract paged Markdown for selective reading:
-uv run "$podarcis_skill/scripts/podarcis.py" extract "$paper_tmp/paper.pdf" --out "$paper_tmp/paper.md"
+uv run "$podarcis_skill/scripts/extract.py" "$paper_tmp/paper.pdf" --out "$paper_tmp/paper.md"
 ```
 
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.
@@ -26,10 +26,10 @@ uv run "$podarcis_skill/scripts/podarcis.py" extract "$paper_tmp/paper.pdf" --ou
 
 ## Office docs, spreadsheets, and local files
 
-`podarcis.py extract` converts `.pdf` (`## Page N`), `.pptx` (`## Slide N` + speaker notes), `.docx` (document headings + tables), `.xlsx` (`## Sheet <name>`, first 200 rows), `.csv`/`.tsv`, `.md`, and `.txt` to Markdown on stdout or `--out`:
+`extract.py` converts `.pdf` (`## Page N`), `.pptx` (`## Slide N` + speaker notes), `.docx` (document headings + tables), `.xlsx` (`## Sheet <name>`, first 200 rows), `.csv`/`.tsv`, `.md`, and `.txt` to Markdown on stdout or `--out`:
 
 ```bash
-uv run "$podarcis_skill/scripts/podarcis.py" extract slides.pptx --out /tmp/slides.md
+uv run "$podarcis_skill/scripts/extract.py" slides.pptx --out /tmp/slides.md
 ```
 
 - For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<vault>/files/` (which is `.gitignore`d) and cite it with a relative link (`../files/paper.pdf`).

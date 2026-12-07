@@ -1,31 +1,27 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = [
-#   "pyyaml>=6.0", "pymupdf>=2.0", "pymupdf4llm>=2.0",
-#   "python-docx>=1.1", "python-pptx>=1.0", "openpyxl>=3.1",
-# ]
+# dependencies = ["pyyaml>=6.0"]
 # ///
-"""Manage Podarcis OKF vaults: list vaults, index wiki pages, check invariants, and extract sources."""
+"""Manage Podarcis OKF vaults: setup, list vaults, index wiki pages, and check."""
 
 import argparse
-import contextlib
-import csv
 import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.parse
+from collections import Counter
 from pathlib import Path
 
 import yaml
 
 VERSION = '0.1.0'
-RESERVED = {'index.md', 'log.md', 'README.md', 'AGENTS.md'}
-TABLE_ROWS = 200
+RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
 FENCE_RE = re.compile(r'^(`{3,}|~{3,})')
 FOOTNOTE_DEF_RE = re.compile(r'^\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$')
-FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\](?!:)')
+FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\]')
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org|openalex\.org|arxiv\.org|pubmed\.ncbi\.nlm\.nih\.gov)/', re.I)
@@ -167,6 +163,67 @@ def vaults_cmd(registry_path: Path) -> list[dict[str, object]]:
     return result
 
 
+def setup_cmd(
+    path: Path,
+    registry_path: Path,
+    name: str | None = None,
+    description: str | None = None,
+    clone_url: str | None = None,
+    init_git: bool = True,
+) -> dict[str, object]:
+    """Create, clone, or register a Podarcis vault and update vaults.yaml."""
+    vault_path = path.expanduser().resolve()
+    slug = (
+        name
+        or re.sub(r'[^a-z0-9]+', '-', vault_path.name.lower()).strip('-')
+        or 'vault'
+    )
+    entries = load_registry(registry_path)
+    existing_desc = entries.get(slug, {}).get('description', '')
+    desc = description if description is not None else (existing_desc or f'{vault_path.name} wiki')
+
+    if clone_url:
+        if vault_path.exists() and any(vault_path.iterdir()):
+            raise FileExistsError(
+                f'Destination already exists and is not empty: {vault_path}.'
+            )
+        vault_path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(['git', 'clone', clone_url, str(vault_path)], check=True)
+        mode = 'cloned'
+    elif vault_path.exists() and any(vault_path.iterdir()):
+        mode = 'registered'
+    else:
+        (vault_path / 'wiki').mkdir(parents=True, exist_ok=True)
+        (vault_path / 'wiki' / 'index.md').write_text(
+            f'# {vault_path.name}\n', encoding='utf-8'
+        )
+        (vault_path / '.gitignore').write_text('files/\n', encoding='utf-8')
+        if init_git and not (vault_path / '.git').exists():
+            subprocess.run(['git', 'init', '-q', str(vault_path)], check=True)
+        mode = 'created'
+
+    home = Path.home().resolve()
+    stored_path = (
+        '~/' + vault_path.relative_to(home).as_posix()
+        if vault_path.is_relative_to(home)
+        else str(vault_path)
+    )
+    entries[slug] = {'path': stored_path, 'description': desc}
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        yaml.safe_dump(entries, sort_keys=False, allow_unicode=True),
+        encoding='utf-8',
+    )
+    return {
+        'name': slug,
+        'path': str(vault_path),
+        'description': desc,
+        'mode': mode,
+        'registry': str(registry_path),
+        'has_wiki': (vault_path / 'wiki').is_dir(),
+    }
+
+
 def index_cmd(vault: Path) -> list[dict[str, str]]:
     """Index all concept pages in the vault's wiki."""
     if not vault.is_dir():
@@ -204,7 +261,7 @@ def check_cmd(
     if not vault.is_dir():
         raise FileNotFoundError(f'Vault directory not found: {vault}.')
     wdir = wiki_dir(vault)
-    all_md = iter_markdown_files(wdir)
+    all_md = [p for p in iter_markdown_files(wdir) if p.name not in {'AGENTS.md', 'README.md'}]
     errors: list[dict[str, object]] = []
     warnings: list[dict[str, object]] = []
     abstract_only: list[dict[str, str]] = []
@@ -284,6 +341,7 @@ def check_cmd(
                 current_sec_refs = set()
                 section_refs.append(current_sec_refs)
 
+            plain = re.sub(r'`[^`]+`', '', text)
             fdef = FOOTNOTE_DEF_RE.match(text)
             if fdef:
                 fid, fbody = fdef.group(1), fdef.group(2)
@@ -296,12 +354,12 @@ def check_cmd(
                     if re.search(r'\babstract-only\b', fbody, re.I):
                         abstract_only.append({'page': rel, 'id': fid})
             else:
-                for fid in FOOTNOTE_REF_RE.findall(text):
+                for fid in FOOTNOTE_REF_RE.findall(plain):
                     refs.add(fid)
                     if current_sec_refs is not None:
                         current_sec_refs.add(fid)
 
-            for raw_target in LINK_RE.findall(text):
+            for raw_target in LINK_RE.findall(plain):
                 target = urllib.parse.unquote(raw_target)
                 if re.match(r'^(?:https?://|mailto:|data:)', target, re.I):
                     continue
@@ -351,133 +409,6 @@ def check_cmd(
     }
 
 
-def clean(text: str) -> str:
-    text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', text)
-    return text.encode('utf-8', errors='replace').decode('utf-8').strip()
-
-
-def table(rows: list[list[object]]) -> str:
-    """Render rows as a Markdown table whose first row is the header."""
-    cell = lambda v: '' if v is None else ' '.join(str(v).split()).replace('|', '\\|')
-    rows = [[cell(v) for v in row] for row in rows]
-    rows = [row for row in rows if any(row)]
-    if not rows:
-        return ''
-    width = max(len(row) for row in rows)
-    rows = [row + [''] * (width - len(row)) for row in rows]
-    lines = ['| ' + ' | '.join(rows[0]) + ' |', '|' + ' --- |' * width]
-    return '\n'.join(lines + ['| ' + ' | '.join(row) + ' |' for row in rows[1:]])
-
-
-def rows_section(rows: list[list[object]], total: int) -> str:
-    text = table(rows[: TABLE_ROWS + 1])
-    if total > TABLE_ROWS + 1:
-        text += f'\n\n_First {TABLE_ROWS} of {total - 1} data rows; see the original for the rest._'
-    return text
-
-
-def extract_pdf(path: Path) -> str:
-    # Converter diagnostics must not corrupt stdout.
-    with contextlib.redirect_stdout(sys.stderr):
-        import pymupdf4llm
-
-        pages = pymupdf4llm.to_markdown(str(path), use_ocr=False, page_chunks=True)
-    return '\n\n'.join(
-        f'## Page {page["metadata"]["page_number"]}\n\n{clean(page["text"])}'
-        for page in pages if clean(page['text'])
-    )
-
-
-def extract_docx(path: Path) -> str:
-    import docx
-    from docx.table import Table
-    from docx.text.paragraph import Paragraph
-
-    document = docx.Document(str(path))
-    parts = []
-    for child in document.element.body.iterchildren():
-        if child.tag.endswith('}tbl'):
-            parts.append(table([[c.text for c in r.cells] for r in Table(child, document).rows]))
-            continue
-        if not child.tag.endswith('}p'):
-            continue
-        paragraph = Paragraph(child, document)
-        text = paragraph.text.strip()
-        style = paragraph.style.name if paragraph.style is not None else ''
-        level = re.fullmatch(r'Heading (\d)', style)
-        if not text:
-            continue
-        if style == 'Title' or level:
-            parts.append('#' * min(int(level[1]) + 1 if level else 2, 6) + ' ' + text)
-        elif style.startswith('List'):
-            parts.append(f'- {text}')
-        else:
-            parts.append(text)
-    return '\n\n'.join(p for p in parts if p)
-
-
-def extract_pptx(path: Path) -> str:
-    import pptx
-
-    slides = []
-    for number, slide in enumerate(pptx.Presentation(str(path)).slides, 1):
-        title = slide.shapes.title.text.strip() if slide.shapes.title is not None else ''
-        parts = [f'## Slide {number}'] + ([f'**{title}**'] if title else [])
-        for shape in slide.shapes:
-            if shape == slide.shapes.title:
-                continue
-            if shape.has_text_frame and shape.text_frame.text.strip():
-                parts.append(shape.text_frame.text.strip())
-            elif getattr(shape, 'has_table', False) and shape.has_table:
-                parts.append(table([[c.text for c in r.cells] for r in shape.table.rows]))
-        if slide.has_notes_slide and slide.notes_slide.notes_text_frame.text.strip():
-            parts.append('Speaker notes:\n\n' + slide.notes_slide.notes_text_frame.text.strip())
-        slides.append('\n\n'.join(parts))
-    return '\n\n'.join(slides)
-
-
-def extract_xlsx(path: Path) -> str:
-    import openpyxl
-
-    book = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
-    sheets = []
-    for sheet in book.worksheets:
-        rows = [list(r) for r in sheet.iter_rows(values_only=True)]
-        sheets.append(f'## Sheet {sheet.title}\n\n' + rows_section(rows, len(rows)))
-    book.close()
-    return '\n\n'.join(sheets)
-
-
-def extract_csv(path: Path) -> str:
-    with path.open(encoding='utf-8', errors='replace', newline='') as stream:
-        rows = list(csv.reader(stream, delimiter='\t' if path.suffix.lower() == '.tsv' else ','))
-    return rows_section(rows, len(rows))
-
-
-def extract_text(path: Path) -> str:
-    return path.read_text(encoding='utf-8', errors='replace')
-
-
-EXTRACTORS = {
-    '.pdf': extract_pdf, '.docx': extract_docx, '.pptx': extract_pptx, '.xlsx': extract_xlsx,
-    '.csv': extract_csv, '.tsv': extract_csv, '.md': extract_text, '.txt': extract_text,
-}
-
-
-def extract_cmd(file_path: Path) -> str:
-    """Extract citable Markdown text from a PDF, office document, spreadsheet, or text file."""
-    path = file_path.expanduser()
-    if not path.is_file():
-        raise FileNotFoundError(f'No file at {path}.')
-    extractor = EXTRACTORS.get(path.suffix.lower())
-    if extractor is None:
-        raise ValueError(f'Unsupported file type: {path.suffix or "(none)"}.')
-    text = clean(extractor(path))
-    if not text:
-        raise ValueError(f'No text could be extracted from {path.name}.')
-    return text
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(prog='podarcis')
     parser.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
@@ -485,6 +416,14 @@ def main() -> None:
 
     p_vaults = commands.add_parser('vaults', help='List registered vaults')
     p_vaults.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
+
+    p_setup = commands.add_parser('setup', help='Create, clone, or register a vault in one step')
+    p_setup.add_argument('path', type=Path, help='Local directory for the vault')
+    p_setup.add_argument('--name', default=None, help='Short vault slug (defaults to slugified folder name)')
+    p_setup.add_argument('--description', default=None, help='One-line vault description')
+    p_setup.add_argument('--clone', dest='clone_url', default=None, help='Git URL to clone into path')
+    p_setup.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
+    p_setup.add_argument('--no-git', action='store_true', help='Skip git init for newly created vaults')
 
     p_index = commands.add_parser('index', help='List wiki concept pages')
     p_index.add_argument('vault', help='Registered vault name or path')
@@ -496,16 +435,24 @@ def main() -> None:
     p_check.add_argument('--registry', type=Path, default=None)
     p_check.add_argument('--max-lines', type=int, default=200)
     p_check.add_argument('--max-sections', type=int, default=5)
-
-    p_extract = commands.add_parser('extract', help='Extract citable Markdown from a file')
-    p_extract.add_argument('file', type=Path)
-    p_extract.add_argument('--out', type=Path, default=None, help='Write extracted Markdown to this file')
+    p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
 
     args = parser.parse_args()
     try:
         if args.command == 'vaults':
             reg = args.registry.expanduser() if args.registry else default_registry()
             print(json.dumps(vaults_cmd(reg), ensure_ascii=False, indent=2))
+        elif args.command == 'setup':
+            reg = args.registry.expanduser() if args.registry else default_registry()
+            result = setup_cmd(
+                args.path,
+                reg,
+                name=args.name,
+                description=args.description,
+                clone_url=args.clone_url,
+                init_git=not args.no_git,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.command == 'index':
             reg = args.registry.expanduser() if args.registry else default_registry()
             items = index_cmd(resolve_vault(args.vault, reg))
@@ -517,15 +464,21 @@ def main() -> None:
         elif args.command == 'check':
             reg = args.registry.expanduser() if args.registry else default_registry()
             report = check_cmd(resolve_vault(args.vault, reg), args.max_lines, args.max_sections)
-            print(json.dumps(report, ensure_ascii=False, indent=2))
+            if args.summary:
+                summary = {
+                    'ok': report['ok'],
+                    'pages': report['stats']['pages'],
+                    'errors': len(report['errors']),
+                    'warnings': len(report['warnings']),
+                    'error_codes': dict(Counter(e['code'] for e in report['errors'])),
+                    'warning_codes': dict(Counter(w['code'] for w in report['warnings'])),
+                    'abstract_only': len(report['stats']['abstract_only']),
+                }
+                print(json.dumps(summary, ensure_ascii=False, indent=2))
+            else:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
             if not report['ok']:
                 sys.exit(1)
-        elif args.command == 'extract':
-            text = extract_cmd(args.file) + '\n'
-            if args.out:
-                args.out.expanduser().write_text(text, encoding='utf-8')
-            else:
-                sys.stdout.write(text)
     except Exception as error:
         parser.exit(1, f'{type(error).__name__}: {error}\n')
 

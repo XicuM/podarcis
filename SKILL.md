@@ -14,13 +14,14 @@ Requires `uv`, Python 3.11+, and `git` for remote vaults. Keep each script's adj
 
 ## Vaults and setup
 
-Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). List configured vaults at any time:
+Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). List or set up vaults in one command:
 
 ```bash
 uv run "$podarcis_skill/scripts/podarcis.py" vaults
+uv run "$podarcis_skill/scripts/podarcis.py" setup <path> [--clone <url>]
 ```
 
-To create a new vault, clone a team vault, or register an existing folder, follow [the setup recipe](references/setup.md).
+For full setup options, see [the setup recipe](references/setup.md).
 
 ## Daily workflow
 
@@ -46,7 +47,7 @@ Every non-reserved `.md` file in `wiki/` follows OKF (`type`, `title`, `descript
 - **No unflagged synthesis (`WP:SYNTH`):** Never combine claims from separate sources to imply a conclusion neither source states. If you record a hypothesis or inference, mark it explicitly as an inference, not a cited fact.
 - **Integrate, don't append (`WP:COATRACK`, `WP:UNDUE`):** Each fact has one home. Rewrite or delete superseded claims (Git keeps history); never add `## Update` logs, keep weight proportional, and state source disagreements neutrally.
 
-See [the vault contract](references/vault.md) for the exact schema, footnote format, and standalone `AGENTS.md` template.
+See [the vault contract](references/vault.md) for the exact schema and footnote format.
 
 ## Garden workflow
 

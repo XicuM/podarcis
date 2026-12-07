@@ -1,0 +1,188 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "pymupdf>=2.0", "pymupdf4llm>=2.0",
+#   "python-docx>=1.1", "python-pptx>=1.0", "openpyxl>=3.1",
+# ]
+# ///
+"""Extract citable Markdown from PDF, office, spreadsheet, and text files."""
+
+import argparse
+import contextlib
+import csv
+import re
+import sys
+from pathlib import Path
+
+VERSION = '0.1.0'
+TABLE_ROWS = 200
+
+
+def clean(text: str) -> str:
+    """Strip control characters and normalize UTF-8 text."""
+    text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', text)
+    return text.encode('utf-8', errors='replace').decode('utf-8').strip()
+
+
+def table(rows: list[list[object]]) -> str:
+    """Render rows as a Markdown table whose first row is the header."""
+    cell = lambda v: '' if v is None else ' '.join(str(v).split()).replace('|', '\\|')
+    rows = [[cell(v) for v in row] for row in rows]
+    rows = [row for row in rows if any(row)]
+    if not rows:
+        return ''
+    width = max(len(row) for row in rows)
+    rows = [row + [''] * (width - len(row)) for row in rows]
+    lines = ['| ' + ' | '.join(rows[0]) + ' |', '|' + ' --- |' * width]
+    return '\n'.join(lines + ['| ' + ' | '.join(row) + ' |' for row in rows[1:]])
+
+
+def rows_section(rows: list[list[object]], total: int) -> str:
+    """Render up to TABLE_ROWS data rows and note truncation if needed."""
+    text = table(rows[: TABLE_ROWS + 1])
+    if total > TABLE_ROWS + 1:
+        text += (
+            f'\n\n_First {TABLE_ROWS} of {total - 1} data rows;'
+            ' see the original for the rest._'
+        )
+    return text
+
+
+def extract_pdf(path: Path) -> str:
+    """Extract paged Markdown from a PDF without OCR."""
+    # Converter diagnostics must not corrupt stdout.
+    with contextlib.redirect_stdout(sys.stderr):
+        import pymupdf4llm
+
+        pages = pymupdf4llm.to_markdown(str(path), use_ocr=False, page_chunks=True)
+    return '\n\n'.join(
+        f'## Page {page["metadata"]["page_number"]}\n\n{clean(page["text"])}'
+        for page in pages
+        if clean(page['text'])
+    )
+
+
+def extract_docx(path: Path) -> str:
+    """Extract headings, lists, paragraphs, and tables from a DOCX file."""
+    import docx
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    document = docx.Document(str(path))
+    parts = []
+    for child in document.element.body.iterchildren():
+        if child.tag.endswith('}tbl'):
+            rows = [[c.text for c in r.cells] for r in Table(child, document).rows]
+            parts.append(table(rows))
+            continue
+        if not child.tag.endswith('}p'):
+            continue
+        paragraph = Paragraph(child, document)
+        text = paragraph.text.strip()
+        style = paragraph.style.name if paragraph.style is not None else ''
+        level = re.fullmatch(r'Heading (\d)', style)
+        if not text:
+            continue
+        if style == 'Title' or level:
+            parts.append('#' * min(int(level[1]) + 1 if level else 2, 6) + ' ' + text)
+        elif style.startswith('List'):
+            parts.append(f'- {text}')
+        else:
+            parts.append(text)
+    return '\n\n'.join(p for p in parts if p)
+
+
+def extract_pptx(path: Path) -> str:
+    """Extract slide titles, text, tables, and speaker notes from a PPTX file."""
+    import pptx
+
+    slides = []
+    for number, slide in enumerate(pptx.Presentation(str(path)).slides, 1):
+        title = slide.shapes.title.text.strip() if slide.shapes.title is not None else ''
+        parts = [f'## Slide {number}'] + ([f'**{title}**'] if title else [])
+        for shape in slide.shapes:
+            if shape == slide.shapes.title:
+                continue
+            if shape.has_text_frame and shape.text_frame.text.strip():
+                parts.append(shape.text_frame.text.strip())
+            elif getattr(shape, 'has_table', False) and shape.has_table:
+                parts.append(table([[c.text for c in r.cells] for r in shape.table.rows]))
+        if slide.has_notes_slide and slide.notes_slide.notes_text_frame.text.strip():
+            notes = slide.notes_slide.notes_text_frame.text.strip()
+            parts.append('Speaker notes:\n\n' + notes)
+        slides.append('\n\n'.join(parts))
+    return '\n\n'.join(slides)
+
+
+def extract_xlsx(path: Path) -> str:
+    """Extract sheets as Markdown tables from an XLSX workbook."""
+    import openpyxl
+
+    book = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
+    sheets = []
+    for sheet in book.worksheets:
+        rows = [list(r) for r in sheet.iter_rows(values_only=True)]
+        sheets.append(f'## Sheet {sheet.title}\n\n' + rows_section(rows, len(rows)))
+    book.close()
+    return '\n\n'.join(sheets)
+
+
+def extract_csv(path: Path) -> str:
+    """Extract a CSV or TSV file as a Markdown table."""
+    with path.open(encoding='utf-8', errors='replace', newline='') as stream:
+        delimiter = '\t' if path.suffix.lower() == '.tsv' else ','
+        rows = list(csv.reader(stream, delimiter=delimiter))
+    return rows_section(rows, len(rows))
+
+
+def extract_text(path: Path) -> str:
+    """Read plain text or Markdown directly."""
+    return path.read_text(encoding='utf-8', errors='replace')
+
+
+EXTRACTORS = {
+    '.pdf': extract_pdf,
+    '.docx': extract_docx,
+    '.pptx': extract_pptx,
+    '.xlsx': extract_xlsx,
+    '.csv': extract_csv,
+    '.tsv': extract_csv,
+    '.md': extract_text,
+    '.txt': extract_text,
+}
+
+
+def extract_cmd(file_path: Path) -> str:
+    """Extract citable Markdown text from a PDF, office doc, spreadsheet, or text."""
+    path = file_path.expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f'No file at {path}.')
+    extractor = EXTRACTORS.get(path.suffix.lower())
+    if extractor is None:
+        raise ValueError(f'Unsupported file type: {path.suffix or "(none)"}.')
+    text = clean(extractor(path))
+    if not text:
+        raise ValueError(f'No text could be extracted from {path.name}.')
+    return text
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog='extract')
+    parser.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
+    parser.add_argument('file', type=Path, help='File to extract')
+    parser.add_argument(
+        '--out', type=Path, default=None, help='Write extracted Markdown to this file'
+    )
+    args = parser.parse_args()
+    try:
+        text = extract_cmd(args.file) + '\n'
+        if args.out:
+            args.out.expanduser().write_text(text, encoding='utf-8')
+        else:
+            sys.stdout.write(text)
+    except Exception as error:
+        parser.exit(1, f'{type(error).__name__}: {error}\n')
+
+
+if __name__ == '__main__':
+    main()

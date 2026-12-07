@@ -13,7 +13,7 @@ The Podarcis-specific skill and vault command are licensed under Apache-2.0; see
 
 MIT License
 
-Copyright (c) 2026 xicu
+Copyright (c) 2026 Xicu Marí
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
