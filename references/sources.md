@@ -39,7 +39,7 @@ uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 
 - PDF extraction runs without OCR (`use_ocr=False`), so scanned/image-only PDFs fail with no extractable text.
 - Remove `<tmp-dir>` once synthesis is complete.
-- For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<vault-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`).
+- For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<vault-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), optionally paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`). Similarly, for open-access papers, you can pair `[DOI](https://doi.org/...) · [PDF](<oa-pdf-url>)` in the footnote so readers get both a permanent identifier and one-click PDF access.
 
 ## Internal docs (Google Drive, GitLab, etc.)
 

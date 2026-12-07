@@ -45,14 +45,12 @@ def test_vaults_listing_dict_and_shorthand(tmp_path, vault):
             'path': str(vault),
             'description': 'Science wiki',
             'exists': True,
-            'has_wiki': True,
         },
         {
             'name': 'short',
             'path': str(missing),
             'description': '',
             'exists': False,
-            'has_wiki': False,
         },
     ]
     assert podarcis.resolve_vault('science', reg) == vault.resolve()
@@ -60,11 +58,10 @@ def test_vaults_listing_dict_and_shorthand(tmp_path, vault):
 
 
 def test_index_json_and_text_skips_reserved(vault, tmp_path):
-    wiki = vault / 'wiki'
-    (wiki / 'log.md').write_text('# Log\n', encoding='utf-8')
-    (wiki / 'README.md').write_text('# Readme\n', encoding='utf-8')
-    (wiki / 'AGENTS.md').write_text('# Agents\n', encoding='utf-8')
-    (wiki / 'no_desc.md').write_text(
+    (vault / 'log.md').write_text('# Log\n', encoding='utf-8')
+    (vault / 'README.md').write_text('# Readme\n', encoding='utf-8')
+    (vault / 'AGENTS.md').write_text('# Agents\n', encoding='utf-8')
+    (vault / 'no_desc.md').write_text(
         '---\ntype: protocol\n---\n\nFirst body sentence.\n',
         encoding='utf-8',
     )
@@ -102,11 +99,10 @@ def test_check_clean_vault_and_abstract_only_stats(vault):
 
 
 def test_check_errors_and_exit_code(vault):
-    wiki = vault / 'wiki'
-    (wiki / 'no_fm.md').write_text('# No FM\n', encoding='utf-8')
-    (wiki / 'bad_yaml.md').write_text('---\nfoo: [unclosed\n---\n', encoding='utf-8')
-    (wiki / 'no_type.md').write_text('---\ntitle: Missing Type\n---\n', encoding='utf-8')
-    (wiki / 'broken.md').write_text(
+    (vault / 'no_fm.md').write_text('# No FM\n', encoding='utf-8')
+    (vault / 'bad_yaml.md').write_text('---\nfoo: [unclosed\n---\n', encoding='utf-8')
+    (vault / 'no_type.md').write_text('---\ntitle: Missing Type\n---\n', encoding='utf-8')
+    (vault / 'broken.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Broken\n'
@@ -138,11 +134,10 @@ def test_check_errors_and_exit_code(vault):
 
 def test_check_warnings_and_graph_health(tmp_path):
     v = tmp_path / 'v'
-    wiki = v / 'wiki'
-    wiki.mkdir(parents=True)
+    v.mkdir(parents=True)
 
     # 10 pages to trigger both orphan_page (>=3) and dead_end_page (>=10), plus specific warnings.
-    (wiki / 'p1.md').write_text(
+    (v / 'p1.md').write_text(
         '---\n'
         'type: concept\n'
         'stale_after: 2020-01-01\n'
@@ -161,7 +156,7 @@ def test_check_warnings_and_graph_health(tmp_path):
         encoding='utf-8',
     )
     for i in range(2, 11):
-        (wiki / f'p{i}.md').write_text(
+        (v / f'p{i}.md').write_text(
             f'---\ntype: concept\ntitle: P{i}\ndescription: Desc {i}.\n---\n\nLead {i}.\n',
             encoding='utf-8',
         )
@@ -186,7 +181,7 @@ def test_check_warnings_and_graph_health(tmp_path):
 
 
 def test_check_ignores_fenced_code_blocks(vault):
-    (vault / 'wiki' / 'alpha.md').write_text(
+    (vault / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -262,7 +257,8 @@ def test_setup_create_register_and_clone(tmp_path):
     res = podarcis.setup_cmd(new_v, reg)
     assert res['mode'] == 'created'
     assert res['name'] == 'my-science-vault'
-    assert (new_v / 'wiki' / 'index.md').is_file()
+    assert (new_v / 'index.md').is_file()
+    assert not (new_v / 'wiki').exists()
     assert not (new_v / 'AGENTS.md').exists()
     assert (new_v / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
     assert (new_v / '.git').is_dir()
@@ -270,8 +266,8 @@ def test_setup_create_register_and_clone(tmp_path):
 
     # 2. Register an existing non-empty vault without modifying its files
     existing_v = tmp_path / 'Existing'
-    (existing_v / 'wiki').mkdir(parents=True)
-    (existing_v / 'wiki' / 'index.md').write_text('# Existing wiki\n', encoding='utf-8')
+    existing_v.mkdir(parents=True)
+    (existing_v / 'index.md').write_text('# Existing wiki\n', encoding='utf-8')
     proc = run_cli(
         'setup', str(existing_v),
         '--name', 'custom',
@@ -281,7 +277,7 @@ def test_setup_create_register_and_clone(tmp_path):
     assert proc.returncode == 0
     reg_res = json.loads(proc.stdout)
     assert reg_res['mode'] == 'registered'
-    assert (existing_v / 'wiki' / 'index.md').read_text(encoding='utf-8') == '# Existing wiki\n'
+    assert (existing_v / 'index.md').read_text(encoding='utf-8') == '# Existing wiki\n'
     assert len(podarcis.vaults_cmd(reg)) == 2
 
     # 3. Clone an existing git repo into a new path
@@ -297,7 +293,7 @@ def test_setup_create_register_and_clone(tmp_path):
     cloned_v = tmp_path / 'Cloned'
     clone_res = podarcis.setup_cmd(cloned_v, reg, clone_url=str(new_v))
     assert clone_res['mode'] == 'cloned'
-    assert (cloned_v / 'wiki' / 'index.md').is_file()
+    assert (cloned_v / 'index.md').is_file()
 
 
 def test_check_summary_flag(vault):
@@ -314,10 +310,117 @@ def test_check_summary_flag(vault):
         'abstract_only': 1,
     }
 
-    (vault / 'wiki' / 'bad.md').write_text('# No FM\n', encoding='utf-8')
+    (vault / 'bad.md').write_text('# No FM\n', encoding='utf-8')
     proc_fail = run_cli('check', str(vault), '--summary')
     assert proc_fail.returncode == 1
     summary_fail = json.loads(proc_fail.stdout)
     assert summary_fail['ok'] is False
     assert summary_fail['errors'] == 1
     assert summary_fail['error_codes'] == {'frontmatter_missing': 1}
+
+
+def test_config_precedence_and_allowed_domains(tmp_path, vault):
+    user_cfg = tmp_path / 'config.yaml'
+    user_cfg.write_text(
+        'max_lines: 5\n'
+        'max_sections: 3\n'
+        'allow_internet_search: false\n'
+        'allowed_domains:\n'
+        '  - doi.org\n',
+        encoding='utf-8',
+    )
+    (vault / 'podarcis.yaml').write_text(
+        'max_lines: 500\n'
+        'allowed_domains:\n'
+        '  - company.com\n'
+        '  - doi.org\n',
+        encoding='utf-8',
+    )
+
+    cfg = podarcis.load_config(user_cfg, vault)
+    assert cfg == {
+        'max_lines': 500,
+        'max_sections': 3,
+        'allow_internet_search': False,
+        'allowed_domains': ['company.com', 'doi.org'],
+    }
+
+    (vault / 'files').mkdir(exist_ok=True)
+    (vault / 'files' / 'local.pdf').write_text('pdf', encoding='utf-8')
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        '---\n\n'
+        'Claim A[^a], B[^b], C[^c], D[^d].\n\n'
+        '[^a]: [Paper](https://doi.org/10.1234/example) (p. 1, full-text)\n'
+        '[^b]: [Internal](https://gitlab.company.com/org/repo) (accessed 2026-12-07)\n'
+        '[^c]: [Local](./files/local.pdf) (p. 2, full-text)\n'
+        '[^d]: [Web](https://example.org/post) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+
+    proc = run_cli('check', str(vault), '--config', str(user_cfg), '--summary')
+    assert proc.returncode == 0
+    summary = json.loads(proc.stdout)
+    assert summary['ok'] is True
+    assert summary['warning_codes'] == {'disallowed_domain': 1}
+
+    # CLI --max-lines overrides vault podarcis.yaml (500)
+    proc_cli = run_cli('check', str(vault), '--config', str(user_cfg), '--max-lines', '5', '--summary')
+    assert proc_cli.returncode == 0
+    assert json.loads(proc_cli.stdout)['warning_codes']['page_too_long'] == 2
+
+
+def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, vault):
+    import io
+    import urllib.error
+    import urllib.request
+
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        '---\n\n'
+        'Alpha claim[^s1] and another[^s2] and dead[^s3].\n\n'
+        '[^s1]: [DOI](https://doi.org/10.1234/ok) · [PDF](https://example.org/ok.pdf) (p. 1, full-text)\n'
+        '[^s2]: [DOI](https://doi.org/10.1234/missing) (p. 2, full-text)\n'
+        '[^s3]: [PDF](https://example.org/down.pdf) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+
+    class _OkResp(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            self.close()
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_urlopen(req, timeout=5.0):
+        calls.append((req.get_method(), req.full_url))
+        if req.full_url == 'https://example.org/ok.pdf' and req.get_method() == 'HEAD':
+            raise urllib.error.HTTPError(req.full_url, 405, 'Method Not Allowed', {}, None)
+        if req.full_url == 'https://doi.org/10.1234/missing':
+            raise urllib.error.HTTPError(req.full_url, 404, 'Not Found', {}, None)
+        if req.full_url == 'https://example.org/down.pdf':
+            raise urllib.error.URLError('connection refused')
+        return _OkResp(b'')
+
+    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+
+    # Default check stays offline.
+    offline = podarcis.check_cmd(vault)
+    assert offline['ok'] is True
+    assert calls == []
+
+    # --check-urls probes footnotes and warns without failing ok.
+    online = podarcis.check_cmd(vault, check_urls=True)
+    assert online['ok'] is True
+    broken = [w for w in online['warnings'] if w['code'] == 'broken_url']
+    assert len(broken) == 2
+    assert 'HTTP 404' in broken[0]['message']
+    assert 'unreachable' in broken[1]['message']
+    assert ('GET', 'https://example.org/ok.pdf') in calls

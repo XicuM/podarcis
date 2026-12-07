@@ -57,7 +57,7 @@ Use `snake_case` filenames (e.g., `gene_regulation.md`) for concept pages. If a 
 
 ### OKF page format
 
-Every non-reserved `.md` file in the vault must have YAML frontmatter with a non-empty `type`. Podarcis uses `title` and `description` (OKF's summary field) for `podarcis.py index`, and omits YAML `sources:` in favor of footnotes as the single source of truth:
+Every non-reserved `.md` file in the vault must follow the [Open Knowledge Format (OKF) specification](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) with YAML frontmatter and a non-empty `type`. Podarcis uses `title` and `description` (OKF's summary field) for `podarcis.py index`, and omits YAML `sources:` in favor of footnotes as the single source of truth:
 
 ```markdown
 ---
@@ -85,7 +85,7 @@ Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md`)
 
 ### Footnote citation rules
 
-- **Papers (`doi.org`, `openalex.org`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Include `full-text` (with a locator such as `p. 4` or section name when applicable) or `abstract-only` in the footnote definition. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts.
+- **Papers (`doi.org`, `openalex.org`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Include `full-text` (with a locator such as `p. 4` or section name when applicable) or `abstract-only` in the footnote definition. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts. When a direct open-access PDF URL is also available, you can pair both links in one footnote: `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
 - **Internal docs (Google Drive, GitLab, Confluence):** Cite a canonical or commit-pinned URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations).
 - **Local unhosted/paywalled files:** Link relative to the page, e.g. `[PDF](./files/smith_2024.pdf) (p. 4, full-text)`.
 - **One source of truth:** Keep inline `[^id]` and bottom `[^id]:` definitions in 1-to-1 sync; `podarcis.py check` fails on any undefined or unused footnote.
@@ -104,7 +104,7 @@ Maintain long-term coherence across the vault with four rules:
 - **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`.
 - **Warnings (exit code 0):**
   - Frontmatter & structure: `missing_index`, `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`.
-  - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_domain` (when `allowed_domains` is configured).
+  - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_domain` (when `allowed_domains` is configured), `broken_url` (when `--check-urls` is passed).
   - Page size & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `orphan_page` (no incoming links, checked when ≥3 concept pages exist), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
 
 ## Garden workflow

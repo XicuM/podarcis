@@ -6,13 +6,12 @@ import pytest
 @pytest.fixture
 def vault(tmp_path):
     v = tmp_path / 'vault'
-    wiki = v / 'wiki'
-    wiki.mkdir(parents=True)
-    (wiki / 'index.md').write_text(
+    v.mkdir(parents=True)
+    (v / 'index.md').write_text(
         '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n',
         encoding='utf-8',
     )
-    (wiki / 'alpha.md').write_text(
+    (v / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -24,7 +23,7 @@ def vault(tmp_path):
         '[^s1]: Smith (2024) — [Paper](https://doi.org/10.1234/alpha) (p. 2, full-text)\n',
         encoding='utf-8',
     )
-    (wiki / 'beta.md').write_text(
+    (v / 'beta.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Beta\n'
