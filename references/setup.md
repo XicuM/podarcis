@@ -1,14 +1,24 @@
 # Setup recipe
 
-This recipe guides an agent through setting up a new Podarcis vault, cloning a team vault, or registering an existing folder. It uses explicit user prompts and finishes only when deterministic checks pass.
+This recipe guides an agent through installing Podarcis globally (if needed) and setting up a new vault, cloning a team vault, or registering an existing folder. It uses explicit user prompts and finishes only when deterministic checks pass.
 
 ## What it sets up
 
-1. A local entry in `~/.config/podarcis/vaults.yaml` (or `$PODARCIS_VAULTS`) mapping a short vault name to any directory on disk.
-2. A single-repo vault at that directory containing `wiki/index.md` and a standalone `AGENTS.md` (plus optional `podarcis.yaml` and `.gitignore` for `files/`).
-3. Optional agent-specific MCP/CLI wiring **only** if `podarcis.yaml` recommends tools and the user asks to configure their active agent.
+1. The global `podarcis` skill (if not already installed on the machine).
+2. A local entry in `~/.config/podarcis/vaults.yaml` (or `$PODARCIS_VAULTS`) mapping a short vault name to any directory on disk.
+3. A single-repo vault at that directory containing `wiki/index.md` and a standalone `AGENTS.md` (plus optional `podarcis.yaml` and `.gitignore` for `files/`).
+4. Optional agent-specific MCP/CLI wiring **only** if `podarcis.yaml` recommends tools and the user asks to configure their active agent.
 
 ## Protocol
+
+0. **Install the skill globally (skip if already installed):**
+   - Check if Podarcis is already installed in `~/.agents/skills/podarcis` (or the active agent's global skills directory).
+   - If not, install it with `npx skills add XicuM/podarcis-skill -g`, or clone it directly:
+     ```bash
+     git clone https://github.com/XicuM/podarcis-skill.git ~/.agents/skills/podarcis
+     ```
+     If `~/.claude` exists and the user uses Claude Code, symlink `~/.claude/skills/podarcis` to `~/.agents/skills/podarcis`.
+   - Set `$podarcis_skill` to that installed directory and continue immediately to Step 1.
 
 1. **Gather requirements (ask only what is missing):**
    - **Vault name** (short slug, e.g. `science`, `team-x`) and a 1-line **description** (so agents in other projects know when to consult it).
@@ -43,5 +53,6 @@ This recipe guides an agent through setting up a new Podarcis vault, cloning a t
 
 ## Done when
 
-1. `uv run "$podarcis_skill/scripts/podarcis.py" vaults` lists the new/cloned vault with `"exists": true` and `"has_wiki": true`.
-2. `uv run "$podarcis_skill/scripts/podarcis.py" check <vault-name>` exits `0` with `"ok": true`.
+1. The `podarcis` skill is installed globally and `$podarcis_skill/scripts/podarcis.py` is runnable.
+2. `uv run "$podarcis_skill/scripts/podarcis.py" vaults` lists the new/cloned vault with `"exists": true` and `"has_wiki": true`.
+3. `uv run "$podarcis_skill/scripts/podarcis.py" check <vault-name>` exits `0` with `"ok": true`.

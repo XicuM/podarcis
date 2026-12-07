@@ -4,10 +4,17 @@ A portable skill for building and maintaining **Open Knowledge Format (OKF)** Ma
 
 ## Quick start
 
-1. Install this skill globally for your agent harness (for example, symlink or copy this directory to `~/.agents/skills/podarcis` or `~/.claude/skills/podarcis`).
-2. Ask your agent to **set up a Podarcis vault** (new or cloned from a team repo) following [references/setup.md](references/setup.md).
-   - Vaults can live anywhere on disk and are registered in `~/.config/podarcis/vaults.yaml`.
-   - Each vault is a single plain Git repo (`AGENTS.md` + `wiki/`), so teammates can `git clone` a team vault and use it immediately with any agent.
+**Option A — Paste this prompt into any agent** (installs Podarcis globally and guides you through setting up or cloning your first vault):
+
+> Follow https://raw.githubusercontent.com/XicuM/podarcis-skill/master/references/setup.md to install Podarcis and set up my first vault.
+
+**Option B — Install the skill first, then ask your agent to set up a vault:**
+
+```bash
+npx skills add XicuM/podarcis-skill -g
+```
+
+Then ask your agent: *"Set up a Podarcis vault"* (new or cloned from a team repo). Vaults can live anywhere on disk and are registered in `~/.config/podarcis/vaults.yaml`. Each vault is a single plain Git repo (`AGENTS.md` + `wiki/`), so teammates can `git clone` a team vault and use it immediately with any agent.
 
 ## CLI tools
 
