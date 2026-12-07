@@ -26,6 +26,7 @@ uv run scripts/extract.py "<tmp-dir>/paper.pdf" --out "<tmp-dir>/paper.md"
 ```
 
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.
+- Whenever a paper has an open-access PDF URL (e.g., `best_oa_location.pdf_url`, arXiv, PMC), always record it for the footnote alongside the DOI.
 - Remove `<tmp-dir>` once synthesis is complete.
 - `OPENALEX_API_KEY` is optional for metadata and open-access fallback `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request); surface rate limits or paywalls rather than retrying blindly.
 
@@ -39,7 +40,7 @@ uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 
 - PDF extraction runs without OCR (`use_ocr=False`), so scanned/image-only PDFs fail with no extractable text.
 - Remove `<tmp-dir>` once synthesis is complete.
-- For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<vault-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), optionally paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`). Similarly, for open-access papers, you can pair `[DOI](https://doi.org/...) · [PDF](<oa-pdf-url>)` in the footnote so readers get both a permanent identifier and one-click PDF access.
+- For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<vault-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), optionally paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`). For open-access papers, always pair `[DOI](https://doi.org/...) · [PDF](<oa-pdf-url>)` in the footnote—never leave a DOI-only citation when an online PDF URL is available.
 
 ## Internal docs (Google Drive, GitLab, etc.)
 

@@ -63,7 +63,7 @@ Bulk RNA sequencing averages expression across millions of cells, masking rare t
 
 [^alberts_2022]: Alberts et al. (2022), *Molecular Biology of the Cell* (7th ed.) — [Book](https://www.ncbi.nlm.nih.gov/books/NBK26872/) (Ch. 7, full-text)
 [^ptashne_2004]: Ptashne & Gann (2004) — [Paper](https://doi.org/10.1038/nrg1316) (pp. 255–261, full-text)
-[^bartel_2018]: Bartel (2018) — [Paper](https://doi.org/10.1016/j.cell.2018.03.006) (Sec. 2, full-text)
-[^stuart_2019]: Stuart & Satija (2019) — [Paper](https://doi.org/10.1038/s41576-019-0093-7) (p. 258, full-text)
-[^smith_2024]: Smith et al. (2024) — [Paper](https://doi.org/10.1234/example) (p. 4, full-text)
+[^bartel_2018]: Bartel (2018) — [DOI](https://doi.org/10.1016/j.cell.2018.03.006) · [PDF](https://pmc.ncbi.nlm.nih.gov/articles/PMC5989710/pdf/nihms954505.pdf) (Sec. 2, full-text)
+[^stuart_2019]: Stuart & Satija (2019) — [DOI](https://doi.org/10.1038/s41576-019-0093-7) · [PDF](https://www.nature.com/articles/s41576-019-0093-7.pdf) (p. 258, full-text)
+[^smith_2024]: Smith et al. (2024) — [DOI](https://doi.org/10.1234/example) · [PDF](https://arxiv.org/pdf/2401.00001.pdf) (p. 4, full-text)
 ```
