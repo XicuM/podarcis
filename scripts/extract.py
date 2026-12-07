@@ -107,7 +107,11 @@ def extract_pptx(path: Path) -> str:
                 parts.append(shape.text_frame.text.strip())
             elif getattr(shape, 'has_table', False) and shape.has_table:
                 parts.append(table([[c.text for c in r.cells] for r in shape.table.rows]))
-        if slide.has_notes_slide and slide.notes_slide.notes_text_frame.text.strip():
+        if (
+            slide.has_notes_slide
+            and slide.notes_slide.notes_text_frame is not None
+            and slide.notes_slide.notes_text_frame.text.strip()
+        ):
             notes = slide.notes_slide.notes_text_frame.text.strip()
             parts.append('Speaker notes:\n\n' + notes)
         slides.append('\n\n'.join(parts))

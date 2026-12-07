@@ -21,7 +21,7 @@ import yaml
 
 VERSION = '0.1.0'
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
-FENCE_RE = re.compile(r'^(`{3,}|~{3,})')
+FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
 FOOTNOTE_DEF_RE = re.compile(r'^\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$')
 FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\]')
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
@@ -135,7 +135,7 @@ def iter_markdown_files(root: Path) -> list[Path]:
     files: list[Path] = []
     for path in root.rglob('*.md'):
         rel_parts = path.relative_to(root).parts
-        if any(part.startswith('.') for part in rel_parts):
+        if any(part.startswith('.') for part in rel_parts) or rel_parts[0] == 'files':
             continue
         files.append(path)
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())
@@ -144,16 +144,17 @@ def iter_markdown_files(root: Path) -> list[Path]:
 def strip_fences(lines: list[str]) -> list[tuple[int, str]]:
     """Return (1-based line_number, line_text) pairs outside fenced code blocks."""
     out: list[tuple[int, str]] = []
-    fence: str | None = None
+    fence: tuple[str, int] | None = None
     for idx, line in enumerate(lines, 1):
         m = FENCE_RE.match(line)
         if m:
-            marker = m.group(1)[0]
+            marker, length, rest = m.group(1)[0], len(m.group(1)), m.group(2)
             if fence is None:
-                fence = marker
-            elif fence == marker:
+                fence = (marker, length)
+                continue
+            if marker == fence[0] and length >= fence[1] and not rest.strip():
                 fence = None
-            continue
+                continue
         if fence is None:
             out.append((idx, line))
     return out
@@ -218,6 +219,10 @@ def setup_cmd(
         or 'vault'
     )
     entries = load_registry(registry_path)
+    if slug in entries and Path(entries[slug]['path']).expanduser().resolve() != vault_path:
+        raise ValueError(
+            f'Vault name {slug!r} is already registered to {entries[slug]["path"]}; pass --name to choose another.'
+        )
     existing_desc = entries.get(slug, {}).get('description', '')
     desc = description if description is not None else (existing_desc or f'{vault_path.name} wiki')
 
@@ -309,7 +314,7 @@ def _probe_url(url: str, timeout: float = 5.0) -> str | None:
             with urllib.request.urlopen(req, timeout=timeout):
                 return None
         except urllib.error.HTTPError as err:
-            if method == 'HEAD' and err.code in (405, 501):
+            if method == 'HEAD' and err.code in (400, 403, 405, 501):
                 continue
             return f'returned HTTP {err.code}'
         except (urllib.error.URLError, TimeoutError, OSError) as err:
@@ -400,7 +405,12 @@ def check_cmd(
                 stale_after = meta.get('stale_after')
                 if stale_after is not None:
                     try:
-                        exp = stale_after if isinstance(stale_after, datetime.date) else datetime.date.fromisoformat(str(stale_after))
+                        if isinstance(stale_after, datetime.datetime):
+                            exp = stale_after.date()
+                        elif isinstance(stale_after, datetime.date):
+                            exp = stale_after
+                        else:
+                            exp = datetime.date.fromisoformat(str(stale_after))
                         if exp < today:
                             warnings.append({'code': 'stale_after_expired', 'page': rel, 'message': f'stale_after {exp.isoformat()} has passed.'})
                     except ValueError:
@@ -446,7 +456,8 @@ def check_cmd(
                     if re.search(r'\babstract-only\b', fbody, re.I):
                         abstract_only.append({'page': rel, 'id': fid})
                     if domains:
-                        for url in HTTP_URL_RE.findall(fbody):
+                        for raw_url in HTTP_URL_RE.findall(fbody):
+                            url = raw_url.rstrip('.,;:')
                             host = (urllib.parse.urlparse(url).hostname or '').lower()
                             if host and not any(host == d or host.endswith(f'.{d}') for d in domains):
                                 warnings.append({
@@ -456,8 +467,8 @@ def check_cmd(
                                     'message': f'Footnote [^{fid}] URL host {host!r} is not in allowed_domains.',
                                 })
                     if check_urls:
-                        for url in HTTP_URL_RE.findall(fbody):
-                            url_occurrences.append((rel, ln, fid, url))
+                        for raw_url in HTTP_URL_RE.findall(fbody):
+                            url_occurrences.append((rel, ln, fid, raw_url.rstrip('.,;:')))
             else:
                 for fid in FOOTNOTE_REF_RE.findall(plain):
                     refs.add(fid)

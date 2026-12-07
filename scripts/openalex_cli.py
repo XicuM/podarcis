@@ -58,11 +58,6 @@ _API_CLIENT = http_client.HttpClient(
     qps=10.0,
     referer="https://github.com/google-deepmind/science-skills/tree/main/literature-search-openalex",
 )
-_PDF_CLIENT = http_client.HttpClient(
-    PDF_BASE_URL,
-    qps=1.0,
-    referer="https://github.com/google-deepmind/science-skills/tree/main/literature-search-openalex",
-)
 
 
 DEFAULT_PER_PAGE = 25
@@ -220,9 +215,7 @@ def fetch_with_retry(
   full_url = _build_url_with_api_key(full_url, api_key)
 
   try:
-    if url.startswith(PDF_BASE_URL):
-      resp = _PDF_CLIENT.fetch(full_url, max_retries=max_retries)
-    elif url.startswith(BASE_URL):
+    if url.startswith(BASE_URL):
       resp = _fetch_api(full_url, max_retries)
     else:
       raise ValueError(f"Unsupported URL base: {url}")
@@ -381,6 +374,7 @@ def _try_download_url(url: str, output_path: str) -> bool:
   try:
     if urllib.parse.urlsplit(url).scheme != "https":
       raise ValueError("PDF downloads require HTTPS.")
+    output.parent.mkdir(parents=True, exist_ok=True)
     with (
         httpx.Client(timeout=PDF_TIMEOUT_SECS, follow_redirects=True) as client,
         client.stream("GET", url) as response,

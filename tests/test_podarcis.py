@@ -547,3 +547,98 @@ def test_check_folder_too_crowded(vault):
     proc_1 = run_cli('check', str(vault), '--max-pages-per-dir', '1', '--summary')
     assert proc_1.returncode == 0
     assert json.loads(proc_1.stdout)['warning_codes']['folder_too_crowded'] == 2
+
+
+def test_check_stale_after_datetime_and_ignores_files_dir(vault):
+    (vault / 'files').mkdir()
+    (vault / 'files' / 'notes.md').write_text('# Untracked raw notes\n', encoding='utf-8')
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        'stale_after: 2020-01-01T00:00:00\n'
+        '---\n\n'
+        'Alpha body.\n',
+        encoding='utf-8',
+    )
+
+    assert [i['path'] for i in podarcis.index_cmd(vault)] == ['alpha.md', 'beta.md']
+    report = podarcis.check_cmd(vault)
+    assert report['ok'] is True
+    assert report['errors'] == []
+    assert [w['code'] for w in report['warnings']] == ['stale_after_expired']
+
+
+def test_setup_rejects_slug_collision(tmp_path):
+    reg = tmp_path / 'vaults.yaml'
+    v1 = tmp_path / 'work' / 'wiki'
+    v2 = tmp_path / 'personal' / 'wiki'
+    podarcis.setup_cmd(v1, reg)
+    with pytest.raises(ValueError, match='already registered'):
+        podarcis.setup_cmd(v2, reg)
+
+
+def test_check_ignores_nested_and_indented_fences(vault):
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        '---\n\n'
+        'Alpha lead.\n\n'
+        '- Example:\n\n'
+        '  ```markdown\n'
+        '  Fake[^indented] and [bad](./missing.md)\n'
+        '  ```\n\n'
+        '````markdown\n'
+        '```python\n'
+        'print("inner")\n'
+        '```\n'
+        'Still fenced[^nested] and [bad2](./missing2.md)\n'
+        '````\n',
+        encoding='utf-8',
+    )
+    report = podarcis.check_cmd(vault)
+    assert report['ok'] is True
+    assert report['errors'] == []
+
+
+def test_check_urls_head_403_fallback_and_trailing_punctuation(monkeypatch, vault):
+    import io
+    import urllib.error
+    import urllib.request
+
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        '---\n\n'
+        'Alpha claim[^s1].\n\n'
+        '[^s1]: See https://example.org/protected.\n',
+        encoding='utf-8',
+    )
+
+    class _OkResp(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            self.close()
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_urlopen(req, timeout=5.0):
+        calls.append((req.get_method(), req.full_url))
+        if req.get_method() == 'HEAD':
+            raise urllib.error.HTTPError(req.full_url, 403, 'Forbidden', {}, None)
+        return _OkResp(b'')
+
+    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+
+    report = podarcis.check_cmd(vault, check_urls=True)
+    assert report['ok'] is True
+    assert [w for w in report['warnings'] if w['code'] == 'broken_url'] == []
+    assert ('HEAD', 'https://example.org/protected') in calls
+    assert ('GET', 'https://example.org/protected') in calls
+    assert all(not url.endswith('.') for _, url in calls)
