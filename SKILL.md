@@ -1,5 +1,5 @@
 ---
-name: podarcis-skill
+name: podarcis
 description: Maintain OKF Markdown knowledge wikis across personal and team vaults using ephemeral source ingestion, Wikipedia-style editorial rules, and deterministic validation. Use when reading, updating, or gardening a Podarcis wiki vault, or setting up a new or cloned vault.
 license: Apache-2.0
 metadata:

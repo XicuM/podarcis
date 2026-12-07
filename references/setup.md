@@ -5,11 +5,11 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 ## Protocol
 
 0. **Install the skill globally (skip if already installed):**
-   - Check whether Podarcis is already installed (e.g., `~/.agents/skills/podarcis-skill` or `~/.agents/skills/podarcis`). If not, install it:
+   - Check whether Podarcis is already installed (e.g., `~/.agents/skills/podarcis` or `~/.agents/skills/podarcis-skill`). If not, install it:
      ```bash
-     npx skills add XicuM/podarcis-skill -g
+     npx skills add XicuM/podarcis -g
      ```
-     (Or `git clone https://github.com/XicuM/podarcis-skill.git ~/.agents/skills/podarcis-skill`; symlink into `~/.claude/skills/` if `~/.claude` exists.)
+     (Or `git clone https://github.com/XicuM/podarcis.git ~/.agents/skills/podarcis`; symlink into `~/.claude/skills/` if `~/.claude` exists.)
    - Use that installed directory as `<skill-dir>` and continue immediately.
 
 1. **Ask at most one question (skip if the user already gave a path or URL):**
