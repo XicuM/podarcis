@@ -34,7 +34,7 @@ FOOTNOTE_DEF_RE = re.compile(r'^\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$')
 FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\]')
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
-PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org|openalex\.org|arxiv\.org|pubmed\.ncbi\.nlm\.nih\.gov)/', re.I)
+PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
 

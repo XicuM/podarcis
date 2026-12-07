@@ -31,7 +31,7 @@ If the user did not name a vault, check whether the current working directory is
 1. **Orient & sync:** Run `uv run scripts/podarcis.py status "<vault>"` (omitting `"<vault>"` auto-detects from `cwd` or a single-vault registry; pass `--json` for structured output). This shows `read_only`, Git branch/clean state, `search_mode`, `allowed_sources`, and health counts in one call. Never touch uncommitted user changes; ask before pulling if dirty. Otherwise run `git -C "<vault-path>" pull --rebase` (if a remote is configured); if it conflicts, stop and ask the user how to resolve it.
 2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<vault>" [subpath]` (or `rg` inside `<vault-path>`) before creating or editing any page.
 3. **Read sources selectively:** Check `search_mode` and `allowed_sources` from `status` (plus `<vault>/AGENTS.md` if present, for saved upstream sources and team CLI/MCP instructions) before searching—respect `search_mode` (`none`: no web search or `openalex_cli.py`; `academic`: `openalex_cli.py` only, no general web search; `open`: web search + `openalex_cli.py`). Inspect abstracts, headings, and relevant sections only; never cite material you did not read. See [the sources guide](references/sources.md).
-4. **Integrate cleanly:** Edit pages in `<vault-path>` following the Vault contract and Wiki style rules below; link any new page from its folder's `index.md` (or a parent concept page) and link every subfolder's `index.md` from its parent `index.md` so nothing is orphaned.
+4. **Integrate cleanly:** Edit pages in `<vault-path>` following the Vault contract and Wiki style rules below. Integrate new material into existing concept pages—refactoring, merging overlapping pages, or reorganizing folders as needed rather than bolting content on. Link any new page from its folder's `index.md` (or a parent concept page) and link every subfolder's `index.md` from its parent `index.md` so nothing is orphaned.
 5. **Verify:** Run `uv run scripts/podarcis.py check "<vault>" [paths...]` (pass touched files/folders to filter output, `--errors-only` to hide warnings, or `--summary` for counts) and fix all reported errors before finishing.
 6. **Commit and push (if Git):** If `<vault-path>` is a Git repo, stage only the files you changed and commit with a concise message. If a remote is configured (and no unrelated uncommitted changes block a rebase), run `git -C "<vault-path>" pull --rebase && git -C "<vault-path>" push`; never force-push, and if the rebase conflicts, stop and ask the user before resolving or pushing.
 
@@ -91,19 +91,22 @@ Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` 
 
 ### Footnote citation rules
 
-- **Papers (`doi.org`, `openalex.org`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Include `full-text` (with a locator such as `p. 4` or section name when applicable) or `abstract-only` in the footnote definition. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts; when `search_mode: academic` is active, `abstract-only` citations are forbidden and fail validation (`abstract_only_citation`). When a direct open-access PDF URL is also available, you can pair both links in one footnote: `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
+Every factual claim belongs to an inline `[^id]` footnote with a matching `[^id]:` definition (kept in 1-to-1 sync; `podarcis.py check` fails on undefined or unused footnotes). Never cite a primary URL you did not read—when summarizing a fact already sourced elsewhere in the vault, link to that vault page instead.
+
+- **Papers (`doi.org`, `openalex.org/W...`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Tag each footnote `full-text` (with a locator like `p. 4` or section name) or `abstract-only`. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts; when `search_mode: academic` is active, `abstract-only` citations fail validation (`abstract_only_citation`). When an open-access PDF is available, pair both links: `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
+- **Bibliographic metadata (`openalex.org/A...`, `I...`):** When citing OpenAlex author or institution records solely for authorship or affiliation facts, tag `(metadata-only, accessed YYYY-MM-DD)` rather than `full-text` or `abstract-only`.
 - **Internal docs (Google Drive, GitLab, Confluence):** Cite a canonical or commit-pinned URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations).
 - **Local unhosted/paywalled files:** Link relative to the page, e.g. `[PDF](./files/smith_2024.pdf) (p. 4, full-text)`.
-- **One source of truth:** Keep inline `[^id]` and bottom `[^id]:` definitions in 1-to-1 sync; `podarcis.py check` fails on any undefined or unused footnote.
 
 ## Wiki style (Wikipedia rules)
 
-Maintain long-term coherence across the vault with four rules:
+Maintain long-term coherence and high signal-to-noise across the vault with five rules:
 
-- **Lead as scope contract (`WP:LEAD`):** The opening paragraph before the first `##` heading defines the single concept and summarizes the whole page. If new material doesn't fit that lead, it belongs on a different page.
-- **Summary style (`WP:SUMMARY`):** When a section grows large enough to stand on its own, spin it out into its own page and leave a 2–3 sentence summary plus a relative link.
+- **Lead as scope contract (`WP:LEAD`):** Organize by concept, never by source (no per-paper summary pages). The opening paragraph before the first `##` heading defines the single concept and summarizes the whole page; if new material doesn't fit that lead, it belongs on a different page.
+- **Summary style (`WP:SUMMARY`):** Keep canonical detail (explanations, tables, definitions) on one page and replace repeats elsewhere with a 1-sentence link. When a section grows large enough to stand on its own, spin it out into its own page and leave a 2–3 sentence summary plus a relative link.
 - **No unflagged synthesis (`WP:SYNTH`):** Never combine claims from separate sources to imply a conclusion neither source states. If you record a hypothesis or inference, mark it explicitly as an inference, not a cited fact.
-- **Integrate, don't append (`WP:COATRACK`, `WP:UNDUE`):** Each fact has one home. Rewrite or delete superseded claims (Git keeps history); never add `## Update` logs, keep weight proportional, and state source disagreements neutrally.
+- **Integrate, prune, don't append (`WP:COATRACK`, `WP:UNDUE`):** Each fact has one home. Rewrite or delete superseded claims, merge overlapping or stub pages, flatten sparse subfolders (1–2 pages), and delete obsolete pages rather than letting them rot (Git keeps history; update incoming links and `index.md`). Never add `## Update` logs, keep weight proportional, and state source disagreements neutrally.
+- **Concise, direct prose:** Write tight, scannable prose with zero filler (no *"This page discusses..."* meta-commentary, no verbatim repetition of frontmatter, no raw bullet-dump notes). Keep every `index.md` a crisp, grouped map with one-line descriptions.
 
 ## Validator checks (`podarcis.py check`)
 
@@ -119,5 +122,6 @@ When asked to **garden** a vault:
 
 1. Run `uv run scripts/podarcis.py check "<vault>"` and `uv run scripts/podarcis.py index "<vault>"`.
 2. Fix all errors.
-3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; split `folder_too_crowded` folders into nested subfolders with their own `index.md` linked from the parent `index.md`; add a `missing_lead` opening paragraph; merge duplicate concepts; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_source` citations.
-4. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.
+3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; split `folder_too_crowded` folders into nested subfolders with their own `index.md` linked from the parent `index.md`; add a `missing_lead` opening paragraph; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_source` citations.
+4. Audit structure and prune redundancy (beyond validator warnings): review the `index.md` tree and pages to merge overlapping or stub concepts, delete obsolete or per-source dump pages, flatten sparse subfolders, deduplicate repeated explanations/tables into one canonical page + links, tighten verbose prose, and rename/reorganize folders whose taxonomy has drifted—updating all incoming links and `index.md` maps, then re-running `podarcis.py check`.
+5. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.
