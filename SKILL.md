@@ -53,7 +53,7 @@ my-vault/                    # Any path on disk, registered in ~/.config/podarci
 └── <concept>.md             # snake_case OKF concept pages (nested folders allowed)
 ```
 
-Use `snake_case` filenames (e.g., `gene_regulation.md`) for concept pages. If a legacy vault has a `wiki/` subdirectory, `podarcis.py` uses `wiki/` as the wiki root.
+Use `snake_case` filenames (e.g., `gene_regulation.md`) for concept pages.
 
 ### OKF page format
 
