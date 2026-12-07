@@ -1,24 +1,25 @@
 ---
 name: podarcis
-description: Maintain OKF Markdown knowledge wikis across personal and team vaults using ephemeral source ingestion, Wikipedia-style editorial rules, and deterministic validation. Use when reading, updating, or gardening a Podarcis wiki vault, or setting up a new or cloned vault.
+description: Maintain Open Knowledge Format (OKF) Markdown knowledge wikis across personal and team vaults using ephemeral source ingestion, Wikipedia-style editorial rules, and deterministic validation. Use when reading, updating, ingesting papers or docs into, or gardening an OKF or Podarcis wiki vault, or setting up a new or cloned vault.
 license: Apache-2.0
+compatibility: Requires uv, Python 3.11+, and git (for remote vaults).
 metadata:
-  version: 0.1.0
+  version: "0.1.0"
 ---
 
 # Podarcis
 
 Podarcis is a portable skill for building and maintaining **Open Knowledge Format (OKF)** Markdown wikis across any number of personal or team vaults. Sources are ingested ephemerally (via MCP or a temporary directory), synthesized into single-concept wiki pages with canonical URL citations, and verified with a deterministic CLI (`podarcis.py check`).
 
-Requires `uv`, Python 3.11+, and `git` for remote vaults. In commands below, `<skill-dir>` is the directory containing this `SKILL.md`, `<vault-path>` is the vault's filesystem path, and `<vault>` is either a registered vault name or `<vault-path>`.
+In commands below, `scripts/...` paths are relative to the directory containing this `SKILL.md`, `<vault-path>` is the vault's filesystem path, and `<vault>` is either a registered vault name or `<vault-path>`.
 
 ## Vaults and setup
 
-Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). List or set up vaults in one command:
+Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`), with per-vault overrides in `<vault>/podarcis.yaml` (`max_lines`, `max_sections`, `allow_internet_search`, `allowed_domains`). List or set up vaults in one command:
 
 ```bash
-uv run "<skill-dir>/scripts/podarcis.py" vaults
-uv run "<skill-dir>/scripts/podarcis.py" setup <path> [--clone <url>]
+uv run scripts/podarcis.py vaults
+uv run scripts/podarcis.py setup <path> [--clone <url>]
 ```
 
 For full setup options, see [the setup recipe](references/setup.md).
@@ -28,15 +29,15 @@ For full setup options, see [the setup recipe](references/setup.md).
 If the user did not name a vault, check whether the current working directory is a vault or run `podarcis.py vaults`; ask if multiple vaults could apply. For read-only questions, stop after mapping and reading the relevant pages.
 
 1. **Sync (if `<vault-path>` is a Git repo with a remote):** Run `git -C "<vault-path>" status --porcelain`. Never touch uncommitted user changes; ask before pulling if dirty. Otherwise run `git -C "<vault-path>" pull --rebase`.
-2. **Map existing knowledge:** Run `uv run "<skill-dir>/scripts/podarcis.py" index "<vault>" --text` (or `rg` inside `wiki/`) before creating or editing any page.
-3. **Read sources selectively:** Inspect abstracts, headings, and relevant sections only; never cite material you did not read. See [the sources guide](references/sources.md).
-4. **Integrate cleanly:** Edit `wiki/` following the Vault contract and Wiki style rules below; link any new top-level page from `wiki/index.md` or a parent concept page so it is not orphaned.
-5. **Verify:** Run `uv run "<skill-dir>/scripts/podarcis.py" check "<vault>"` and fix all reported errors before finishing.
+2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<vault>" --text` (or `rg` inside `<vault-path>`) before creating or editing any page.
+3. **Read sources selectively:** Check `<vault>/podarcis.yaml` (and `~/.config/podarcis/config.yaml`) before searching—if `allow_internet_search: false`, do not use web search or `openalex_cli.py`, and stick to local files or approved internal sources. Inspect abstracts, headings, and relevant sections only; never cite material you did not read. See [the sources guide](references/sources.md).
+4. **Integrate cleanly:** Edit pages in `<vault-path>` following the Vault contract and Wiki style rules below; link any new top-level page from `index.md` or a parent concept page so it is not orphaned.
+5. **Verify:** Run `uv run scripts/podarcis.py check "<vault>"` and fix all reported errors before finishing.
 6. **Commit and push (if Git):** If `<vault-path>` is a Git repo, stage only the files you changed and commit with a concise message. Only if a remote is configured (and no unrelated uncommitted changes block a rebase), run `git -C "<vault-path>" pull --rebase && git -C "<vault-path>" push`.
 
 ## Sources (ephemeral by default)
 
-Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temporary directory, synthesize into `wiki/`, and discard the temporary download. Use an untracked (`files/` in `.gitignore`) local folder only for paywalled or unhosted files you need to re-verify later; see [the sources guide](references/sources.md) for commands and selective-reading steps.
+Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temporary directory, synthesize into the vault, and discard the temporary download. Use an untracked (`files/` in `.gitignore`) local folder only for paywalled or unhosted files you need to re-verify later; see [the sources guide](references/sources.md) for commands and selective-reading steps.
 
 ## Vault contract
 
@@ -44,20 +45,19 @@ Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temp
 
 ```text
 my-vault/                    # Any path on disk, registered in ~/.config/podarcis/vaults.yaml
-├── podarcis.yaml            # Optional: vault scope + recommended MCPs/CLIs for teammates
+├── podarcis.yaml            # Optional per-vault overrides (max_lines, max_sections, allow_internet_search, allowed_domains)
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only
-└── wiki/
-    ├── index.md             # Reserved OKF bundle map (links to top-level concepts)
-    ├── log.md               # Optional reserved OKF changelog
-    └── <concept>.md         # snake_case OKF concept pages (nested folders allowed)
+├── index.md                 # Reserved OKF bundle map (links to top-level concepts)
+├── log.md                   # Optional reserved OKF changelog
+└── <concept>.md             # snake_case OKF concept pages (nested folders allowed)
 ```
 
-Use `snake_case` filenames (e.g., `gene_regulation.md`) for concept pages. If a vault has no `wiki/` subdirectory, `podarcis.py` treats the vault root itself as the wiki directory.
+Use `snake_case` filenames (e.g., `gene_regulation.md`) for concept pages. If a legacy vault has a `wiki/` subdirectory, `podarcis.py` uses `wiki/` as the wiki root.
 
 ### OKF page format
 
-Every non-reserved `.md` file in `wiki/` must have YAML frontmatter with a non-empty `type`. Podarcis uses `title` and `description` (OKF's summary field) for `podarcis.py index`, and omits YAML `sources:` in favor of footnotes as the single source of truth:
+Every non-reserved `.md` file in the vault must have YAML frontmatter with a non-empty `type`. Podarcis uses `title` and `description` (OKF's summary field) for `podarcis.py index`, and omits YAML `sources:` in favor of footnotes as the single source of truth:
 
 ```markdown
 ---
@@ -87,12 +87,12 @@ Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md`)
 
 - **Papers (`doi.org`, `openalex.org`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Include `full-text` (with a locator such as `p. 4` or section name when applicable) or `abstract-only` in the footnote definition. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts.
 - **Internal docs (Google Drive, GitLab, Confluence):** Cite a canonical or commit-pinned URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations).
-- **Local unhosted/paywalled files:** Link relative to the page, e.g. `[PDF](../files/smith_2024.pdf) (p. 4, full-text)`.
+- **Local unhosted/paywalled files:** Link relative to the page, e.g. `[PDF](./files/smith_2024.pdf) (p. 4, full-text)`.
 - **One source of truth:** Keep inline `[^id]` and bottom `[^id]:` definitions in 1-to-1 sync; `podarcis.py check` fails on any undefined or unused footnote.
 
 ## Wiki style (Wikipedia rules)
 
-Maintain long-term coherence across `wiki/` with four rules:
+Maintain long-term coherence across the vault with four rules:
 
 - **Lead as scope contract (`WP:LEAD`):** The opening paragraph before the first `##` heading defines the single concept and summarizes the whole page. If new material doesn't fit that lead, it belongs on a different page.
 - **Summary style (`WP:SUMMARY`):** When a section grows large enough to stand on its own, spin it out into its own page and leave a 2–3 sentence summary plus a relative link.
@@ -104,14 +104,14 @@ Maintain long-term coherence across `wiki/` with four rules:
 - **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`.
 - **Warnings (exit code 0):**
   - Frontmatter & structure: `missing_index`, `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`.
-  - Citations: `footnote_no_link`, `paper_missing_coverage`.
+  - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_domain` (when `allowed_domains` is configured).
   - Page size & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `orphan_page` (no incoming links, checked when ≥3 concept pages exist), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
 
 ## Garden workflow
 
 When asked to **garden** a vault:
 
-1. Run `uv run "<skill-dir>/scripts/podarcis.py" check "<vault>"` and `uv run "<skill-dir>/scripts/podarcis.py" index "<vault>" --text`.
+1. Run `uv run scripts/podarcis.py check "<vault>"` and `uv run scripts/podarcis.py index "<vault>" --text`.
 2. Fix all errors.
-3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; add a `missing_lead` opening paragraph; merge duplicate concepts; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata.
+3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; add a `missing_lead` opening paragraph; merge duplicate concepts; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_domain` citations.
 4. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.

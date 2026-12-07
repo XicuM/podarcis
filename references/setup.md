@@ -2,15 +2,17 @@
 
 Install Podarcis globally (if needed) and create, clone, or register a vault in one command.
 
+**Prerequisites:** `uv` and `git` must be installed (ask the user to install `uv` if missing; fall back to `git clone` in Step 0 if `npx` is unavailable).
+
 ## Protocol
 
 0. **Install the skill globally (skip if already installed):**
-   - Check whether Podarcis is already installed (e.g., `~/.agents/skills/podarcis` or `~/.agents/skills/podarcis-skill`). If not, install it:
+   - Check whether Podarcis is already installed in your agent's skills directory. If not, install it:
      ```bash
      npx skills add XicuM/podarcis -g
      ```
-     (Or `git clone https://github.com/XicuM/podarcis.git ~/.agents/skills/podarcis`; symlink into `~/.claude/skills/` if `~/.claude` exists.)
-   - Use that installed directory as `<skill-dir>` and continue immediately.
+     (Or `git clone https://github.com/XicuM/podarcis.git` into your agent's skills directory.)
+   - Commands below use `scripts/...` paths relative to that installed skill directory.
 
 1. **Ask at most one question (skip if the user already gave a path or URL):**
    - *"Where should your vault live? Share a path (new or existing folder) or a Git URL to clone."*
@@ -18,25 +20,26 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 
 2. **Run one setup command:**
    ```bash
-   uv run "<skill-dir>/scripts/podarcis.py" setup <path> [--clone <url>] [--name <slug>] [--description "<desc>"]
+   uv run scripts/podarcis.py setup <path> [--clone <url>] [--name <slug>] [--description "<desc>"]
    ```
    `setup` auto-detects the mode:
    - **`--clone <url>`:** Clones into `<path>` and registers it.
    - **Existing non-empty `<path>`:** Registers it in `~/.config/podarcis/vaults.yaml` without touching existing files.
-   - **New or empty `<path>`:** Creates `wiki/index.md`, `.gitignore` (`files/`), initializes Git, and registers it.
+   - **New or empty `<path>`:** Creates `index.md`, `.gitignore` (`files/`), initializes Git, and registers it.
 
 3. **Verify:**
-   - **New vault:** Run `uv run "<skill-dir>/scripts/podarcis.py" check <name> --summary` (must show `"ok": true`).
+   - **Registration:** Run `uv run scripts/podarcis.py vaults` and confirm the new `<name>` appears.
+   - **New vault:** Run `uv run scripts/podarcis.py check <name> --summary` (must show `"ok": true`).
    - **Existing/cloned vault:** `setup` output is enough; optionally run `check <name> --summary` to report current health without blocking setup.
 
 ## Optional follow-ups
 
-- **Team tools (`podarcis.yaml`):** Only if `podarcis.yaml` lists recommended MCPs/CLIs and the user asks to configure their agent, ask which agent config to update before editing it.
+- **Per-vault config (`podarcis.yaml` / `AGENTS.md`):** `<vault>/podarcis.yaml` can override `~/.config/podarcis/config.yaml` (`max_lines`, `max_sections`, `allow_internet_search`, `allowed_domains`). Keep instructions for team-specific CLIs or MCPs in the vault's `AGENTS.md` or `README.md`.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so DOI, Drive, and GitLab citations open inside Obsidian.
 
 ## Watch out
 
 - **Never overwrite existing files:** `setup` leaves existing folders untouched.
-- **Never touch global or project agent configs silently:** Ask before editing `.mcp.json`, `~/.codex/config.toml`, etc.
+- **Never touch global or project agent configs silently:** Ask before editing global or project agent/MCP configuration files.
 - **Never expose secrets:** Never read, print, or commit `.env` files, API tokens, or credentials.
 - **Do not run `git push` during setup** unless the user explicitly asks to push.
