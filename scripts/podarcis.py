@@ -35,6 +35,8 @@ FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\]')
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
+LIST_ITEM_RE = re.compile(r'^\s*(?:[-*+]|\d+\.)\s+')
+SEE_ALSO_RE = re.compile(r'^##\s+see\s+also\s*$', re.I)
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
@@ -56,8 +58,8 @@ def load_config(
 ) -> dict[str, object]:
     """Load user defaults and optional per-vault podarcis.yaml overrides."""
     cfg: dict[str, object] = {
-        'max_lines': 200,
-        'max_sections': 5,
+        'max_lines': 300,
+        'max_sections': 6,
         'max_pages_per_dir': 10,
         'search_mode': 'open',
         'allowed_sources': [],
@@ -512,8 +514,8 @@ def _source_matches(url: str, pattern: str) -> bool:
 
 def check_cmd(
     vault: Path,
-    max_lines: int = 200,
-    max_sections: int = 5,
+    max_lines: int = 300,
+    max_sections: int = 6,
     allowed_sources: list[str] | None = None,
     check_urls: bool = False,
     max_pages_per_dir: int = 10,
@@ -609,8 +611,9 @@ def check_cmd(
                 warnings.append({'code': 'page_too_long', 'page': rel, 'message': f'{len(lines)} lines exceeds {max_lines}.'})
 
             h2_lines = [(ln, text) for ln, text in body_numbered if re.match(r'^##\s+', text)]
-            if len(h2_lines) >= max_sections:
-                warnings.append({'code': 'too_many_sections', 'page': rel, 'message': f'{len(h2_lines)} sections (>= {max_sections}).'})
+            counted_h2 = [(ln, text) for ln, text in h2_lines if not SEE_ALSO_RE.match(text.strip())]
+            if len(counted_h2) > max_sections:
+                warnings.append({'code': 'too_many_sections', 'page': rel, 'message': f'{len(counted_h2)} sections exceeds {max_sections}.'})
 
             if h2_lines:
                 first_h2 = h2_lines[0][0]
@@ -629,10 +632,71 @@ def check_cmd(
         in_fence = False
         para_buf: list[str] = []
         para_ln = 0
+        list_buf: list[str] = []
+        list_ln = 0
+        list_items = 0
+        list_lines = 0
+        prose_lines = 0
+        in_see_also = False
+        prev_level = 1
+        prev_heading: tuple[int, int, str] | None = None
+        sec_has_content = False
+
+        def _flush_list() -> None:
+            nonlocal list_items
+            if list_buf:
+                if list_items >= 3:
+                    joined = ' '.join(list_buf)
+                    if len(joined.split()) >= 25 and not FOOTNOTE_REF_RE.search(joined) and not REL_MD_LINK_RE.search(joined):
+                        warnings.append({
+                            'code': 'uncited_list',
+                            'page': rel,
+                            'line': list_ln,
+                            'message': 'Substantial list block lacks a [^id] footnote or relative vault link.',
+                        })
+                list_buf.clear()
+                list_items = 0
 
         for ln, text in body_numbered:
             if not is_reserved:
                 s = text.strip()
+                hm = HEADING_RE.match(text)
+                if hm:
+                    level = len(hm.group(1))
+                    htitle = hm.group(2).strip()
+                    if prev_heading is not None and not sec_has_content and level <= prev_heading[1]:
+                        warnings.append({
+                            'code': 'empty_section',
+                            'page': rel,
+                            'line': prev_heading[0],
+                            'message': f'Section "{prev_heading[2]}" has no content.',
+                        })
+                    if level > prev_level + 1:
+                        warnings.append({
+                            'code': 'skipped_heading_level',
+                            'page': rel,
+                            'line': ln,
+                            'message': f'Heading level H{level} skips from H{prev_level}.',
+                        })
+                    prev_level = level
+                    prev_heading = (ln, level, htitle)
+                    sec_has_content = False
+                    if level <= 2:
+                        in_see_also = bool(SEE_ALSO_RE.match(s))
+                elif s and not FOOTNOTE_DEF_RE.match(text):
+                    sec_has_content = True
+
+                if not in_see_also and LIST_ITEM_RE.match(text):
+                    list_lines += 1
+                    if not list_buf:
+                        list_ln = ln
+                    list_items += 1
+                    list_buf.append(s)
+                else:
+                    _flush_list()
+                    if not in_see_also and s and not s.startswith(('#', '>', '|', '---', '!')) and not FOOTNOTE_DEF_RE.match(text):
+                        prose_lines += 1
+
                 if s.startswith('```'):
                     if para_buf:
                         para = ' '.join(para_buf)
@@ -748,6 +812,20 @@ def check_cmd(
             errors.append({'code': 'footnote_unused', 'page': rel, 'line': defs[fid][0], 'message': f'Unused footnote [^{fid}].'})
 
         if not is_reserved:
+            _flush_list()
+            if prev_heading is not None and not sec_has_content:
+                warnings.append({
+                    'code': 'empty_section',
+                    'page': rel,
+                    'line': prev_heading[0],
+                    'message': f'Section "{prev_heading[2]}" has no content.',
+                })
+            if str((meta or {}).get('type') or '').strip().lower() != 'protocol' and list_lines >= 6 and list_lines > prose_lines:
+                warnings.append({
+                    'code': 'bullet_heavy_page',
+                    'page': rel,
+                    'message': f'Page is mostly bullet/list items ({list_lines} list lines vs {prose_lines} prose lines); prefer encyclopedic prose.',
+                })
             if para_buf:
                 para = ' '.join(para_buf)
                 if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
@@ -959,7 +1037,7 @@ def main() -> None:
                 c = st['config']
                 sources = ', '.join(c['allowed_sources']) if c['allowed_sources'] else 'any'
                 print(f'policy: search_mode={c["search_mode"]} | allowed_sources={sources}')
-                if (c['max_lines'], c['max_sections'], c['max_pages_per_dir']) != (200, 5, 10):
+                if (c['max_lines'], c['max_sections'], c['max_pages_per_dir']) != (300, 6, 10):
                     print(
                         f'limits: max_lines={c["max_lines"]} '
                         f'max_sections={c["max_sections"]} '

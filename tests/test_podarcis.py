@@ -164,7 +164,7 @@ def test_check_warnings_and_graph_health(tmp_path):
             encoding='utf-8',
         )
 
-    report = podarcis.check_cmd(v, max_lines=10, max_sections=5)
+    report = podarcis.check_cmd(v, max_lines=10, max_sections=4)
     assert report['ok'] is True
     wcodes = {w['code'] for w in report['warnings']}
     assert {
@@ -1057,3 +1057,111 @@ def test_check_images_and_assets(vault):
         ('orphan_asset', 'assets/unused_root.png'),
         ('orphan_asset', 'topic/assets/unused_topic.png'),
     ]
+
+
+def test_check_wikipedia_style_prose_lists_and_headings(vault):
+    # 1. Default max_sections=6 excludes ## See also; 7 body sections triggers too_many_sections.
+    six_secs = '\n\n'.join(f'## Sec {i}\n\nBody text {i}.[^s1]' for i in range(1, 7))
+    (vault / 'alpha.md').write_text(
+        '---\ntype: concept\ntitle: Alpha\ndescription: Six sections plus See also.\n---\n\n'
+        'Lead paragraph.[^s1]\n\n'
+        f'{six_secs}\n\n'
+        '## See also\n\n'
+        '- [Beta](./beta.md)\n'
+        '- [Gamma](./gamma.md)\n'
+        '- [Delta](./delta.md)\n'
+        '- [Epsilon](./epsilon.md)\n'
+        '- [Zeta](./zeta.md)\n'
+        '- [Eta](./eta.md)\n\n'
+        '[^s1]: [Doc](https://example.org/1) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+    seven_secs = '\n\n'.join(f'## Sec {i}\n\nBody text {i}.[^s1]' for i in range(1, 8))
+    (vault / 'beta.md').write_text(
+        '---\ntype: concept\ntitle: Beta\ndescription: Seven sections.\n---\n\n'
+        'Lead paragraph.[^s1]\n\n'
+        f'{seven_secs}\n\n'
+        '[^s1]: [Doc](https://example.org/2) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+
+    # 2. bullet_heavy_page & uncited_list on concept vs protocol.
+    (vault / 'gamma.md').write_text(
+        '---\ntype: concept\ntitle: Gamma\ndescription: Bullet-heavy concept.\n---\n\n'
+        'Short lead.[Alpha](./alpha.md)\n\n'
+        '## Details\n\n'
+        '- First uncited bullet item with plenty of words to push the block over threshold.\n'
+        '- Second uncited bullet item adding additional words to the list block.\n'
+        '- Third uncited bullet item completing the twenty five word minimum requirement.\n'
+        '- Fourth item.\n'
+        '- Fifth item.\n'
+        '- Sixth item.\n',
+        encoding='utf-8',
+    )
+    (vault / 'delta.md').write_text(
+        '---\ntype: protocol\ntitle: Delta\ndescription: Protocol with steps.\n---\n\n'
+        'Protocol lead.[Alpha](./alpha.md)\n\n'
+        '## Procedure\n\n'
+        '1. Step one with enough words to test cited list behavior.[^s1]\n'
+        '2. Step two.\n'
+        '3. Step three.\n'
+        '4. Step four.\n'
+        '5. Step five.\n'
+        '6. Step six.\n\n'
+        '[^s1]: [Runbook](https://example.org/runbook) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+
+    # 3. skipped_heading_level & empty_section.
+    (vault / 'epsilon.md').write_text(
+        '---\ntype: concept\ntitle: Epsilon\ndescription: Heading issues.\n---\n\n'
+        'Lead.[Alpha](./alpha.md)\n\n'
+        '## Parent\n\n'
+        '### Valid child\n\n'
+        'Child content.\n\n'
+        '## Empty middle\n\n'
+        '## Skipped jump\n\n'
+        '#### Too deep\n\n'
+        'Text.\n\n'
+        '## Trailing empty\n',
+        encoding='utf-8',
+    )
+    (vault / 'zeta.md').write_text(
+        '---\ntype: concept\ntitle: Zeta\ndescription: Starts at H3.\n---\n\n'
+        '### Bad start\n\n'
+        'Content.[Alpha](./alpha.md)\n',
+        encoding='utf-8',
+    )
+    (vault / 'eta.md').write_text(
+        '---\ntype: concept\ntitle: Eta\ndescription: Parent with child subsection.\n---\n\n'
+        'Lead.[Alpha](./alpha.md)\n\n'
+        '## Parent\n\n'
+        '### Child\n\n'
+        'Has content here.\n',
+        encoding='utf-8',
+    )
+    (vault / 'index.md').write_text(
+        '# Test Wiki\n\n'
+        '- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Gamma](./gamma.md)\n'
+        '- [Delta](./delta.md)\n- [Epsilon](./epsilon.md)\n- [Zeta](./zeta.md)\n'
+        '- [Eta](./eta.md)\n',
+        encoding='utf-8',
+    )
+
+    rep = podarcis.check_cmd(vault)
+    assert rep['ok'] is True
+    by_page: dict[str, list[str]] = {}
+    for w in rep['warnings']:
+        by_page.setdefault(w['page'], []).append(w['code'])
+
+    assert by_page.get('alpha.md', []) == []
+    assert by_page.get('beta.md', []) == ['too_many_sections']
+    assert sorted(by_page.get('gamma.md', [])) == ['bullet_heavy_page', 'uncited_list']
+    assert by_page.get('delta.md', []) == []
+    assert sorted(by_page.get('epsilon.md', [])) == [
+        'empty_section',
+        'empty_section',
+        'skipped_heading_level',
+    ]
+    assert by_page.get('zeta.md', []) == ['skipped_heading_level']
+    assert by_page.get('eta.md', []) == []
