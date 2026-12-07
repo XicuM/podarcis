@@ -15,7 +15,7 @@ In commands below, `scripts/...` paths are relative to the directory containing 
 
 ## Vaults and setup
 
-Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`), with per-vault overrides in `<vault>/podarcis.yaml` (`max_lines`, `max_sections`, `allow_internet_search`, `allowed_domains`). List or set up vaults in one command:
+Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`), with per-vault overrides in `<vault>/podarcis.yaml` (`max_lines`, `max_sections`, `max_pages_per_dir`, `allow_internet_search`, `allowed_domains`). List or set up vaults in one command:
 
 ```bash
 uv run scripts/podarcis.py vaults
@@ -31,7 +31,7 @@ If the user did not name a vault, check whether the current working directory is
 1. **Sync (if `<vault-path>` is a Git repo with a remote):** Run `git -C "<vault-path>" status --porcelain`. Never touch uncommitted user changes; ask before pulling if dirty. Otherwise run `git -C "<vault-path>" pull --rebase`.
 2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<vault>" --text` (or `rg` inside `<vault-path>`) before creating or editing any page.
 3. **Read sources selectively:** Check `<vault>/podarcis.yaml` (and `~/.config/podarcis/config.yaml`) before searching—if `allow_internet_search: false`, do not use web search or `openalex_cli.py`, and stick to local files or approved internal sources. Inspect abstracts, headings, and relevant sections only; never cite material you did not read. See [the sources guide](references/sources.md).
-4. **Integrate cleanly:** Edit pages in `<vault-path>` following the Vault contract and Wiki style rules below; link any new top-level page from `index.md` or a parent concept page so it is not orphaned.
+4. **Integrate cleanly:** Edit pages in `<vault-path>` following the Vault contract and Wiki style rules below; link any new page from its folder's `index.md` (or a parent concept page) and link every subfolder's `index.md` from its parent `index.md` so nothing is orphaned.
 5. **Verify:** Run `uv run scripts/podarcis.py check "<vault>"` and fix all reported errors before finishing.
 6. **Commit and push (if Git):** If `<vault-path>` is a Git repo, stage only the files you changed and commit with a concise message. Only if a remote is configured (and no unrelated uncommitted changes block a rebase), run `git -C "<vault-path>" pull --rebase && git -C "<vault-path>" push`.
 
@@ -45,15 +45,21 @@ Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temp
 
 ```text
 my-vault/                    # Any path on disk, registered in ~/.config/podarcis/vaults.yaml
-├── podarcis.yaml            # Optional per-vault overrides (max_lines, max_sections, allow_internet_search, allowed_domains)
+├── podarcis.yaml            # Optional per-vault overrides (max_lines, max_sections, max_pages_per_dir, allow_internet_search, allowed_domains)
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only
-├── index.md                 # Reserved OKF bundle map (links to top-level concepts)
+├── index.md                 # Reserved OKF bundle map (links to top-level concepts and <topic>/index.md)
 ├── log.md                   # Optional reserved OKF changelog
-└── <concept>.md             # snake_case OKF concept pages (nested folders allowed)
+├── <concept>.md             # snake_case OKF concept pages
+└── <topic>/                 # Optional nested folders (recursive index.md)
+    ├── index.md             # Required subfolder map (linked from parent index.md)
+    ├── <concept>.md         # snake_case OKF concept pages
+    └── <subtopic>/          # Deeper nesting when <topic>/ exceeds max_pages_per_dir
+        ├── index.md         # Required subfolder map (linked from <topic>/index.md)
+        └── <concept>.md
 ```
 
-Use `snake_case` filenames (e.g., `gene_regulation.md`) for concept pages.
+Use `snake_case` filenames (e.g., `gene_regulation.md`) for concept pages. Folders nest recursively: every nested folder containing wiki pages requires its own `index.md` linking its local pages and child folders, and each subfolder `index.md` must be linked from its parent `index.md`. Whenever any folder (root or nested) exceeds `max_pages_per_dir` (default `10`) direct concept pages, group related pages into `<subtopic>/` folders, each with its own `index.md` linked from its parent `index.md`.
 
 ### OKF page format
 
@@ -81,7 +87,7 @@ The team standardized on pipeline B for 2026 runs.[^arch_doc]
 [^arch_doc]: Q3 Pipeline Review — [GitLab](https://gitlab.example.com/group/repo/-/blob/abc123/decisions.md#pipeline-b) (accessed 2026-10-14)
 ```
 
-Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md`) are exempt from concept frontmatter requirements. `README.md` and `AGENTS.md` are skipped entirely by `podarcis.py check`, while `index.md`, `_index.md`, and `log.md` are still checked for broken links, anchors, and footnotes.
+Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` at any depth) are exempt from concept frontmatter requirements. `README.md` and `AGENTS.md` are skipped entirely by `podarcis.py check`, while `index.md`, `_index.md`, and `log.md` are still checked for broken links, anchors, and footnotes.
 
 ### Footnote citation rules
 
@@ -103,9 +109,9 @@ Maintain long-term coherence across the vault with four rules:
 
 - **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`.
 - **Warnings (exit code 0):**
-  - Frontmatter & structure: `missing_index`, `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`.
+  - Frontmatter & structure: `missing_index` (root or any nested folder with pages lacking `index.md`), `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`.
   - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_domain` (when `allowed_domains` is configured), `broken_url` (when `--check-urls` is passed).
-  - Page size & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `orphan_page` (no incoming links, checked when ≥3 concept pages exist), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
+  - Page size & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `folder_too_crowded` (`--max-pages-per-dir 10`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `orphan_page` (concept page with no incoming links when ≥3 concept pages exist, or any subfolder `index.md` with no incoming links from outside its folder), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
 
 ## Garden workflow
 
@@ -113,5 +119,5 @@ When asked to **garden** a vault:
 
 1. Run `uv run scripts/podarcis.py check "<vault>"` and `uv run scripts/podarcis.py index "<vault>" --text`.
 2. Fix all errors.
-3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; add a `missing_lead` opening paragraph; merge duplicate concepts; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_domain` citations.
+3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; split `folder_too_crowded` folders into nested subfolders with their own `index.md` linked from the parent `index.md`; add a `missing_lead` opening paragraph; merge duplicate concepts; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_domain` citations.
 4. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.

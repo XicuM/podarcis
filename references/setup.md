@@ -34,7 +34,7 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 
 ## Optional follow-ups
 
-- **Per-vault config (`podarcis.yaml` / `AGENTS.md`):** `<vault>/podarcis.yaml` can override `~/.config/podarcis/config.yaml` (`max_lines`, `max_sections`, `allow_internet_search`, `allowed_domains`). Keep instructions for team-specific CLIs or MCPs in the vault's `AGENTS.md` or `README.md`.
+- **Per-vault config (`podarcis.yaml` / `AGENTS.md`):** `<vault>/podarcis.yaml` can override `~/.config/podarcis/config.yaml` (`max_lines`, `max_sections`, `max_pages_per_dir`, `allow_internet_search`, `allowed_domains`). Keep instructions for team-specific CLIs or MCPs in the vault's `AGENTS.md` or `README.md`.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so DOI, Drive, and GitLab citations open inside Obsidian.
 
 ## Watch out

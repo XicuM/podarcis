@@ -341,6 +341,7 @@ def test_config_precedence_and_allowed_domains(tmp_path, vault):
     assert cfg == {
         'max_lines': 500,
         'max_sections': 3,
+        'max_pages_per_dir': 10,
         'allow_internet_search': False,
         'allowed_domains': ['company.com', 'doi.org'],
     }
@@ -424,3 +425,79 @@ def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, vault):
     assert 'HTTP 404' in broken[0]['message']
     assert 'unreachable' in broken[1]['message']
     assert ('GET', 'https://example.org/ok.pdf') in calls
+
+
+def test_check_recursive_subfolder_index(vault):
+    (vault / 'files').mkdir()
+    (vault / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
+    (vault / 'topic' / 'sub').mkdir(parents=True)
+    (vault / 'topic' / 'gamma.md').write_text(
+        '---\ntype: concept\ntitle: Gamma\ndescription: Third concept.\n---\n\n'
+        'Gamma belongs to [Topic](./index.md).\n',
+        encoding='utf-8',
+    )
+    (vault / 'topic' / 'sub' / 'delta.md').write_text(
+        '---\ntype: concept\ntitle: Delta\ndescription: Fourth concept.\n---\n\n'
+        'Delta is a nested concept.\n',
+        encoding='utf-8',
+    )
+
+    # Missing index.md in topic/ and topic/sub/, but NOT in files/.
+    r1 = podarcis.check_cmd(vault)
+    missing = {w['page'] for w in r1['warnings'] if w['code'] == 'missing_index'}
+    assert missing == {'topic/index.md', 'topic/sub/index.md'}
+
+    # Add subfolder index.md files; topic/gamma.md back-link must not mask topic/index.md being unlinked from outside.
+    (vault / 'topic' / 'index.md').write_text(
+        '# Topic\n\n- [Gamma](./gamma.md)\n- [Sub](./sub/index.md)\n',
+        encoding='utf-8',
+    )
+    (vault / 'topic' / 'sub' / 'index.md').write_text(
+        '# Sub\n\n- [Delta](./delta.md)\n',
+        encoding='utf-8',
+    )
+    r2 = podarcis.check_cmd(vault)
+    assert [w for w in r2['warnings'] if w['code'] == 'missing_index'] == []
+    orphans = {w['page'] for w in r2['warnings'] if w['code'] == 'orphan_page'}
+    assert orphans == {'topic/index.md'}
+
+    # Link topic/index.md from root index.md -> completely clean.
+    (vault / 'index.md').write_text(
+        '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
+        encoding='utf-8',
+    )
+    r3 = podarcis.check_cmd(vault)
+    assert r3['ok'] is True
+    assert r3['errors'] == []
+    assert r3['warnings'] == []
+
+
+def test_check_folder_too_crowded(vault):
+    topic = vault / 'topic'
+    topic.mkdir()
+    links = []
+    for i in range(11):
+        (topic / f'p{i}.md').write_text(
+            f'---\ntype: concept\ntitle: P{i}\ndescription: Desc {i}.\n---\n\n'
+            f'Concept {i} in [Topic](./index.md).\n',
+            encoding='utf-8',
+        )
+        links.append(f'- [P{i}](./p{i}.md)')
+    (topic / 'index.md').write_text('# Topic\n\n' + '\n'.join(links) + '\n', encoding='utf-8')
+    (vault / 'index.md').write_text(
+        '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
+        encoding='utf-8',
+    )
+
+    r_default = podarcis.check_cmd(vault)
+    assert r_default['ok'] is True
+    crowded = [w for w in r_default['warnings'] if w['code'] == 'folder_too_crowded']
+    assert [w['page'] for w in crowded] == ['topic/index.md']
+
+    proc_11 = run_cli('check', str(vault), '--max-pages-per-dir', '11', '--summary')
+    assert proc_11.returncode == 0
+    assert 'folder_too_crowded' not in json.loads(proc_11.stdout)['warning_codes']
+
+    proc_1 = run_cli('check', str(vault), '--max-pages-per-dir', '1', '--summary')
+    assert proc_1.returncode == 0
+    assert json.loads(proc_1.stdout)['warning_codes']['folder_too_crowded'] == 2

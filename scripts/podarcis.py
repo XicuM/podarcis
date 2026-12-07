@@ -44,6 +44,7 @@ def load_config(config_path: Path, vault: Path | None = None) -> dict[str, objec
     cfg: dict[str, object] = {
         'max_lines': 200,
         'max_sections': 5,
+        'max_pages_per_dir': 10,
         'allow_internet_search': True,
         'allowed_domains': [],
     }
@@ -58,7 +59,7 @@ def load_config(config_path: Path, vault: Path | None = None) -> dict[str, objec
             continue
         if not isinstance(raw, dict):
             raise ValueError(f'Config at {path} must be a YAML mapping.')
-        for key in ('max_lines', 'max_sections'):
+        for key in ('max_lines', 'max_sections', 'max_pages_per_dir'):
             if key in raw and raw[key] is not None:
                 cfg[key] = int(raw[key])
         if 'allow_internet_search' in raw and raw['allow_internet_search'] is not None:
@@ -308,6 +309,7 @@ def check_cmd(
     max_sections: int = 5,
     allowed_domains: list[str] | None = None,
     check_urls: bool = False,
+    max_pages_per_dir: int = 10,
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
     if not vault.is_dir():
@@ -318,8 +320,17 @@ def check_cmd(
     warnings: list[dict[str, object]] = []
     abstract_only: list[dict[str, str]] = []
 
-    if not (vault / 'index.md').is_file():
-        warnings.append({'code': 'missing_index', 'page': 'index.md', 'message': 'Missing wiki index.md.'})
+    required_index_dirs: set[Path] = {vault}
+    for p in all_md:
+        cur = p.parent
+        while cur != vault and cur.is_relative_to(vault):
+            required_index_dirs.add(cur)
+            cur = cur.parent
+    for d in sorted(required_index_dirs, key=lambda p: p.relative_to(vault).as_posix()):
+        if not (d / 'index.md').is_file():
+            idx_rel = (d / 'index.md').relative_to(vault).as_posix()
+            msg = 'Missing wiki index.md.' if d == vault else f'Missing subfolder index.md for {d.relative_to(vault).as_posix()}/.'
+            warnings.append({'code': 'missing_index', 'page': idx_rel, 'message': msg})
 
     # Precompute headings and body lines for all markdown files so anchor checks are O(1).
     parsed: dict[Path, tuple[dict | None, bool, int, list[str], list[tuple[int, str]], set[str]]] = {}
@@ -335,7 +346,20 @@ def check_cmd(
         parsed[path] = (meta, has_fm, body_start, lines, body_numbered, headings)
 
     concept_paths = [p for p in all_md if p.name not in RESERVED]
-    incoming: dict[Path, set[Path]] = {p: set() for p in concept_paths}
+    dir_counts: Counter[Path] = Counter(p.parent for p in concept_paths)
+    for d in sorted(dir_counts, key=lambda p: p.relative_to(vault).as_posix()):
+        count = dir_counts[d]
+        if count > max_pages_per_dir:
+            idx_rel = (d / 'index.md').relative_to(vault).as_posix()
+            label = 'root folder' if d == vault else f'folder {d.relative_to(vault).as_posix()}/'
+            warnings.append({
+                'code': 'folder_too_crowded',
+                'page': idx_rel,
+                'message': f'{count} concept pages in {label} exceeds {max_pages_per_dir}; group related pages into subfolders with their own index.md.',
+            })
+
+    sub_index_paths = [p for p in all_md if p.name == 'index.md' and p.parent != vault]
+    incoming: dict[Path, set[Path]] = {p: set() for p in (*concept_paths, *sub_index_paths)}
     outgoing: dict[Path, set[Path]] = {p: set() for p in concept_paths}
     url_occurrences: list[tuple[str, int, str, str]] = []
     today = datetime.date.today()
@@ -439,10 +463,11 @@ def check_cmd(
                 if not resolved.exists():
                     errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
                     continue
-                if resolved in incoming and resolved != path:
-                    incoming[resolved].add(path)
+                link_target = (resolved / 'index.md') if (resolved.is_dir() and (resolved / 'index.md') in incoming) else resolved
+                if link_target in incoming and link_target != path:
+                    incoming[link_target].add(path)
                     if path in outgoing:
-                        outgoing[path].add(resolved)
+                        outgoing[path].add(link_target)
                 if frag and resolved.suffix.lower() == '.md':
                     target_headings = parsed[resolved][5] if resolved in parsed else set()
                     if frag not in target_headings:
@@ -462,6 +487,13 @@ def check_cmd(
         for p in concept_paths:
             if not incoming[p]:
                 warnings.append({'code': 'orphan_page', 'page': p.relative_to(vault).as_posix(), 'message': 'No incoming links from other pages or index.md.'})
+    for p in sub_index_paths:
+        if not any(not src.is_relative_to(p.parent) for src in incoming[p]):
+            warnings.append({
+                'code': 'orphan_page',
+                'page': p.relative_to(vault).as_posix(),
+                'message': 'Subfolder index.md has no incoming links from outside its folder.',
+            })
     if len(concept_paths) >= 10:
         for p in concept_paths:
             if not outgoing[p]:
@@ -516,6 +548,7 @@ def main() -> None:
     p_check.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_check.add_argument('--max-lines', type=int, default=None)
     p_check.add_argument('--max-sections', type=int, default=None)
+    p_check.add_argument('--max-pages-per-dir', type=int, default=None)
     p_check.add_argument('--check-urls', action='store_true', help='Probe footnote HTTP/HTTPS URLs and warn on failures')
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
 
@@ -550,7 +583,15 @@ def main() -> None:
             cfg = load_config(cfg_path, vault_path)
             max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])
             max_sections = args.max_sections if args.max_sections is not None else int(cfg['max_sections'])
-            report = check_cmd(vault_path, max_lines, max_sections, cfg['allowed_domains'], check_urls=args.check_urls)
+            max_pages_per_dir = args.max_pages_per_dir if args.max_pages_per_dir is not None else int(cfg['max_pages_per_dir'])
+            report = check_cmd(
+                vault_path,
+                max_lines,
+                max_sections,
+                cfg['allowed_domains'],
+                check_urls=args.check_urls,
+                max_pages_per_dir=max_pages_per_dir,
+            )
             if args.summary:
                 summary = {
                     'ok': report['ok'],

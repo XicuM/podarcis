@@ -63,11 +63,24 @@ Vaults are plain folders on disk (registered in `~/.config/podarcis/vaults.yaml`
 my-vault/
 ├── podarcis.yaml            # Optional per-vault rules (page size limits, internet search policy)
 ├── .gitignore               # Keeps untracked local paywalled PDFs out of Git
-├── index.md                 # Entry map linking top-level concepts
-└── <concept>.md             # Clean snake_case concept pages with footnote citations
+├── index.md                 # Entry map linking top-level concepts and topic folders
+├── <concept>.md             # Clean snake_case concept pages with footnote citations
+└── <topic>/index.md         # Recursive subfolder maps for nested concept pages
 ```
 
 For Obsidian users, enabling **Core plugins → Web viewer → Open external links in Web viewer** lets you inspect DOI, Google Drive, and GitLab citations right inside the app.
+
+## Configuration
+
+Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`) and can be overridden per vault in `<vault>/podarcis.yaml` (or via CLI flags where noted):
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `max_lines` | `200` | Warn (`page_too_long`) when a concept page exceeds this many lines (`--max-lines`). |
+| `max_sections` | `5` | Warn (`too_many_sections`) when a concept page has this many or more `##` sections (`--max-sections`). |
+| `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
+| `allow_internet_search` | `true` | Allow the agent to use web search and OpenAlex when ingesting sources. |
+| `allowed_domains` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains; others trigger `disallowed_domain`. |
 
 ## License
 
