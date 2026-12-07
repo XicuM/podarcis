@@ -21,6 +21,14 @@ import yaml
 
 VERSION = '0.1.0'
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
+KNOWN_CONFIG_KEYS = frozenset({
+    'max_lines',
+    'max_sections',
+    'max_pages_per_dir',
+    'search_mode',
+    'allowed_sources',
+})
+SEARCH_MODES = frozenset({'none', 'academic', 'open'})
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
 FOOTNOTE_DEF_RE = re.compile(r'^\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$')
 FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\]')
@@ -39,14 +47,18 @@ def default_config() -> Path:
     return Path(os.environ.get('PODARCIS_CONFIG', '~/.config/podarcis/config.yaml')).expanduser()
 
 
-def load_config(config_path: Path, vault: Path | None = None) -> dict[str, object]:
+def load_config(
+    config_path: Path,
+    vault: Path | None = None,
+    warnings: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
     """Load user defaults and optional per-vault podarcis.yaml overrides."""
     cfg: dict[str, object] = {
         'max_lines': 200,
         'max_sections': 5,
         'max_pages_per_dir': 10,
-        'allow_internet_search': True,
-        'allowed_domains': [],
+        'search_mode': 'open',
+        'allowed_sources': [],
     }
     paths = [config_path]
     if vault is not None:
@@ -59,16 +71,40 @@ def load_config(config_path: Path, vault: Path | None = None) -> dict[str, objec
             continue
         if not isinstance(raw, dict):
             raise ValueError(f'Config at {path} must be a YAML mapping.')
+        if warnings is not None:
+            label = 'podarcis.yaml' if vault is not None and path == vault / 'podarcis.yaml' else str(path)
+            for key in raw:
+                if key not in KNOWN_CONFIG_KEYS:
+                    warnings.append({
+                        'code': 'unknown_config_key',
+                        'page': label,
+                        'message': f'Unknown config key {key!r} in {label}.',
+                    })
         for key in ('max_lines', 'max_sections', 'max_pages_per_dir'):
             if key in raw and raw[key] is not None:
                 cfg[key] = int(raw[key])
-        if 'allow_internet_search' in raw and raw['allow_internet_search'] is not None:
-            cfg['allow_internet_search'] = bool(raw['allow_internet_search'])
-        if 'allowed_domains' in raw and raw['allowed_domains'] is not None:
-            domains = raw['allowed_domains']
-            if not isinstance(domains, list):
-                raise ValueError(f'allowed_domains in {path} must be a YAML list.')
-            cfg['allowed_domains'] = [str(d).strip().lower().lstrip('.') for d in domains if str(d).strip()]
+        if 'search_mode' in raw and raw['search_mode'] is not None:
+            mode = str(raw['search_mode']).strip().lower()
+            if mode not in SEARCH_MODES:
+                raise ValueError(f'search_mode in {path} must be one of: none, academic, open.')
+            cfg['search_mode'] = mode
+        if 'allowed_sources' in raw and raw['allowed_sources'] is not None:
+            sources = raw['allowed_sources']
+            if not isinstance(sources, list):
+                raise ValueError(f'allowed_sources in {path} must be a YAML list.')
+            cleaned: list[str] = []
+            for item in sources:
+                val = str(item).strip()
+                if not val:
+                    continue
+                if val.startswith('re:') or val.startswith('^'):
+                    pat = val[3:] if val.startswith('re:') else val
+                    try:
+                        re.compile(pat)
+                    except re.error as err:
+                        raise ValueError(f'Invalid regex in allowed_sources at {path}: {val!r} ({err})') from err
+                cleaned.append(val)
+            cfg['allowed_sources'] = cleaned
     return cfg
 
 
@@ -96,12 +132,51 @@ def load_registry(registry_path: Path) -> dict[str, dict[str, object]]:
     return entries
 
 
-def resolve_vault(target: str, registry_path: Path) -> Path:
-    """Resolve a registered vault name or filesystem path to an expanded Path."""
+def resolve_vault(target: str | None, registry_path: Path) -> Path:
+    """Resolve a registered vault name, path, or auto-detect from cwd / single-vault registry."""
     entries = load_registry(registry_path)
-    if target in entries:
-        return Path(entries[target]['path']).expanduser().resolve()
-    return Path(target).expanduser().resolve()
+    if target is not None:
+        if target in entries:
+            return Path(entries[target]['path']).expanduser().resolve()
+        return Path(target).expanduser().resolve()
+
+    cwd = Path.cwd().resolve()
+    for info in entries.values():
+        vp = Path(info['path']).expanduser().resolve()
+        if cwd == vp or cwd.is_relative_to(vp):
+            return vp
+    if (cwd / 'podarcis.yaml').is_file() or (cwd / 'index.md').is_file():
+        return cwd
+    if len(entries) == 1:
+        only = next(iter(entries.values()))
+        return Path(only['path']).expanduser().resolve()
+    raise ValueError('Specify a vault name or path (or run inside a vault).')
+
+
+def _resolve_vault_and_paths(
+    vault_arg: str | None,
+    path_args: list[str],
+    registry_path: Path,
+) -> tuple[Path, list[str]]:
+    """Resolve vault and optional relative filter paths, supporting omitted [vault] inside a vault."""
+    if vault_arg is None:
+        return resolve_vault(None, registry_path), path_args
+    entries = load_registry(registry_path)
+    if vault_arg in entries or Path(vault_arg).expanduser().is_absolute():
+        return resolve_vault(vault_arg, registry_path), path_args
+    try:
+        auto_vault = resolve_vault(None, registry_path)
+    except ValueError:
+        auto_vault = None
+    if (
+        auto_vault is not None
+        and vault_arg not in {'.', '..'}
+        and (auto_vault / vault_arg).exists()
+        and Path(vault_arg).resolve() != auto_vault
+        and not (Path(vault_arg) / 'podarcis.yaml').is_file()
+    ):
+        return auto_vault, [vault_arg, *path_args]
+    return resolve_vault(vault_arg, registry_path), path_args
 
 
 def read_front_matter(path: Path) -> tuple[dict | None, bool, int]:
@@ -276,17 +351,20 @@ def setup_cmd(
     }
 
 
-def index_cmd(vault: Path) -> list[dict[str, str]]:
-    """Index all concept pages in the vault's wiki."""
+def index_cmd(vault: Path, subpath: str | None = None) -> list[dict[str, str]]:
+    """Index concept pages in the vault's wiki, optionally filtered to a relative subpath."""
     if not vault.is_dir():
         raise FileNotFoundError(f'Vault directory not found: {vault}.')
+    norm = subpath.strip().lstrip('./').rstrip('/') if subpath else ''
     items: list[dict[str, str]] = []
     for path in iter_markdown_files(vault):
         if path.name in RESERVED:
             continue
+        rel = path.relative_to(vault).as_posix()
+        if norm and rel != norm and not rel.startswith(norm + '/'):
+            continue
         meta, has_fm, body_start = read_front_matter(path)
         meta = meta or {}
-        rel = path.relative_to(vault).as_posix()
         title = str(meta.get('title') or path.stem.replace('_', ' '))
         desc = str(meta.get('description') or '').strip()
         if not desc:
@@ -303,6 +381,89 @@ def index_cmd(vault: Path) -> list[dict[str, str]]:
             'description': desc,
         })
     return items
+
+
+def _git_info(vault: Path) -> dict[str, object] | None:
+    """Return compact git state for a vault, or None if not a git repo."""
+    if not (vault / '.git').exists():
+        return None
+    try:
+        head = subprocess.run(
+            ['git', '-C', str(vault), 'rev-parse', '--abbrev-ref', 'HEAD'],
+            capture_output=True, text=True, check=False,
+        )
+        if head.returncode == 0:
+            branch = head.stdout.strip()
+        else:
+            sym = subprocess.run(
+                ['git', '-C', str(vault), 'symbolic-ref', '--short', 'HEAD'],
+                capture_output=True, text=True, check=True,
+            )
+            branch = sym.stdout.strip()
+        porcelain = subprocess.run(
+            ['git', '-C', str(vault), 'status', '--porcelain'],
+            capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+        remotes = subprocess.run(
+            ['git', '-C', str(vault), 'remote'],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return {
+        'branch': branch,
+        'dirty': len(porcelain) > 0,
+        'dirty_count': len(porcelain),
+        'has_remote': bool(remotes),
+    }
+
+
+def _summarize_report(report: dict[str, object]) -> dict[str, object]:
+    errors = report['errors']
+    warnings = report['warnings']
+    stats = report['stats']
+    return {
+        'ok': report['ok'],
+        'pages': stats['pages'],
+        'errors': len(errors),
+        'warnings': len(warnings),
+        'error_codes': dict(Counter(e['code'] for e in errors)),
+        'warning_codes': dict(Counter(w['code'] for w in warnings)),
+        'abstract_only': len(stats['abstract_only']),
+    }
+
+
+def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str, object]:
+    """Return vault orientation: registration, git state, effective policy, and health summary."""
+    if not vault.is_dir():
+        raise FileNotFoundError(f'Vault directory not found: {vault}.')
+    entries = load_registry(registry_path)
+    reg_name: str | None = None
+    read_only = False
+    for name, info in entries.items():
+        if Path(info['path']).expanduser().resolve() == vault:
+            reg_name = name
+            read_only = bool(info['read_only'])
+            break
+    config_warnings: list[dict[str, object]] = []
+    cfg = load_config(config_path, vault, warnings=config_warnings)
+    report = check_cmd(
+        vault,
+        int(cfg['max_lines']),
+        int(cfg['max_sections']),
+        cfg['allowed_sources'],
+        max_pages_per_dir=int(cfg['max_pages_per_dir']),
+    )
+    if config_warnings:
+        report['warnings'] = config_warnings + report['warnings']
+    return {
+        'name': reg_name,
+        'path': str(vault),
+        'read_only': read_only,
+        'git': _git_info(vault),
+        'config': cfg,
+        'health': _summarize_report(report),
+    }
 
 
 def _probe_url(url: str, timeout: float = 5.0) -> str | None:
@@ -323,18 +484,41 @@ def _probe_url(url: str, timeout: float = 5.0) -> str | None:
     return None
 
 
+def _source_matches(url: str, pattern: str) -> bool:
+    """Match a footnote URL against a domain, URL prefix, or regex (re:/^)."""
+    if pattern.startswith('re:') or pattern.startswith('^'):
+        regex = pattern[3:] if pattern.startswith('re:') else pattern
+        return bool(re.search(regex, url))
+    url_norm = re.sub(r'^(https?://[^/?#]+)', lambda m: m.group(1).lower(), url, flags=re.I)
+    if '://' in pattern:
+        pat_norm = re.sub(r'^(https?://[^/?#]+)', lambda m: m.group(1).lower(), pattern, flags=re.I)
+        if pat_norm.endswith('/'):
+            return url_norm.startswith(pat_norm)
+        return url_norm == pat_norm or (url_norm.startswith(pat_norm) and url_norm[len(pat_norm)] in '/?#')
+    if '/' in pattern:
+        host_part, _, rest = pattern.partition('/')
+        pat_norm = f'{host_part.lower()}/{rest}'
+        target = re.sub(r'^https?://', '', url_norm, flags=re.I)
+        if pat_norm.endswith('/'):
+            return target.startswith(pat_norm)
+        return target == pat_norm or (target.startswith(pat_norm) and target[len(pat_norm)] in '/?#')
+    d = pattern.lower().lstrip('.')
+    host = (urllib.parse.urlparse(url).hostname or '').lower()
+    return bool(host and (host == d or host.endswith(f'.{d}')))
+
+
 def check_cmd(
     vault: Path,
     max_lines: int = 200,
     max_sections: int = 5,
-    allowed_domains: list[str] | None = None,
+    allowed_sources: list[str] | None = None,
     check_urls: bool = False,
     max_pages_per_dir: int = 10,
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
     if not vault.is_dir():
         raise FileNotFoundError(f'Vault directory not found: {vault}.')
-    domains = [d.strip().lower().lstrip('.') for d in (allowed_domains or []) if d.strip()]
+    sources = [s.strip() for s in (allowed_sources or []) if s.strip()]
     all_md = [p for p in iter_markdown_files(vault) if p.name not in {'AGENTS.md', 'README.md'}]
     errors: list[dict[str, object]] = []
     warnings: list[dict[str, object]] = []
@@ -455,16 +639,15 @@ def check_cmd(
                         warnings.append({'code': 'paper_missing_coverage', 'page': rel, 'line': ln, 'message': f'Paper footnote [^{fid}] lacks full-text or abstract-only tag.'})
                     if re.search(r'\babstract-only\b', fbody, re.I):
                         abstract_only.append({'page': rel, 'id': fid})
-                    if domains:
+                    if sources:
                         for raw_url in HTTP_URL_RE.findall(fbody):
                             url = raw_url.rstrip('.,;:')
-                            host = (urllib.parse.urlparse(url).hostname or '').lower()
-                            if host and not any(host == d or host.endswith(f'.{d}') for d in domains):
+                            if not any(_source_matches(url, pat) for pat in sources):
                                 warnings.append({
-                                    'code': 'disallowed_domain',
+                                    'code': 'disallowed_source',
                                     'page': rel,
                                     'line': ln,
-                                    'message': f'Footnote [^{fid}] URL host {host!r} is not in allowed_domains.',
+                                    'message': f'Footnote [^{fid}] URL {url!r} does not match allowed_sources.',
                                 })
                     if check_urls:
                         for raw_url in HTTP_URL_RE.findall(fbody):
@@ -547,6 +730,54 @@ def check_cmd(
     }
 
 
+def _filter_report(report: dict[str, object], vault: Path, paths: list[str]) -> dict[str, object]:
+    """Filter report errors and warnings to the given vault-relative paths or directories."""
+    if not paths:
+        return report
+    norms: list[str] = []
+    for raw in paths:
+        p = Path(raw)
+        if p.is_absolute() and p.resolve().is_relative_to(vault):
+            rel = p.resolve().relative_to(vault).as_posix()
+        else:
+            rel = raw.strip().lstrip('./').rstrip('/')
+        if rel and rel != '.':
+            norms.append(rel)
+    if not norms:
+        return report
+
+    def matches(item: dict[str, object]) -> bool:
+        page = str(item.get('page') or '')
+        return any(page == n or page.startswith(n + '/') for n in norms)
+
+    errors = [e for e in report['errors'] if matches(e)]
+    warnings = [w for w in report['warnings'] if matches(w)]
+    return {
+        'ok': len(errors) == 0,
+        'errors': errors,
+        'warnings': warnings,
+        'stats': report['stats'],
+    }
+
+
+def _format_issue(level: str, item: dict[str, object]) -> str:
+    loc = str(item.get('page') or '')
+    if item.get('line'):
+        loc = f'{loc}:{item["line"]}'
+    return f'{level:<5} {loc} [{item["code"]}] {item["message"]}'
+
+
+def _print_summary_text(summary: dict[str, object]) -> None:
+    status = 'OK' if summary['ok'] else 'FAIL'
+    print(f'{status}: {summary["pages"]} pages, {summary["errors"]} errors, {summary["warnings"]} warnings')
+    if summary['error_codes']:
+        codes = ', '.join(f'{k}={v}' for k, v in summary['error_codes'].items())
+        print(f'errors: {codes}')
+    if summary['warning_codes']:
+        codes = ', '.join(f'{k}={v}' for k, v in summary['warning_codes'].items())
+        print(f'warnings: {codes}')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog='podarcis')
     parser.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
@@ -554,6 +785,7 @@ def main() -> None:
 
     p_vaults = commands.add_parser('vaults', help='List registered vaults')
     p_vaults.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
+    p_vaults.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_setup = commands.add_parser('setup', help='Create, clone, or register a vault in one step')
     p_setup.add_argument('path', type=Path, help='Local directory for the vault')
@@ -567,27 +799,48 @@ def main() -> None:
         action='store_true',
         help='Register the vault as read-only (agent may pull and read, but not edit or push)',
     )
+    p_setup.add_argument('--json', action='store_true', help='Emit JSON output')
+
+    p_status = commands.add_parser('status', help='Show vault path, git state, active policy, and health')
+    p_status.add_argument('vault', nargs='?', default=None, help='Registered vault name or path (optional inside a vault)')
+    p_status.add_argument('--registry', type=Path, default=None)
+    p_status.add_argument('--config', type=Path, default=None, help='User config YAML path')
+    p_status.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_index = commands.add_parser('index', help='List wiki concept pages')
-    p_index.add_argument('vault', help='Registered vault name or path')
+    p_index.add_argument('vault', nargs='?', default=None, help='Registered vault name or path (optional inside a vault)')
+    p_index.add_argument('path', nargs='?', default=None, help='Optional relative subfolder or page filter')
     p_index.add_argument('--registry', type=Path, default=None)
-    p_index.add_argument('--text', action='store_true', help='Print one-line-per-page text summary')
+    p_index.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_check = commands.add_parser('check', help='Validate OKF format, links, anchors, and footnotes')
-    p_check.add_argument('vault', help='Registered vault name or path')
+    p_check.add_argument('vault', nargs='?', default=None, help='Registered vault name or path (optional inside a vault)')
+    p_check.add_argument('paths', nargs='*', help='Optional relative files or folders to filter output')
     p_check.add_argument('--registry', type=Path, default=None)
     p_check.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_check.add_argument('--max-lines', type=int, default=None)
     p_check.add_argument('--max-sections', type=int, default=None)
     p_check.add_argument('--max-pages-per-dir', type=int, default=None)
     p_check.add_argument('--check-urls', action='store_true', help='Probe footnote HTTP/HTTPS URLs and warn on failures')
+    p_check.add_argument('--errors-only', action='store_true', help='Hide warnings in text output')
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
+    p_check.add_argument('--json', action='store_true', help='Emit JSON output')
 
     args = parser.parse_args()
     try:
         if args.command == 'vaults':
             reg = args.registry.expanduser() if args.registry else default_registry()
-            print(json.dumps(vaults_cmd(reg), ensure_ascii=False, indent=2))
+            entries = vaults_cmd(reg)
+            if args.json:
+                print(json.dumps(entries, ensure_ascii=False, indent=2))
+            elif not entries:
+                print('(no vaults registered)')
+            else:
+                for v in entries:
+                    ro = '  [read-only]' if v['read_only'] else ''
+                    missing = '  (missing)' if not v['exists'] else ''
+                    desc = f'  — {v["description"]}' if v['description'] else ''
+                    print(f'{v["name"]}  {v["path"]}{ro}{missing}{desc}')
         elif args.command == 'setup':
             reg = args.registry.expanduser() if args.registry else default_registry()
             result = setup_cmd(
@@ -599,20 +852,61 @@ def main() -> None:
                 init_git=not args.no_git,
                 read_only=args.read_only,
             )
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                ro = ' [read-only]' if result['read_only'] else ''
+                print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}')
+        elif args.command == 'status':
+            reg = args.registry.expanduser() if args.registry else default_registry()
+            cfg_path = args.config.expanduser() if args.config else default_config()
+            vault_path = resolve_vault(args.vault, reg)
+            st = status_cmd(vault_path, reg, cfg_path)
+            if args.json:
+                print(json.dumps(st, ensure_ascii=False, indent=2))
+            else:
+                label = st['name'] or Path(str(st['path'])).name
+                ro = ' [read-only]' if st['read_only'] else ''
+                print(f'vault: {label}{ro} ({st["path"]})')
+                g = st['git']
+                if g is None:
+                    print('git: none')
+                else:
+                    state = f'dirty ({g["dirty_count"]} files)' if g['dirty'] else 'clean'
+                    remote = 'yes' if g['has_remote'] else 'no'
+                    print(f'git: {g["branch"]} ({state}, remote: {remote})')
+                c = st['config']
+                sources = ', '.join(c['allowed_sources']) if c['allowed_sources'] else 'any'
+                print(f'policy: search_mode={c["search_mode"]} | allowed_sources={sources}')
+                if (c['max_lines'], c['max_sections'], c['max_pages_per_dir']) != (200, 5, 10):
+                    print(
+                        f'limits: max_lines={c["max_lines"]} '
+                        f'max_sections={c["max_sections"]} '
+                        f'max_pages_per_dir={c["max_pages_per_dir"]}'
+                    )
+                h = st['health']
+                err_detail = (
+                    ' (' + ', '.join(f'{k}={v}' for k, v in h['error_codes'].items()) + ')'
+                    if h['error_codes'] else ''
+                )
+                print(f'health: {h["pages"]} pages | {h["errors"]} errors{err_detail} | {h["warnings"]} warnings')
         elif args.command == 'index':
             reg = args.registry.expanduser() if args.registry else default_registry()
-            items = index_cmd(resolve_vault(args.vault, reg))
-            if args.text:
+            subpaths = [args.path] if args.path else []
+            vault_path, resolved_paths = _resolve_vault_and_paths(args.vault, subpaths, reg)
+            subpath = resolved_paths[0] if resolved_paths else None
+            items = index_cmd(vault_path, subpath=subpath)
+            if args.json:
+                print(json.dumps(items, ensure_ascii=False, indent=2))
+            else:
                 for item in items:
                     print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
-            else:
-                print(json.dumps(items, ensure_ascii=False, indent=2))
         elif args.command == 'check':
             reg = args.registry.expanduser() if args.registry else default_registry()
-            vault_path = resolve_vault(args.vault, reg)
+            vault_path, filter_paths = _resolve_vault_and_paths(args.vault, args.paths, reg)
             cfg_path = args.config.expanduser() if args.config else default_config()
-            cfg = load_config(cfg_path, vault_path)
+            config_warnings: list[dict[str, object]] = []
+            cfg = load_config(cfg_path, vault_path, warnings=config_warnings)
             max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])
             max_sections = args.max_sections if args.max_sections is not None else int(cfg['max_sections'])
             max_pages_per_dir = args.max_pages_per_dir if args.max_pages_per_dir is not None else int(cfg['max_pages_per_dir'])
@@ -620,25 +914,31 @@ def main() -> None:
                 vault_path,
                 max_lines,
                 max_sections,
-                cfg['allowed_domains'],
+                cfg['allowed_sources'],
                 check_urls=args.check_urls,
                 max_pages_per_dir=max_pages_per_dir,
             )
-            if args.summary:
-                summary = {
-                    'ok': report['ok'],
-                    'pages': report['stats']['pages'],
-                    'errors': len(report['errors']),
-                    'warnings': len(report['warnings']),
-                    'error_codes': dict(Counter(e['code'] for e in report['errors'])),
-                    'warning_codes': dict(Counter(w['code'] for w in report['warnings'])),
-                    'abstract_only': len(report['stats']['abstract_only']),
-                }
-                print(json.dumps(summary, ensure_ascii=False, indent=2))
+            if config_warnings:
+                report['warnings'] = config_warnings + report['warnings']
+            report = _filter_report(report, vault_path, filter_paths)
+            if args.json:
+                if args.summary:
+                    print(json.dumps(_summarize_report(report), ensure_ascii=False, indent=2))
+                else:
+                    print(json.dumps(report, ensure_ascii=False, indent=2))
+            elif args.summary:
+                _print_summary_text(_summarize_report(report))
             else:
-                print(json.dumps(report, ensure_ascii=False, indent=2))
+                for err in report['errors']:
+                    print(_format_issue('ERROR', err))
+                if not args.errors_only:
+                    for warn in report['warnings']:
+                        print(_format_issue('WARN', warn))
+                _print_summary_text(_summarize_report(report))
             if not report['ok']:
                 sys.exit(1)
+    except BrokenPipeError:
+        pass
     except Exception as error:
         parser.exit(1, f'{type(error).__name__}: {error}\n')
 

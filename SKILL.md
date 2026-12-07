@@ -15,7 +15,7 @@ In commands below, `scripts/...` paths are relative to the directory containing 
 
 ## Vaults and setup
 
-Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`), with per-vault overrides in `<vault>/podarcis.yaml` (`max_lines`, `max_sections`, `max_pages_per_dir`, `allow_internet_search`, `allowed_domains`). List or set up vaults in one command:
+Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/vaults.yaml` (override with `PODARCIS_VAULTS`). Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`), with per-vault overrides in `<vault>/podarcis.yaml` (`max_lines`, `max_sections`, `max_pages_per_dir`, `search_mode`, `allowed_sources`). `<vault>/podarcis.yaml` only accepts those five keys (do not add custom keys such as `sources:`). `search_mode` controls external search: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`). When `allowed_sources` is non-empty, it acts as a strict allowlist accepting domains (e.g., `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`). List or set up vaults in one command:
 
 ```bash
 uv run scripts/podarcis.py vaults
@@ -28,16 +28,16 @@ For full setup options, see [the setup recipe](references/setup.md).
 
 If the user did not name a vault, check whether the current working directory is a vault or run `podarcis.py vaults`; ask if multiple vaults could apply. For read-only questions—or any vault registered with `read_only: true`—stop after syncing (pulling only), mapping, and reading the relevant pages; never edit, garden, commit, or push a `read_only` vault (inform the user if they ask to modify it).
 
-1. **Sync (if `<vault-path>` is a Git repo with a remote):** Run `git -C "<vault-path>" status --porcelain`. Never touch uncommitted user changes; ask before pulling if dirty. Otherwise run `git -C "<vault-path>" pull --rebase`; if it conflicts, stop and ask the user how to resolve it.
-2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<vault>" --text` (or `rg` inside `<vault-path>`) before creating or editing any page.
-3. **Read sources selectively:** Check `<vault>/podarcis.yaml` (and `~/.config/podarcis/config.yaml`) before searching—if `allow_internet_search: false`, do not use web search or `openalex_cli.py`, and stick to local files or approved internal sources. Inspect abstracts, headings, and relevant sections only; never cite material you did not read. See [the sources guide](references/sources.md).
+1. **Orient & sync:** Run `uv run scripts/podarcis.py status "<vault>"` (omitting `"<vault>"` auto-detects from `cwd` or a single-vault registry; pass `--json` for structured output). This shows `read_only`, Git branch/clean state, `search_mode`, `allowed_sources`, and health counts in one call. Never touch uncommitted user changes; ask before pulling if dirty. Otherwise run `git -C "<vault-path>" pull --rebase` (if a remote is configured); if it conflicts, stop and ask the user how to resolve it.
+2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<vault>" [subpath]` (or `rg` inside `<vault-path>`) before creating or editing any page.
+3. **Read sources selectively:** Check `search_mode` and `allowed_sources` from `status` (plus `<vault>/AGENTS.md` if present, for saved upstream sources and team CLI/MCP instructions) before searching—respect `search_mode` (`none`: no web search or `openalex_cli.py`; `academic`: `openalex_cli.py` only, no general web search; `open`: web search + `openalex_cli.py`). Inspect abstracts, headings, and relevant sections only; never cite material you did not read. See [the sources guide](references/sources.md).
 4. **Integrate cleanly:** Edit pages in `<vault-path>` following the Vault contract and Wiki style rules below; link any new page from its folder's `index.md` (or a parent concept page) and link every subfolder's `index.md` from its parent `index.md` so nothing is orphaned.
-5. **Verify:** Run `uv run scripts/podarcis.py check "<vault>"` and fix all reported errors before finishing.
+5. **Verify:** Run `uv run scripts/podarcis.py check "<vault>" [paths...]` (pass touched files/folders to filter output, `--errors-only` to hide warnings, or `--summary` for counts) and fix all reported errors before finishing.
 6. **Commit and push (if Git):** If `<vault-path>` is a Git repo, stage only the files you changed and commit with a concise message. If a remote is configured (and no unrelated uncommitted changes block a rebase), run `git -C "<vault-path>" pull --rebase && git -C "<vault-path>" push`; never force-push, and if the rebase conflicts, stop and ask the user before resolving or pushing.
 
 ## Sources (ephemeral by default)
 
-Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temporary directory, synthesize into the vault, and discard the temporary download. Use an untracked (`files/` in `.gitignore`) local folder only for paywalled or unhosted files you need to re-verify later; see [the sources guide](references/sources.md) for commands and selective-reading steps.
+Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temporary directory, synthesize into the vault, and discard the temporary download. Use an untracked (`files/` in `.gitignore`) local folder only for paywalled or unhosted files you need to re-verify later; see [the sources guide](references/sources.md) for commands and selective-reading steps. When the user asks to save a recurring external source (such as a GitLab wiki/repo, Drive folder, or non-Podarcis wiki), create or update `<vault>/AGENTS.md` with its URL, ephemeral fetch method, and target folder (and add its domain or URL prefix to `allowed_sources` in `podarcis.yaml` if an allowlist is active)—never invent custom keys in `podarcis.yaml`.
 
 ## Vault contract
 
@@ -45,7 +45,7 @@ Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temp
 
 ```text
 my-vault/                    # Any path on disk, registered in ~/.config/podarcis/vaults.yaml
-├── podarcis.yaml            # Optional per-vault overrides (max_lines, max_sections, max_pages_per_dir, allow_internet_search, allowed_domains)
+├── podarcis.yaml            # Optional per-vault overrides (max_lines, max_sections, max_pages_per_dir, search_mode, allowed_sources)
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only
 ├── index.md                 # Reserved OKF bundle map (links to top-level concepts and <topic>/index.md)
@@ -109,15 +109,15 @@ Maintain long-term coherence across the vault with four rules:
 
 - **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`.
 - **Warnings (exit code 0):**
-  - Frontmatter & structure: `missing_index` (root or any nested folder with pages lacking `index.md`), `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`.
-  - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_domain` (when `allowed_domains` is configured), `broken_url` (when `--check-urls` is passed).
+  - Frontmatter, structure & config: `missing_index` (root or any nested folder with pages lacking `index.md`), `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`, `unknown_config_key` (unrecognized key in `podarcis.yaml` or `config.yaml`).
+  - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_source` (when `allowed_sources` is configured), `broken_url` (when `--check-urls` is passed).
   - Page size & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `folder_too_crowded` (`--max-pages-per-dir 10`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `orphan_page` (concept page with no incoming links when ≥3 concept pages exist, or any subfolder `index.md` with no incoming links from outside its folder), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
 
 ## Garden workflow
 
 When asked to **garden** a vault:
 
-1. Run `uv run scripts/podarcis.py check "<vault>"` and `uv run scripts/podarcis.py index "<vault>" --text`.
+1. Run `uv run scripts/podarcis.py check "<vault>"` and `uv run scripts/podarcis.py index "<vault>"`.
 2. Fix all errors.
-3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; split `folder_too_crowded` folders into nested subfolders with their own `index.md` linked from the parent `index.md`; add a `missing_lead` opening paragraph; merge duplicate concepts; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_domain` citations.
+3. Inspect warnings: split `page_too_long` / `too_many_sections` / `disjoint_citations` pages using Summary style; split `folder_too_crowded` folders into nested subfolders with their own `index.md` linked from the parent `index.md`; add a `missing_lead` opening paragraph; merge duplicate concepts; connect `orphan_page` and `dead_end_page` entries; refresh `stale_after_expired` (or fix `invalid_stale_after`) pages; add missing `paper_missing_coverage`, `footnote_no_link`, `missing_index`, `missing_title`, or `missing_description` metadata; resolve `disallowed_source` citations.
 4. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.

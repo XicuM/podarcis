@@ -30,12 +30,12 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 
 3. **Verify:**
    - **Registration:** Run `uv run scripts/podarcis.py vaults` and confirm the new `<name>` appears.
-   - **New vault:** Run `uv run scripts/podarcis.py check <name> --summary` (must show `"ok": true`).
+   - **New vault:** Run `uv run scripts/podarcis.py check <name> --summary` (must exit 0 / show `OK`).
    - **Existing/cloned vault:** `setup` output is enough; optionally run `check <name> --summary` to report current health without blocking setup.
 
 ## Optional follow-ups
 
-- **Per-vault config (`podarcis.yaml` / `AGENTS.md`):** `<vault>/podarcis.yaml` can override `~/.config/podarcis/config.yaml` (`max_lines`, `max_sections`, `max_pages_per_dir`, `allow_internet_search`, `allowed_domains`). Keep instructions for team-specific CLIs or MCPs in the vault's `AGENTS.md` or `README.md`.
+- **Per-vault config (`podarcis.yaml` / `AGENTS.md`):** `<vault>/podarcis.yaml` only accepts five keys overriding `~/.config/podarcis/config.yaml`: `max_lines`, `max_sections`, `max_pages_per_dir`, `search_mode` (`none` | `academic` | `open`), and `allowed_sources` (never add custom keys like `sources:`). When `allowed_sources` is non-empty, it acts as a strict allowlist accepting domains (e.g., `doi.org`, `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`). Keep instructions for team-specific CLIs or MCPs in the vault's `AGENTS.md` or `README.md`.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so DOI, Drive, and GitLab citations open inside Obsidian.
 
 ## Watch out

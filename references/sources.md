@@ -2,7 +2,7 @@
 
 Podarcis treats sources as **ephemeral validation inputs**, not permanent copies in Git. Read via MCP or extract into a temporary directory, synthesize into the vault, cite canonical URLs, and remove temporary files when done.
 
-Before searching, check `<vault>/podarcis.yaml` (and `~/.config/podarcis/config.yaml`): if `allow_internet_search: false`, skip web search and `openalex_cli.py`, and use only local files (`extract.py` / `files/`) or internal sources. If `allowed_domains` is set, cite only URLs from those hosts (or relative `./files/...` links).
+Before searching, check `search_mode` and `allowed_sources` via `podarcis.py status "<vault>"` (or read `<vault>/podarcis.yaml` and `~/.config/podarcis/config.yaml`) plus `<vault>/AGENTS.md` (if present, for saved upstream sources and team CLI/MCP instructions): `none` (skip web search and `openalex_cli.py`; use only local files via `extract.py` / `files/` or internal sources), `academic` (`openalex_cli.py` only; skip general web search), or `open` (default: web search + `openalex_cli.py`). If `allowed_sources` is set, cite only URLs matching those domains, URL prefixes, or regexes (or relative `./files/...` links).
 
 ## Academic papers (OpenAlex + PDF extraction)
 
@@ -43,7 +43,7 @@ uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 
 ## Internal docs (Google Drive, GitLab, etc.)
 
-Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP) and citing their canonical URL (or commit-pinned permalink for GitLab files) with `(Section, accessed YYYY-MM-DD)`. Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings.
+Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP) and citing their canonical URL (or commit-pinned permalink for GitLab files) with `(Section, accessed YYYY-MM-DD)`. Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings. To save a recurring external source (e.g., an external wiki, GitLab repo, or Drive folder), record its URL, ephemeral fetch method, and target folder in `<vault>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` in `<vault>/podarcis.yaml` if an allowlist is active.
 
 ## Read selectively and cite honestly
 

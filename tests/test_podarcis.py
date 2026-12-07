@@ -81,7 +81,7 @@ def test_index_json_and_text_skips_reserved(vault, tmp_path):
 
     reg = tmp_path / 'vaults.yaml'
     reg.write_text(f'sci: {vault}\n', encoding='utf-8')
-    proc = run_cli('index', 'sci', '--registry', str(reg), '--text')
+    proc = run_cli('index', 'sci', '--registry', str(reg))
     assert proc.returncode == 0
     assert 'alpha.md — [concept] Alpha: First concept in the vault.' in proc.stdout
 
@@ -96,7 +96,7 @@ def test_check_clean_vault_and_abstract_only_stats(vault):
         'abstract_only': [{'page': 'beta.md', 'id': 's2'}],
     }
 
-    proc = run_cli('check', str(vault))
+    proc = run_cli('check', str(vault), '--json')
     assert proc.returncode == 0
     assert json.loads(proc.stdout)['ok'] is True
 
@@ -130,7 +130,7 @@ def test_check_errors_and_exit_code(vault):
         'broken_anchor',
     }
 
-    proc = run_cli('check', str(vault))
+    proc = run_cli('check', str(vault), '--json')
     assert proc.returncode == 1
     assert json.loads(proc.stdout)['ok'] is False
 
@@ -276,6 +276,7 @@ def test_setup_create_register_and_clone(tmp_path):
         '--name', 'custom',
         '--description', 'Existing vault',
         '--registry', str(reg),
+        '--json',
     )
     assert proc.returncode == 0
     reg_res = json.loads(proc.stdout)
@@ -321,6 +322,7 @@ def test_setup_read_only(tmp_path):
         '--clone', str(src_v),
         '--read-only',
         '--registry', str(reg),
+        '--json',
     )
     assert proc.returncode == 0
     res = json.loads(proc.stdout)
@@ -343,7 +345,7 @@ def test_setup_read_only(tmp_path):
 
 
 def test_check_summary_flag(vault):
-    proc = run_cli('check', str(vault), '--summary')
+    proc = run_cli('check', str(vault), '--summary', '--json')
     assert proc.returncode == 0
     summary = json.loads(proc.stdout)
     assert summary == {
@@ -357,7 +359,7 @@ def test_check_summary_flag(vault):
     }
 
     (vault / 'bad.md').write_text('# No FM\n', encoding='utf-8')
-    proc_fail = run_cli('check', str(vault), '--summary')
+    proc_fail = run_cli('check', str(vault), '--summary', '--json')
     assert proc_fail.returncode == 1
     summary_fail = json.loads(proc_fail.stdout)
     assert summary_fail['ok'] is False
@@ -365,19 +367,19 @@ def test_check_summary_flag(vault):
     assert summary_fail['error_codes'] == {'frontmatter_missing': 1}
 
 
-def test_config_precedence_and_allowed_domains(tmp_path, vault):
+def test_config_precedence_and_allowed_sources(tmp_path, vault):
     user_cfg = tmp_path / 'config.yaml'
     user_cfg.write_text(
         'max_lines: 5\n'
         'max_sections: 3\n'
-        'allow_internet_search: false\n'
-        'allowed_domains:\n'
+        'search_mode: academic\n'
+        'allowed_sources:\n'
         '  - doi.org\n',
         encoding='utf-8',
     )
     (vault / 'podarcis.yaml').write_text(
         'max_lines: 500\n'
-        'allowed_domains:\n'
+        'allowed_sources:\n'
         '  - company.com\n'
         '  - doi.org\n',
         encoding='utf-8',
@@ -388,8 +390,8 @@ def test_config_precedence_and_allowed_domains(tmp_path, vault):
         'max_lines': 500,
         'max_sections': 3,
         'max_pages_per_dir': 10,
-        'allow_internet_search': False,
-        'allowed_domains': ['company.com', 'doi.org'],
+        'search_mode': 'academic',
+        'allowed_sources': ['company.com', 'doi.org'],
     }
 
     (vault / 'files').mkdir(exist_ok=True)
@@ -408,16 +410,103 @@ def test_config_precedence_and_allowed_domains(tmp_path, vault):
         encoding='utf-8',
     )
 
-    proc = run_cli('check', str(vault), '--config', str(user_cfg), '--summary')
+    proc = run_cli('check', str(vault), '--config', str(user_cfg), '--summary', '--json')
     assert proc.returncode == 0
     summary = json.loads(proc.stdout)
     assert summary['ok'] is True
-    assert summary['warning_codes'] == {'disallowed_domain': 1}
+    assert summary['warning_codes'] == {'disallowed_source': 1}
+
+    idx_proc = run_cli('index', str(vault))
+    assert idx_proc.returncode == 0
+    assert not idx_proc.stdout.startswith('[config]')
+    assert 'alpha.md — [concept] Alpha: First concept.' in idx_proc.stdout
+
+    bad_cfg = tmp_path / 'bad.yaml'
+    bad_cfg.write_text('search_mode: invalid\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='search_mode'):
+        podarcis.load_config(bad_cfg)
 
     # CLI --max-lines overrides vault podarcis.yaml (500)
-    proc_cli = run_cli('check', str(vault), '--config', str(user_cfg), '--max-lines', '5', '--summary')
+    proc_cli = run_cli('check', str(vault), '--config', str(user_cfg), '--max-lines', '5', '--summary', '--json')
     assert proc_cli.returncode == 0
     assert json.loads(proc_cli.stdout)['warning_codes']['page_too_long'] == 2
+
+
+def test_unknown_config_key_warns(tmp_path, vault):
+    user_cfg = tmp_path / 'config.yaml'
+    user_cfg.write_text('bogus_user_key: 1\n', encoding='utf-8')
+    (vault / 'podarcis.yaml').write_text(
+        'max_lines: 200\n'
+        'sources:\n'
+        '  gitlab: []\n',
+        encoding='utf-8',
+    )
+
+    proc = run_cli('check', str(vault), '--config', str(user_cfg), '--json')
+    assert proc.returncode == 0
+    report = json.loads(proc.stdout)
+    assert report['ok'] is True
+    unknown_warnings = [w for w in report['warnings'] if w['code'] == 'unknown_config_key']
+    assert len(unknown_warnings) == 2
+    assert any(w['page'] == 'podarcis.yaml' and "'sources'" in w['message'] for w in unknown_warnings)
+    assert any(w['page'] == str(user_cfg) and "'bogus_user_key'" in w['message'] for w in unknown_warnings)
+
+    proc_summary = run_cli('check', str(vault), '--config', str(user_cfg), '--summary', '--json')
+    assert proc_summary.returncode == 0
+    summary = json.loads(proc_summary.stdout)
+    assert summary['warning_codes']['unknown_config_key'] == 2
+
+
+def test_allowed_sources_prefixes_and_regex(tmp_path, vault):
+    (vault / 'podarcis.yaml').write_text(
+        'allowed_sources:\n'
+        '  - doi.org\n'
+        '  - git.example.com/team/docs\n'
+        '  - https://internal.example.org/wiki\n'
+        '  - docs.company.com/team\n'
+        '  - re:^https://drive\\.google\\.com/file/d/[a-z0-9]+\n'
+        '  - ^https://arxiv\\.org/abs/\\d{4}\\.\\d+\n',
+        encoding='utf-8',
+    )
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Prefix and regex matching.\n'
+        '---\n\n'
+        'Ok[^ok1] [^ok2] [^ok3] [^ok4] [^ok5] and bad[^bad1] [^bad2] [^bad3] [^bad4].\n\n'
+        '[^ok1]: [Wiki](https://git.example.com/team/docs/-/wikis/home) (accessed 2026-12-07)\n'
+        '[^ok2]: [Internal](https://internal.example.org/wiki/page) (accessed 2026-12-07)\n'
+        '[^ok3]: [Team](https://docs.company.com/team/spec) (accessed 2026-12-07)\n'
+        '[^ok4]: [Drive](https://drive.google.com/file/d/abc123/view) (accessed 2026-12-07)\n'
+        '[^ok5]: [ArXiv](https://arxiv.org/abs/2501.12345) (p. 1, full-text)\n'
+        '[^bad1]: [Evil](https://git.example.com/team/docs-evil) (accessed 2026-12-07)\n'
+        '[^bad2]: [OtherRepo](https://git.example.com/other/repo) (accessed 2026-12-07)\n'
+        '[^bad3]: [OtherTeam](https://docs.company.com/other/spec) (accessed 2026-12-07)\n'
+        '[^bad4]: [OtherSite](https://other.org/page) (accessed 2026-12-07)\n',
+        encoding='utf-8',
+    )
+
+    proc = run_cli('check', str(vault), '--json')
+    assert proc.returncode == 0
+    report = json.loads(proc.stdout)
+    assert report['ok'] is True
+    disallowed = [w for w in report['warnings'] if w['code'] == 'disallowed_source']
+    assert len(disallowed) == 4
+    messages = '\n'.join(w['message'] for w in disallowed)
+    assert 'docs-evil' in messages
+    assert 'other/repo' in messages
+    assert 'other/spec' in messages
+    assert 'other.org/page' in messages
+
+    # Invalid regex in allowed_sources raises ValueError
+    (vault / 'podarcis.yaml').write_text(
+        'allowed_sources:\n'
+        '  - re:[unclosed\n',
+        encoding='utf-8',
+    )
+    with pytest.raises(ValueError, match='Invalid regex in allowed_sources'):
+        podarcis.load_config(tmp_path / 'missing.yaml', vault)
 
 
 def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, vault):
@@ -540,11 +629,11 @@ def test_check_folder_too_crowded(vault):
     crowded = [w for w in r_default['warnings'] if w['code'] == 'folder_too_crowded']
     assert [w['page'] for w in crowded] == ['topic/index.md']
 
-    proc_11 = run_cli('check', str(vault), '--max-pages-per-dir', '11', '--summary')
+    proc_11 = run_cli('check', str(vault), '--max-pages-per-dir', '11', '--summary', '--json')
     assert proc_11.returncode == 0
     assert 'folder_too_crowded' not in json.loads(proc_11.stdout)['warning_codes']
 
-    proc_1 = run_cli('check', str(vault), '--max-pages-per-dir', '1', '--summary')
+    proc_1 = run_cli('check', str(vault), '--max-pages-per-dir', '1', '--summary', '--json')
     assert proc_1.returncode == 0
     assert json.loads(proc_1.stdout)['warning_codes']['folder_too_crowded'] == 2
 
@@ -642,3 +731,62 @@ def test_check_urls_head_403_fallback_and_trailing_punctuation(monkeypatch, vaul
     assert ('HEAD', 'https://example.org/protected') in calls
     assert ('GET', 'https://example.org/protected') in calls
     assert all(not url.endswith('.') for _, url in calls)
+
+
+def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, vault, monkeypatch):
+    subprocess.run(['git', 'init', '-q', str(vault)], check=True)
+    reg = tmp_path / 'vaults.yaml'
+    reg.write_text(f'demo:\n  path: {vault}\n  description: Demo vault\n  read_only: true\n', encoding='utf-8')
+    user_cfg = tmp_path / 'config.yaml'
+    user_cfg.write_text('search_mode: academic\n', encoding='utf-8')
+    (vault / 'podarcis.yaml').write_text('allowed_sources:\n  - doi.org\n', encoding='utf-8')
+
+    (vault / 'clean_dir').mkdir()
+    (vault / 'clean_dir' / 'index.md').write_text('# Clean\n\n- [Good](./good.md)\n', encoding='utf-8')
+    (vault / 'index.md').write_text(
+        (vault / 'index.md').read_text(encoding='utf-8') + '\n- [clean_dir](./clean_dir/index.md)\n',
+        encoding='utf-8',
+    )
+    (vault / 'clean_dir' / 'good.md').write_text(
+        '---\ntype: concept\ntitle: Good\ndescription: Clean page.\n---\n\nGood body.\n',
+        encoding='utf-8',
+    )
+    (vault / 'broken_dir').mkdir()
+    (vault / 'broken_dir' / 'bad.md').write_text('# Missing frontmatter\n', encoding='utf-8')
+
+    v_proc = run_cli('vaults', '--registry', str(reg))
+    assert v_proc.returncode == 0
+    assert 'demo' in v_proc.stdout and '[read-only]' in v_proc.stdout and 'Demo vault' in v_proc.stdout
+
+    st_proc = run_cli('status', 'demo', '--registry', str(reg), '--config', str(user_cfg))
+    assert st_proc.returncode == 0
+    assert 'vault: demo [read-only]' in st_proc.stdout
+    assert 'policy: search_mode=academic | allowed_sources=doi.org' in st_proc.stdout
+    assert '1 errors (frontmatter_missing=1)' in st_proc.stdout
+
+    st_json = json.loads(run_cli('status', 'demo', '--registry', str(reg), '--config', str(user_cfg), '--json').stdout)
+    assert st_json['read_only'] is True
+    assert st_json['git']['dirty'] is True
+    assert st_json['health']['errors'] == 1
+
+    idx_sub = run_cli('index', 'demo', 'clean_dir', '--registry', str(reg))
+    assert idx_sub.returncode == 0
+    assert idx_sub.stdout.splitlines() == ['clean_dir/good.md — [concept] Good: Clean page.']
+
+    chk_clean = run_cli('check', 'demo', 'clean_dir', '--registry', str(reg), '--config', str(user_cfg))
+    assert chk_clean.returncode == 0
+    assert 'OK: 4 pages, 0 errors, 0 warnings' in chk_clean.stdout
+
+    chk_err = run_cli('check', 'demo', '--registry', str(reg), '--config', str(user_cfg), '--errors-only')
+    assert chk_err.returncode == 1
+    assert 'ERROR broken_dir/bad.md [frontmatter_missing]' in chk_err.stdout
+    assert 'WARN ' not in chk_err.stdout
+
+    # Auto-detect vault from cwd when [vault] is omitted
+    monkeypatch.chdir(vault)
+    auto_proc = subprocess.run(
+        [sys.executable, str(SCRIPT), 'check', 'clean_dir', '--registry', str(reg), '--config', str(user_cfg)],
+        capture_output=True, text=True, check=False,
+    )
+    assert auto_proc.returncode == 0
+    assert 'OK: 4 pages, 0 errors, 0 warnings' in auto_proc.stdout

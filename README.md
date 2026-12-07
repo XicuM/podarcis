@@ -79,8 +79,8 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `max_lines` | `200` | Warn (`page_too_long`) when a concept page exceeds this many lines (`--max-lines`). |
 | `max_sections` | `5` | Warn (`too_many_sections`) when a concept page has this many or more `##` sections (`--max-sections`). |
 | `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
-| `allow_internet_search` | `true` | Allow the agent to use web search and OpenAlex when ingesting sources. |
-| `allowed_domains` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains; others trigger `disallowed_domain`. |
+| `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
+| `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
 
 ## License
 
