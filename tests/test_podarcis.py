@@ -1,0 +1,252 @@
+"""Tests for Podarcis CLI: vaults, index, check, and extract."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import docx
+import openpyxl
+import pptx
+import pytest
+
+import podarcis
+
+SCRIPT = Path(podarcis.__file__).resolve()
+
+
+def run_cli(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_vaults_missing_registry(tmp_path):
+    reg = tmp_path / 'missing.yaml'
+    assert podarcis.vaults_cmd(reg) == []
+
+
+def test_vaults_listing_dict_and_shorthand(tmp_path, vault):
+    reg = tmp_path / 'vaults.yaml'
+    missing = tmp_path / 'nonexistent'
+    reg.write_text(
+        f'science:\n  path: {vault}\n  description: Science wiki\n'
+        f'short: {missing}\n',
+        encoding='utf-8',
+    )
+    items = podarcis.vaults_cmd(reg)
+    assert items == [
+        {
+            'name': 'science',
+            'path': str(vault),
+            'description': 'Science wiki',
+            'exists': True,
+            'has_wiki': True,
+        },
+        {
+            'name': 'short',
+            'path': str(missing),
+            'description': '',
+            'exists': False,
+            'has_wiki': False,
+        },
+    ]
+    assert podarcis.resolve_vault('science', reg) == vault.resolve()
+    assert podarcis.resolve_vault(str(vault), reg) == vault.resolve()
+
+
+def test_index_json_and_text_skips_reserved(vault, tmp_path):
+    wiki = vault / 'wiki'
+    (wiki / 'log.md').write_text('# Log\n', encoding='utf-8')
+    (wiki / 'README.md').write_text('# Readme\n', encoding='utf-8')
+    (wiki / 'AGENTS.md').write_text('# Agents\n', encoding='utf-8')
+    (wiki / 'no_desc.md').write_text(
+        '---\ntype: protocol\n---\n\nFirst body sentence.\n',
+        encoding='utf-8',
+    )
+
+    items = podarcis.index_cmd(vault)
+    paths = [i['path'] for i in items]
+    assert paths == ['alpha.md', 'beta.md', 'no_desc.md']
+    assert items[2] == {
+        'path': 'no_desc.md',
+        'type': 'protocol',
+        'title': 'no desc',
+        'description': 'First body sentence.',
+    }
+
+    reg = tmp_path / 'vaults.yaml'
+    reg.write_text(f'sci: {vault}\n', encoding='utf-8')
+    proc = run_cli('index', 'sci', '--registry', str(reg), '--text')
+    assert proc.returncode == 0
+    assert 'alpha.md — [concept] Alpha: First concept in the vault.' in proc.stdout
+
+
+def test_check_clean_vault_and_abstract_only_stats(vault):
+    report = podarcis.check_cmd(vault)
+    assert report['ok'] is True
+    assert report['errors'] == []
+    assert report['warnings'] == []
+    assert report['stats'] == {
+        'pages': 2,
+        'abstract_only': [{'page': 'beta.md', 'id': 's2'}],
+    }
+
+    proc = run_cli('check', str(vault))
+    assert proc.returncode == 0
+    assert json.loads(proc.stdout)['ok'] is True
+
+
+def test_check_errors_and_exit_code(vault):
+    wiki = vault / 'wiki'
+    (wiki / 'no_fm.md').write_text('# No FM\n', encoding='utf-8')
+    (wiki / 'bad_yaml.md').write_text('---\nfoo: [unclosed\n---\n', encoding='utf-8')
+    (wiki / 'no_type.md').write_text('---\ntitle: Missing Type\n---\n', encoding='utf-8')
+    (wiki / 'broken.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Broken\n'
+        'description: Broken links and footnotes.\n'
+        '---\n\n'
+        'Missing footnote[^missing] and [bad link](./nope.md) and [bad anchor](./alpha.md#missing) '
+        'and [self anchor](#nope).\n\n'
+        '[^unused]: [Unused](https://example.org)\n',
+        encoding='utf-8',
+    )
+
+    report = podarcis.check_cmd(vault)
+    assert report['ok'] is False
+    codes = {e['code'] for e in report['errors']}
+    assert codes == {
+        'frontmatter_missing',
+        'frontmatter_invalid',
+        'missing_type',
+        'footnote_undefined',
+        'footnote_unused',
+        'broken_link',
+        'broken_anchor',
+    }
+
+    proc = run_cli('check', str(vault))
+    assert proc.returncode == 1
+    assert json.loads(proc.stdout)['ok'] is False
+
+
+def test_check_warnings_and_graph_health(tmp_path):
+    v = tmp_path / 'v'
+    wiki = v / 'wiki'
+    wiki.mkdir(parents=True)
+
+    # 10 pages to trigger both orphan_page (>=3) and dead_end_page (>=10), plus specific warnings.
+    (wiki / 'p1.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'stale_after: 2020-01-01\n'
+        '---\n\n'
+        '## Section One\n\n'
+        'Claim A[^a1] and B[^a2].\n\n'
+        '## Section Two\n\n'
+        'Claim C[^b1] and D[^b2].\n\n'
+        '## Section Three\n\nText.\n\n'
+        '## Section Four\n\nText.\n\n'
+        '## Section Five\n\nText.\n\n'
+        '[^a1]: No link here\n'
+        '[^a2]: [Paper](https://doi.org/10.1234/x)\n'
+        '[^b1]: [Doc](https://example.org/1)\n'
+        '[^b2]: [Doc](https://example.org/2)\n',
+        encoding='utf-8',
+    )
+    for i in range(2, 11):
+        (wiki / f'p{i}.md').write_text(
+            f'---\ntype: concept\ntitle: P{i}\ndescription: Desc {i}.\n---\n\nLead {i}.\n',
+            encoding='utf-8',
+        )
+
+    report = podarcis.check_cmd(v, max_lines=10, max_sections=5)
+    assert report['ok'] is True
+    wcodes = {w['code'] for w in report['warnings']}
+    assert {
+        'missing_index',
+        'missing_title',
+        'missing_description',
+        'missing_lead',
+        'page_too_long',
+        'too_many_sections',
+        'disjoint_citations',
+        'footnote_no_link',
+        'paper_missing_coverage',
+        'stale_after_expired',
+        'orphan_page',
+        'dead_end_page',
+    }.issubset(wcodes)
+
+
+def test_check_ignores_fenced_code_blocks(vault):
+    (vault / 'wiki' / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        '---\n\n'
+        'Alpha lead.[see below](#example)\n\n'
+        '```markdown\n'
+        'Fake footnote[^not_real] and [fake link](./does_not_exist.md)\n'
+        '```\n\n'
+        '## Example\n\n'
+        'Clean body.\n',
+        encoding='utf-8',
+    )
+    report = podarcis.check_cmd(vault)
+    assert report['ok'] is True
+    assert report['errors'] == []
+
+
+def test_extract_formats_and_out(tmp_path, pdf):
+    # PDF
+    pdf_md = podarcis.extract_cmd(pdf)
+    assert '## Page 1' in pdf_md
+    assert 'Synthetic research workflow test.' in pdf_md
+
+    # DOCX
+    docx_path = tmp_path / 'notes.docx'
+    d = docx.Document()
+    d.add_heading('Decisions', level=1)
+    d.add_paragraph('Use OKF.')
+    d.save(str(docx_path))
+    docx_md = podarcis.extract_cmd(docx_path)
+    assert '## Decisions' in docx_md
+    assert 'Use OKF.' in docx_md
+
+    # PPTX
+    pptx_path = tmp_path / 'deck.pptx'
+    prs = pptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[1])
+    slide.shapes.title.text = 'Intro'
+    slide.notes_slide.notes_text_frame.text = 'Speaker note.'
+    prs.save(str(pptx_path))
+    pptx_md = podarcis.extract_cmd(pptx_path)
+    assert '## Slide 1' in pptx_md
+    assert '**Intro**' in pptx_md
+    assert 'Speaker notes:' in pptx_md
+
+    # XLSX
+    xlsx_path = tmp_path / 'data.xlsx'
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Metrics'
+    ws.append(['Metric', 'Value'])
+    ws.append(['Accuracy', 0.95])
+    wb.save(str(xlsx_path))
+    xlsx_md = podarcis.extract_cmd(xlsx_path)
+    assert '## Sheet Metrics' in xlsx_md
+    assert '| Accuracy | 0.95 |' in xlsx_md
+
+    # CSV + --out CLI
+    csv_path = tmp_path / 'data.csv'
+    csv_path.write_text('a,b\n1,2\n', encoding='utf-8')
+    out_path = tmp_path / 'out.md'
+    proc = run_cli('extract', str(csv_path), '--out', str(out_path))
+    assert proc.returncode == 0
+    assert '| 1 | 2 |' in out_path.read_text(encoding='utf-8')

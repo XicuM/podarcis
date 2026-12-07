@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+build/
+dist/
+
+# Credentials.
+.env
+.env.*
+*.secret
+*.secret.yaml
+credentials.json
+token.json
+service_account.json
