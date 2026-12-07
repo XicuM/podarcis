@@ -113,7 +113,7 @@ Maintain long-term coherence and high signal-to-noise across the vault with five
 - **Errors (exit code 1):** `frontmatter_missing`, `frontmatter_invalid`, `missing_type`, `broken_link`, `broken_anchor`, `footnote_undefined`, `footnote_unused`, `abstract_only_citation` (when `search_mode: academic`).
 - **Warnings (exit code 0):**
   - Frontmatter, structure & config: `missing_index` (root or any nested folder with pages lacking `index.md`), `missing_title`, `missing_description`, `missing_lead` (`##` sections without an opening paragraph), `stale_after_expired`, `invalid_stale_after`, `unknown_config_key` (unrecognized key in `podarcis.yaml` or `config.yaml`).
-  - Citations: `footnote_no_link`, `paper_missing_coverage`, `disallowed_source` (when `allowed_sources` is configured), `broken_url` (when `--check-urls` is passed).
+  - Citations: `footnote_no_link`, `paper_missing_coverage`, `uncited_paragraph` (prose `>= 25` words without a `[^id]` footnote or relative `.md` link, excluding lead-ins ending in `:`), `disallowed_source` (when `allowed_sources` is configured), `broken_url` (when `--check-urls` is passed).
   - Page size & graph health: `page_too_long` (`--max-lines 200`), `too_many_sections` (`--max-sections 5`), `folder_too_crowded` (`--max-pages-per-dir 10`), `disjoint_citations` (≥2 `##` sections each with ≥2 citations that share none), `orphan_page` (concept page with no incoming links when ≥3 concept pages exist, or any subfolder `index.md` with no incoming links from outside its folder), `dead_end_page` (no outgoing links, checked when ≥10 concept pages exist).
 
 ## Garden workflow

@@ -37,6 +37,7 @@ HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
+REL_MD_LINK_RE = re.compile(r'\[[^\]]+\]\((?:\./|\.\./|[a-zA-Z0-9_/-]+\.md)')
 
 
 def default_registry() -> Path:
@@ -623,8 +624,31 @@ def check_cmd(
         refs: set[str] = set()
         section_refs: list[set[str]] = []
         current_sec_refs: set[str] | None = None
+        in_fence = False
+        para_buf: list[str] = []
+        para_ln = 0
 
         for ln, text in body_numbered:
+            if not is_reserved:
+                s = text.strip()
+                if s.startswith('```'):
+                    if para_buf:
+                        para = ' '.join(para_buf)
+                        if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
+                            warnings.append({'code': 'uncited_paragraph', 'page': rel, 'line': para_ln, 'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.'})
+                        para_buf.clear()
+                    in_fence = not in_fence
+                elif not in_fence:
+                    if not s or s.startswith(('#', '>', '|', '-', '*', '---')) or re.match(r'^\d+\.\s', s) or FOOTNOTE_DEF_RE.match(text):
+                        if para_buf:
+                            para = ' '.join(para_buf)
+                            if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
+                                warnings.append({'code': 'uncited_paragraph', 'page': rel, 'line': para_ln, 'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.'})
+                            para_buf.clear()
+                    else:
+                        if not para_buf:
+                            para_ln = ln
+                        para_buf.append(s)
             if not is_reserved and re.match(r'^##\s+', text):
                 current_sec_refs = set()
                 section_refs.append(current_sec_refs)
@@ -697,6 +721,11 @@ def check_cmd(
             errors.append({'code': 'footnote_unused', 'page': rel, 'line': defs[fid][0], 'message': f'Unused footnote [^{fid}].'})
 
         if not is_reserved:
+            if para_buf:
+                para = ' '.join(para_buf)
+                if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
+                    warnings.append({'code': 'uncited_paragraph', 'page': rel, 'line': para_ln, 'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.'})
+                para_buf.clear()
             substantial = [s for s in section_refs if len(s) >= 2]
             if len(substantial) >= 2 and any(s1.isdisjoint(s2) for i, s1 in enumerate(substantial) for s2 in substantial[i + 1:]):
                 warnings.append({'code': 'disjoint_citations', 'page': rel, 'message': 'Sections cite disjoint footnote sets; page may cover multiple concepts.'})
