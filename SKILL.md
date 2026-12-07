@@ -19,21 +19,21 @@ Vaults can live anywhere on disk and are mapped by name in `~/.config/podarcis/v
 
 ```bash
 uv run scripts/podarcis.py vaults
-uv run scripts/podarcis.py setup <path> [--clone <url>]
+uv run scripts/podarcis.py setup <path> [--clone <url>] [--read-only]
 ```
 
 For full setup options, see [the setup recipe](references/setup.md).
 
 ## Daily workflow
 
-If the user did not name a vault, check whether the current working directory is a vault or run `podarcis.py vaults`; ask if multiple vaults could apply. For read-only questions, stop after mapping and reading the relevant pages.
+If the user did not name a vault, check whether the current working directory is a vault or run `podarcis.py vaults`; ask if multiple vaults could apply. For read-only questions—or any vault registered with `read_only: true`—stop after syncing (pulling only), mapping, and reading the relevant pages; never edit, garden, commit, or push a `read_only` vault (inform the user if they ask to modify it).
 
-1. **Sync (if `<vault-path>` is a Git repo with a remote):** Run `git -C "<vault-path>" status --porcelain`. Never touch uncommitted user changes; ask before pulling if dirty. Otherwise run `git -C "<vault-path>" pull --rebase`.
+1. **Sync (if `<vault-path>` is a Git repo with a remote):** Run `git -C "<vault-path>" status --porcelain`. Never touch uncommitted user changes; ask before pulling if dirty. Otherwise run `git -C "<vault-path>" pull --rebase`; if it conflicts, stop and ask the user how to resolve it.
 2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<vault>" --text` (or `rg` inside `<vault-path>`) before creating or editing any page.
 3. **Read sources selectively:** Check `<vault>/podarcis.yaml` (and `~/.config/podarcis/config.yaml`) before searching—if `allow_internet_search: false`, do not use web search or `openalex_cli.py`, and stick to local files or approved internal sources. Inspect abstracts, headings, and relevant sections only; never cite material you did not read. See [the sources guide](references/sources.md).
 4. **Integrate cleanly:** Edit pages in `<vault-path>` following the Vault contract and Wiki style rules below; link any new page from its folder's `index.md` (or a parent concept page) and link every subfolder's `index.md` from its parent `index.md` so nothing is orphaned.
 5. **Verify:** Run `uv run scripts/podarcis.py check "<vault>"` and fix all reported errors before finishing.
-6. **Commit and push (if Git):** If `<vault-path>` is a Git repo, stage only the files you changed and commit with a concise message. Only if a remote is configured (and no unrelated uncommitted changes block a rebase), run `git -C "<vault-path>" pull --rebase && git -C "<vault-path>" push`.
+6. **Commit and push (if Git):** If `<vault-path>` is a Git repo, stage only the files you changed and commit with a concise message. If a remote is configured (and no unrelated uncommitted changes block a rebase), run `git -C "<vault-path>" pull --rebase && git -C "<vault-path>" push`; never force-push, and if the rebase conflicts, stop and ask the user before resolving or pushing.
 
 ## Sources (ephemeral by default)
 

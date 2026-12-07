@@ -72,8 +72,8 @@ def load_config(config_path: Path, vault: Path | None = None) -> dict[str, objec
     return cfg
 
 
-def load_registry(registry_path: Path) -> dict[str, dict[str, str]]:
-    """Load vault registry YAML into {name: {'path': ..., 'description': ...}}."""
+def load_registry(registry_path: Path) -> dict[str, dict[str, object]]:
+    """Load vault registry YAML into {name: {'path': ..., 'description': ..., 'read_only': ...}}."""
     if not registry_path.is_file():
         return {}
     raw = yaml.safe_load(registry_path.read_text(encoding='utf-8'))
@@ -81,12 +81,16 @@ def load_registry(registry_path: Path) -> dict[str, dict[str, str]]:
         return {}
     if not isinstance(raw, dict):
         raise ValueError(f'Registry at {registry_path} must be a YAML mapping.')
-    entries: dict[str, dict[str, str]] = {}
+    entries: dict[str, dict[str, object]] = {}
     for name, val in raw.items():
         if isinstance(val, str):
-            entries[str(name)] = {'path': val, 'description': ''}
+            entries[str(name)] = {'path': val, 'description': '', 'read_only': False}
         elif isinstance(val, dict) and isinstance(val.get('path'), str):
-            entries[str(name)] = {'path': val['path'], 'description': str(val.get('description') or '')}
+            entries[str(name)] = {
+                'path': val['path'],
+                'description': str(val.get('description') or ''),
+                'read_only': bool(val.get('read_only', False)),
+            }
         else:
             raise ValueError(f'Invalid registry entry for {name!r}.')
     return entries
@@ -191,6 +195,7 @@ def vaults_cmd(registry_path: Path) -> list[dict[str, object]]:
             'name': name,
             'path': str(path),
             'description': info['description'],
+            'read_only': bool(info['read_only']),
             'exists': path.is_dir(),
         })
     return result
@@ -203,6 +208,7 @@ def setup_cmd(
     description: str | None = None,
     clone_url: str | None = None,
     init_git: bool = True,
+    read_only: bool = False,
 ) -> dict[str, object]:
     """Create, clone, or register a Podarcis vault and update vaults.yaml."""
     vault_path = path.expanduser().resolve()
@@ -241,16 +247,25 @@ def setup_cmd(
         if vault_path.is_relative_to(home)
         else str(vault_path)
     )
-    entries[slug] = {'path': stored_path, 'description': desc}
+    entries[slug] = {'path': stored_path, 'description': desc, 'read_only': read_only}
+    serialized = {
+        k: (
+            {'path': v['path'], 'description': v['description'], 'read_only': True}
+            if v.get('read_only')
+            else {'path': v['path'], 'description': v['description']}
+        )
+        for k, v in entries.items()
+    }
     registry_path.parent.mkdir(parents=True, exist_ok=True)
     registry_path.write_text(
-        yaml.safe_dump(entries, sort_keys=False, allow_unicode=True),
+        yaml.safe_dump(serialized, sort_keys=False, allow_unicode=True),
         encoding='utf-8',
     )
     return {
         'name': slug,
         'path': str(vault_path),
         'description': desc,
+        'read_only': read_only,
         'mode': mode,
         'registry': str(registry_path),
     }
@@ -536,6 +551,11 @@ def main() -> None:
     p_setup.add_argument('--clone', dest='clone_url', default=None, help='Git URL to clone into path')
     p_setup.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
     p_setup.add_argument('--no-git', action='store_true', help='Skip git init for newly created vaults')
+    p_setup.add_argument(
+        '--read-only',
+        action='store_true',
+        help='Register the vault as read-only (agent may pull and read, but not edit or push)',
+    )
 
     p_index = commands.add_parser('index', help='List wiki concept pages')
     p_index.add_argument('vault', help='Registered vault name or path')
@@ -566,6 +586,7 @@ def main() -> None:
                 description=args.description,
                 clone_url=args.clone_url,
                 init_git=not args.no_git,
+                read_only=args.read_only,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.command == 'index':

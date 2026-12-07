@@ -9,6 +9,7 @@ import docx
 import openpyxl
 import pptx
 import pytest
+import yaml
 
 import extract
 import podarcis
@@ -44,12 +45,14 @@ def test_vaults_listing_dict_and_shorthand(tmp_path, vault):
             'name': 'science',
             'path': str(vault),
             'description': 'Science wiki',
+            'read_only': False,
             'exists': True,
         },
         {
             'name': 'short',
             'path': str(missing),
             'description': '',
+            'read_only': False,
             'exists': False,
         },
     ]
@@ -293,7 +296,50 @@ def test_setup_create_register_and_clone(tmp_path):
     cloned_v = tmp_path / 'Cloned'
     clone_res = podarcis.setup_cmd(cloned_v, reg, clone_url=str(new_v))
     assert clone_res['mode'] == 'cloned'
+    assert clone_res['read_only'] is False
     assert (cloned_v / 'index.md').is_file()
+
+
+def test_setup_read_only(tmp_path):
+    reg = tmp_path / 'vaults.yaml'
+
+    src_v = tmp_path / 'TeamWiki'
+    podarcis.setup_cmd(src_v, reg)
+    subprocess.run(['git', '-C', str(src_v), 'add', '.'], check=True)
+    subprocess.run(
+        [
+            'git', '-C', str(src_v),
+            '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+            'commit', '-q', '-m', 'init',
+        ],
+        check=True,
+    )
+
+    ro_v = tmp_path / 'TeamWikiRO'
+    proc = run_cli(
+        'setup', str(ro_v),
+        '--clone', str(src_v),
+        '--read-only',
+        '--registry', str(reg),
+    )
+    assert proc.returncode == 0
+    res = json.loads(proc.stdout)
+    assert res['mode'] == 'cloned'
+    assert res['read_only'] is True
+
+    vaults = {v['name']: v for v in podarcis.vaults_cmd(reg)}
+    assert vaults['teamwiki']['read_only'] is False
+    assert vaults['teamwikiro']['read_only'] is True
+
+    reg_yaml = yaml.safe_load(reg.read_text(encoding='utf-8'))
+    assert 'read_only' not in reg_yaml['teamwiki']
+    assert reg_yaml['teamwikiro']['read_only'] is True
+
+    # Re-registering without --read-only clears the flag
+    rw_res = podarcis.setup_cmd(ro_v, reg, read_only=False)
+    assert rw_res['read_only'] is False
+    reg_yaml = yaml.safe_load(reg.read_text(encoding='utf-8'))
+    assert 'read_only' not in reg_yaml['teamwikiro']
 
 
 def test_check_summary_flag(vault):

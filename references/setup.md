@@ -20,12 +20,13 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 
 2. **Run one setup command:**
    ```bash
-   uv run scripts/podarcis.py setup <path> [--clone <url>] [--name <slug>] [--description "<desc>"]
+   uv run scripts/podarcis.py setup <path> [--clone <url>] [--name <slug>] [--description "<desc>"] [--read-only]
    ```
    `setup` auto-detects the mode:
    - **`--clone <url>`:** Clones into `<path>` and registers it.
    - **Existing non-empty `<path>`:** Registers it in `~/.config/podarcis/vaults.yaml` without touching existing files.
    - **New or empty `<path>`:** Creates `index.md`, `.gitignore` (`files/`), initializes Git, and registers it.
+   - **`--read-only`:** Marks the vault as `read_only: true` in `~/.config/podarcis/vaults.yaml` so the agent only pulls and reads it.
 
 3. **Verify:**
    - **Registration:** Run `uv run scripts/podarcis.py vaults` and confirm the new `<name>` appears.
