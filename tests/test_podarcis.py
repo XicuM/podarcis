@@ -1189,3 +1189,80 @@ def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(vault):
     assert [c for c, _ in codes] == ['local_file_missing', 'paper_missing_pdf']
     assert '[^doi]' in codes[1][1]
     assert [e['code'] for e in report['errors']] == ['broken_link']
+
+
+def _page(title: str, body: str) -> str:
+    return f'---\ntype: concept\ntitle: {title}\ndescription: {title} page.\n---\n\n{body}\n'
+
+
+def test_mv_page_rewrites_links_and_moves_index_entry(tmp_path):
+    v = tmp_path / 'v'
+    (v / 'topic').mkdir(parents=True)
+    (v / 'index.md').write_text('# Wiki\n\n- [Alpha](./alpha.md)\n- [Topic](./topic/index.md)\n', encoding='utf-8')
+    (v / 'alpha.md').write_text(
+        _page('Alpha', 'See [Beta](./topic/beta.md#details) and `[x](./topic/beta.md)`.\n\n```\n[y](./topic/beta.md)\n```'),
+        encoding='utf-8',
+    )
+    (v / 'topic' / 'index.md').write_text(
+        '# Topic\n\n## Core\n\n- [Beta](./beta.md) — Curated.\n- [Gamma](./gamma.md)\n\n## Other\n\n- [Delta](./gamma.md#details)\n',
+        encoding='utf-8',
+    )
+    (v / 'topic' / 'beta.md').write_text(_page('Beta', 'Back to [Alpha](../alpha.md) and [Gamma](gamma.md).\n\n## Details\n\nText.'), encoding='utf-8')
+    (v / 'topic' / 'gamma.md').write_text(_page('Gamma', 'Peer [Beta](./beta.md).\n\n## Details\n\nText.'), encoding='utf-8')
+
+    result = podarcis.mv_cmd(v, 'topic/beta.md', 'topic/deep/', section='Core')
+
+    assert result['moved'] == 'topic/beta.md -> topic/deep/beta.md'
+    alpha = (v / 'alpha.md').read_text(encoding='utf-8')
+    assert '[Beta](./topic/deep/beta.md#details)' in alpha
+    assert '`[x](./topic/beta.md)`' in alpha and '[y](./topic/beta.md)' in alpha
+    assert '[Alpha](../../alpha.md)' in (v / 'topic' / 'deep' / 'beta.md').read_text(encoding='utf-8')
+    assert '[Beta](./deep/beta.md)' in (v / 'topic' / 'gamma.md').read_text(encoding='utf-8')
+    topic_index = (v / 'topic' / 'index.md').read_text(encoding='utf-8')
+    assert 'Curated' not in topic_index and topic_index.endswith('- [Deep](./deep/index.md)\n')
+    assert (v / 'topic' / 'deep' / 'index.md').read_text(encoding='utf-8') == (
+        '# Deep\n\n## Core\n\n- [Beta](./beta.md) — Curated.\n'
+    )
+    assert podarcis.check_cmd(v)['ok']
+
+
+def test_mv_folder_into_section_and_generated_entry(tmp_path):
+    v = tmp_path / 'v'
+    (v / 'topic').mkdir(parents=True)
+    (v / 'areas').mkdir()
+    (v / 'index.md').write_text('# Wiki\n\n- [Areas](./areas/index.md)\n', encoding='utf-8')
+    (v / 'areas' / 'index.md').write_text('# Areas\n\n## Hardware\n\n- [Cpu](./cpu.md)\n\n## Software\n\n- [Os](./os.md)\n', encoding='utf-8')
+    (v / 'areas' / 'cpu.md').write_text(_page('Cpu', 'See [Beta](../topic/beta.md).'), encoding='utf-8')
+    (v / 'areas' / 'os.md').write_text(_page('Os', 'OS.'), encoding='utf-8')
+    (v / 'topic' / 'index.md').write_text('# Topic stuff\n\n- [Beta](./beta.md)\n', encoding='utf-8')
+    (v / 'topic' / 'beta.md').write_text(_page('Beta', 'Up to [Cpu](../areas/cpu.md).'), encoding='utf-8')
+
+    podarcis.mv_cmd(v, 'topic', 'areas/topic', section='Hardware')
+
+    assert (v / 'areas' / 'index.md').read_text(encoding='utf-8') == (
+        '# Areas\n\n## Hardware\n\n- [Cpu](./cpu.md)\n- [Topic stuff](./topic/index.md)\n\n## Software\n\n- [Os](./os.md)\n'
+    )
+    assert '[Beta](./topic/beta.md)' in (v / 'areas' / 'cpu.md').read_text(encoding='utf-8')
+    assert '[Cpu](../cpu.md)' in (v / 'areas' / 'topic' / 'beta.md').read_text(encoding='utf-8')
+
+    podarcis.mv_cmd(v, 'areas/os.md', 'os.md')
+    assert (v / 'index.md').read_text(encoding='utf-8').endswith('- [Os](./os.md)\n')
+    assert '[Os]' not in (v / 'areas' / 'index.md').read_text(encoding='utf-8')
+    assert podarcis.check_cmd(v)['ok']
+
+
+def test_mv_refuses_unsafe_moves(vault, tmp_path):
+    (vault / 'sub').mkdir()
+    with pytest.raises(FileExistsError):
+        podarcis.mv_cmd(vault, 'alpha.md', 'beta.md')
+    with pytest.raises(ValueError):
+        podarcis.mv_cmd(vault, 'index.md', 'sub/index.md')
+    with pytest.raises(ValueError):
+        podarcis.mv_cmd(vault, 'sub', 'sub/inner')
+    with pytest.raises(FileNotFoundError):
+        podarcis.mv_cmd(vault, 'missing.md', 'x.md')
+    reg = tmp_path / 'reg.yaml'
+    reg.write_text(f'ro:\n  path: {vault}\n  read_only: true\n', encoding='utf-8')
+    proc = run_cli('mv', 'ro', 'alpha.md', 'gamma.md', '--registry', str(reg))
+    assert proc.returncode == 1 and 'read-only' in proc.stderr
+    assert (vault / 'alpha.md').exists()

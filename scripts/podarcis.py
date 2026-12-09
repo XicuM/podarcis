@@ -388,6 +388,157 @@ def index_cmd(vault: Path, subpath: str | None = None) -> list[dict[str, str]]:
     return items
 
 
+def mv_cmd(vault: Path, src: str, dst: str, section: str | None = None) -> dict[str, object]:
+    """Move a page or folder, rewrite relative links vault-wide, and move its index.md entry.
+
+    Relative src/dst are vault-relative. Only the moved entry's index line is touched: it keeps
+    its curated text, leaves the old folder's index.md, and lands in the new folder's index.md
+    (under `## <section>` when given, else at the end). Missing index.md files are created.
+    """
+    vault = vault.resolve()
+    src_p = (vault / src).resolve()
+    dst_p = (vault / dst).resolve()
+    if src_p == vault or not src_p.is_relative_to(vault) or not src_p.exists():
+        raise FileNotFoundError(f'No page or folder {src} in vault {vault}.')
+    if src_p.is_file() and (src_p.suffix != '.md' or src_p.name in RESERVED):
+        raise ValueError('mv moves concept pages (.md) or folders; to move an index.md, move its folder.')
+    if dst_p.is_dir() or dst.endswith('/'):
+        dst_p = dst_p / src_p.name
+    if not dst_p.is_relative_to(vault) or dst_p.is_relative_to(src_p):
+        raise ValueError(f'Destination {dst} must be inside the vault and outside {src}.')
+    if dst_p.exists():
+        raise FileExistsError(f'Destination already exists: {dst_p.relative_to(vault).as_posix()}.')
+    if src_p.is_file() and dst_p.suffix != '.md':
+        raise ValueError('A moved page must keep the .md extension.')
+    rel = lambda p: p.relative_to(vault).as_posix()
+
+    def new_path(p: Path) -> Path:
+        return dst_p / p.relative_to(src_p) if p.is_relative_to(src_p) else p
+
+    def rewrite(text: str, old_dir: Path, new_dir: Path) -> tuple[str, int]:
+        count = 0
+
+        def sub(m: re.Match) -> str:
+            nonlocal count
+            raw = m.group(2)
+            target = urllib.parse.unquote(raw)
+            if re.match(r'^(?:[a-z][a-z0-9+.-]*:|#)', target, re.I):
+                return m.group(0)
+            file_part, hash_, frag = target.partition('#')
+            old_abs = (old_dir / file_part).resolve()
+            new_rel = os.path.relpath(new_path(old_abs), new_dir)
+            if os.path.normpath(new_rel) == os.path.normpath(file_part):
+                return m.group(0)
+            if not new_rel.startswith('../'):
+                new_rel = './' + new_rel
+            if file_part.endswith('/'):
+                new_rel += '/'
+            new = new_rel + hash_ + frag
+            count += 1
+            return m.group(1) + (urllib.parse.quote(new, safe='/#') if raw != target else new)
+
+        parts = re.split(r'(`[^`]*`)', text)
+        for i in range(0, len(parts), 2):
+            parts[i] = re.sub(r'(\]\()([^)\s]+)', sub, parts[i])
+        return ''.join(parts), count
+
+    # 1. Take the moved entry's line out of the old folder's index.md (rewritten for its new home).
+    index_info: dict[str, object] = {}
+    entry_line = None
+    old_parent, new_parent = src_p.parent, dst_p.parent
+    if new_parent != old_parent:
+        old_index = old_parent / 'index.md'
+        if old_index.is_file():
+            lines = old_index.read_text(encoding='utf-8').splitlines(keepends=True)
+            for i, line in enumerate(lines):
+                targets = {(old_parent / urllib.parse.unquote(t)).resolve() for t in re.findall(r'\]\(([^)\s#]+)', line)}
+                if LIST_ITEM_RE.match(line) and targets & {src_p, src_p / 'index.md'}:
+                    entry_line = rewrite(line, old_parent, new_parent)[0]
+                    del lines[i]
+                    old_index.write_text(''.join(lines), encoding='utf-8')
+                    index_info['removed_from'] = rel(old_index)
+                    break
+        if entry_line is None:
+            if src_p.is_dir():
+                head = next((l[2:].strip() for l in (src_p / 'index.md').read_text(encoding='utf-8').splitlines()
+                             if l.startswith('# ')), None) if (src_p / 'index.md').is_file() else None
+                entry_line = f'- [{head or dst_p.name.replace("_", " ").capitalize()}](./{dst_p.name}/index.md)\n'
+            else:
+                meta = read_front_matter(src_p)[0] or {}
+                desc = str(meta.get('description') or '').strip()
+                title = str(meta.get('title') or '').strip() or dst_p.stem.replace('_', ' ').capitalize()
+                entry_line = f'- [{title}](./{dst_p.name})' + (f' — {desc}' if desc else '') + '\n'
+
+    # 2. Rewrite links in every page (links into the moved tree, and links out of it).
+    links: dict[str, int] = {}
+    for f in iter_markdown_files(vault):
+        lines = f.read_text(encoding='utf-8').splitlines(keepends=True)
+        old_dir, new_dir = f.parent, new_path(f).parent
+        total = 0
+        for idx, _ in strip_fences(lines):
+            lines[idx - 1], n = rewrite(lines[idx - 1], old_dir, new_dir)
+            total += n
+        if total:
+            f.write_text(''.join(lines), encoding='utf-8')
+            links[rel(new_path(f))] = total
+
+    # 3. Move, then file the entry into the destination index.md (creating index stubs as needed).
+    new_parent.mkdir(parents=True, exist_ok=True)
+    src_p.rename(dst_p)
+    created: list[str] = []
+
+    def insert(idx: Path, line: str, heading: str | None) -> None:
+        lines = idx.read_text(encoding='utf-8').splitlines(keepends=True)
+        if lines and not lines[-1].endswith('\n'):
+            lines[-1] += '\n'
+        pos = len(lines)
+        if heading:
+            start = next((i for i, l in enumerate(lines)
+                          if (m := HEADING_RE.match(l)) and m.group(2).strip().lower() == heading.strip().lower()), None)
+            if start is None:
+                while lines and not lines[-1].strip():
+                    lines.pop()
+                lines += ['\n', f'## {heading}\n']
+                pos = len(lines)
+            else:
+                level = len(HEADING_RE.match(lines[start]).group(1))
+                pos = next((i for i in range(start + 1, len(lines))
+                            if (m := HEADING_RE.match(lines[i])) and len(m.group(1)) <= level), len(lines))
+        while pos > 0 and not lines[pos - 1].strip():
+            pos -= 1
+        block = [line]
+        if pos > 0 and not LIST_ITEM_RE.match(lines[pos - 1]):
+            block.insert(0, '\n')
+        if pos < len(lines) and lines[pos].strip():
+            block.append('\n')
+        lines[pos:pos] = block
+        idx.write_text(''.join(lines), encoding='utf-8')
+
+    def ensure_index(d: Path) -> Path:
+        idx = d / 'index.md'
+        if not idx.exists():
+            title = d.name.replace('_', ' ').capitalize()
+            idx.write_text(f'# {title}\n', encoding='utf-8')
+            created.append(rel(idx))
+            if d != vault:
+                insert(ensure_index(d.parent), f'- [{title}](./{d.name}/index.md)\n', None)
+        return idx
+
+    if entry_line is not None:
+        new_index = ensure_index(new_parent)
+        insert(new_index, entry_line, section)
+        index_info.update({'added_to': rel(new_index), 'line': entry_line.strip(), 'section': section})
+    if created:
+        index_info['created'] = created
+
+    result: dict[str, object] = {'moved': f'{rel(src_p)} -> {rel(dst_p)}', 'links_rewritten': links, 'index': index_info}
+    if old_parent != vault and old_parent.is_dir() and not any(
+        p.name != 'index.md' for p in old_parent.iterdir() if p.suffix == '.md' or p.is_dir()
+    ):
+        result['emptied_folder'] = rel(old_parent)
+    return result
+
+
 def _git_info(vault: Path) -> dict[str, object] | None:
     """Return compact git state for a vault, or None if not a git repo."""
     if not (vault / '.git').exists():
@@ -1000,6 +1151,12 @@ def main() -> None:
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
     p_check.add_argument('--json', action='store_true', help='Emit JSON output')
 
+    p_mv = commands.add_parser('mv', help='Move a page or folder, rewriting links and index.md entries')
+    p_mv.add_argument('args', nargs='+', metavar='[vault] src dst', help='Vault-relative (or absolute) source and destination')
+    p_mv.add_argument('--section', default=None, help='Heading in the destination index.md to file the entry under (created if missing)')
+    p_mv.add_argument('--registry', type=Path, default=None)
+    p_mv.add_argument('--json', action='store_true', help='Emit JSON output')
+
     args = parser.parse_args()
     try:
         if args.command == 'vaults':
@@ -1075,6 +1232,33 @@ def main() -> None:
             else:
                 for item in items:
                     print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
+        elif args.command == 'mv':
+            if len(args.args) not in (2, 3):
+                parser.error('mv takes [vault] src dst')
+            reg = args.registry.expanduser() if args.registry else default_registry()
+            vault_path = resolve_vault(args.args[0] if len(args.args) == 3 else None, reg)
+            if any(
+                info['read_only'] and Path(str(info['path'])).expanduser().resolve() == vault_path
+                for info in load_registry(reg).values()
+            ):
+                raise PermissionError(f'Vault {vault_path} is read-only.')
+            result = mv_cmd(vault_path, args.args[-2], args.args[-1], section=args.section)
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                print(f'moved: {result["moved"]}')
+                for f, n in result['links_rewritten'].items():
+                    print(f'links: {f} ({n})')
+                ix = result['index']
+                for idx in ix.get('created', []):
+                    print(f'index created: {idx} (stub title; add a description line in its parent)')
+                if 'removed_from' in ix:
+                    print(f'index removed: {ix["removed_from"]}')
+                if 'added_to' in ix:
+                    where = f' under "## {ix["section"]}"' if ix['section'] else ' at end'
+                    print(f'index added: {ix["added_to"]}{where}: {ix["line"]}')
+                if 'emptied_folder' in result:
+                    print(f'note: {result["emptied_folder"]}/ has no pages left; flatten or delete it')
         elif args.command == 'check':
             reg = args.registry.expanduser() if args.registry else default_registry()
             vault_path, filter_paths = _resolve_vault_and_paths(args.vault, args.paths, reg)
