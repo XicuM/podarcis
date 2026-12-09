@@ -291,7 +291,6 @@ def setup_cmd(
     name: str | None = None,
     description: str | None = None,
     clone_url: str | None = None,
-    init_git: bool = True,
     read_only: bool = False,
 ) -> dict[str, object]:
     """Create, clone, or register a Podarcis vault and update vaults.yaml."""
@@ -325,9 +324,13 @@ def setup_cmd(
             f'# {vault_path.name}\n', encoding='utf-8'
         )
         (vault_path / '.gitignore').write_text('files/\n', encoding='utf-8')
-        if init_git and not (vault_path / '.git').exists():
-            subprocess.run(['git', 'init', '-q', str(vault_path)], check=True)
         mode = 'created'
+
+    # Every writable vault is versioned so agent edits can be reviewed and undone.
+    # A vault nested inside an existing repo is already versioned: never nest a repo.
+    git_initialized = not read_only and _git_info(vault_path) is None
+    if git_initialized:
+        subprocess.run(['git', 'init', '-q', str(vault_path)], check=True)
 
     home = Path.home().resolve()
     stored_path = (
@@ -355,6 +358,7 @@ def setup_cmd(
         'description': desc,
         'read_only': read_only,
         'mode': mode,
+        'git_initialized': git_initialized,
         'registry': str(registry_path),
     }
 
@@ -543,10 +547,14 @@ def mv_cmd(vault: Path, src: str, dst: str, section: str | None = None) -> dict[
 
 
 def _git_info(vault: Path) -> dict[str, object] | None:
-    """Return compact git state for a vault, or None if not a git repo."""
-    if not (vault / '.git').exists():
-        return None
+    """Return compact git state for a vault, or None if it is not inside a git work tree."""
     try:
+        top = subprocess.run(
+            ['git', '-C', str(vault), 'rev-parse', '--show-toplevel'],
+            capture_output=True, text=True, check=False,
+        )
+        if top.returncode != 0:
+            return None
         head = subprocess.run(
             ['git', '-C', str(vault), 'rev-parse', '--abbrev-ref', 'HEAD'],
             capture_output=True, text=True, check=False,
@@ -1155,7 +1163,6 @@ def main() -> None:
     p_setup.add_argument('--description', default=None, help='One-line vault description')
     p_setup.add_argument('--clone', dest='clone_url', default=None, help='Git URL to clone into path')
     p_setup.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
-    p_setup.add_argument('--no-git', action='store_true', help='Skip git init for newly created vaults')
     p_setup.add_argument(
         '--read-only',
         action='store_true',
@@ -1217,14 +1224,14 @@ def main() -> None:
                 name=args.name,
                 description=args.description,
                 clone_url=args.clone_url,
-                init_git=not args.no_git,
                 read_only=args.read_only,
             )
             if args.json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
                 ro = ' [read-only]' if result['read_only'] else ''
-                print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}')
+                git = ' (git initialized)' if result['git_initialized'] else ''
+                print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}{git}')
         elif args.command == 'status':
             reg = args.registry.expanduser() if args.registry else default_registry()
             cfg_path = args.config.expanduser() if args.config else default_config()

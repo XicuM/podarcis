@@ -912,20 +912,50 @@ def test_check_edge_cases_anchors_stale_and_index_json(vault):
     assert 'beta.md' in paths
 
 
-def test_setup_clone_nonempty_and_no_git(tmp_path):
+def test_setup_clone_into_nonempty_fails(tmp_path):
     reg = tmp_path / 'vaults.yaml'
-    no_git_v = tmp_path / 'NoGitVault'
-    res = podarcis.setup_cmd(no_git_v, reg, init_git=False)
-    assert res['mode'] == 'created'
-    assert (no_git_v / 'index.md').is_file()
-    assert (no_git_v / '.gitignore').is_file()
-    assert not (no_git_v / '.git').exists()
-
+    src = tmp_path / 'Src'
+    podarcis.setup_cmd(src, reg)
     non_empty = tmp_path / 'NonEmpty'
     non_empty.mkdir()
     (non_empty / 'existing.txt').write_text('keep', encoding='utf-8')
     with pytest.raises(FileExistsError):
-        podarcis.setup_cmd(non_empty, reg, clone_url=str(no_git_v))
+        podarcis.setup_cmd(non_empty, reg, clone_url=str(src))
+
+
+def test_setup_enforces_git_without_nesting(tmp_path):
+    reg = tmp_path / 'vaults.yaml'
+
+    # Registering an unversioned writable folder initializes Git
+    plain = tmp_path / 'Plain'
+    plain.mkdir()
+    (plain / 'index.md').write_text('# Plain\n', encoding='utf-8')
+    res = podarcis.setup_cmd(plain, reg)
+    assert res['mode'] == 'registered'
+    assert res['git_initialized'] is True
+    assert (plain / '.git').is_dir()
+
+    # Re-running setup on a versioned vault is a no-op for Git
+    assert podarcis.setup_cmd(plain, reg)['git_initialized'] is False
+
+    # A vault inside an existing repo reuses it instead of nesting a new one
+    for mode, path in [('registered', plain / 'notes'), ('created', plain / 'wiki')]:
+        if mode == 'registered':
+            path.mkdir()
+            (path / 'index.md').write_text('# Notes\n', encoding='utf-8')
+        res = podarcis.setup_cmd(path, reg, name=path.name)
+        assert res['mode'] == mode
+        assert res['git_initialized'] is False
+        assert not (path / '.git').exists()
+        assert podarcis._git_info(path) is not None
+
+    # Read-only vaults are never modified
+    ro = tmp_path / 'ReadOnly'
+    ro.mkdir()
+    (ro / 'index.md').write_text('# RO\n', encoding='utf-8')
+    res = podarcis.setup_cmd(ro, reg, read_only=True)
+    assert res['git_initialized'] is False
+    assert not (ro / '.git').exists()
 
 
 def test_status_non_git_and_unregistered(tmp_path, vault):

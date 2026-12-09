@@ -25,7 +25,8 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
    `setup` auto-detects the mode:
    - **`--clone <url>`:** Clones into `<path>` and registers it.
    - **Existing non-empty `<path>`:** Registers it in `~/.config/podarcis/vaults.yaml` without touching existing files.
-   - **New or empty `<path>`:** Creates `index.md`, `.gitignore` (`files/`), initializes Git, and registers it.
+   - **New or empty `<path>`:** Creates `index.md` and `.gitignore` (`files/`), and registers it.
+   - **Git:** Every writable vault must be versioned, so `setup` runs `git init` unless `<path>` is already inside a Git work tree (a vault nested in a larger repo uses that repo).
    - **`--read-only`:** Marks the vault as `read_only: true` in `~/.config/podarcis/vaults.yaml` so the agent only pulls and reads it.
 
 3. **Verify:**
