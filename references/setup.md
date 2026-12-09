@@ -36,7 +36,7 @@ Install Podarcis globally (if needed) and create, clone, or register a vault in 
 
 ## Optional follow-ups
 
-- **Per-vault config (`podarcis.yaml` / `AGENTS.md`):** `<vault>/podarcis.yaml` only accepts five keys overriding `~/.config/podarcis/config.yaml`: `max_lines`, `max_sections`, `max_pages_per_dir`, `search_mode` (`none` | `academic` | `open`), and `allowed_sources` (never add custom keys like `sources:`). When `allowed_sources` is non-empty, it acts as a strict allowlist accepting domains (e.g., `doi.org`, `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`). Keep instructions for team-specific CLIs or MCPs in the vault's `AGENTS.md` or `README.md`.
+- **Per-vault config (`podarcis.yaml` / `AGENTS.md`):** `<vault>/podarcis.yaml` only accepts eight keys overriding `~/.config/podarcis/config.yaml`: `max_lines`, `max_sections`, `max_pages_per_dir`, `max_paragraph_words`, `max_list_item_words`, `search_mode` (`none` | `academic` | `open`), `allowed_sources`, and `ignore_warnings` (a YAML list of warning codes to suppress per vault, never affecting errors; never add custom keys like `sources:`). When `allowed_sources` is non-empty, it acts as a strict allowlist accepting domains (e.g., `doi.org`, `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`). Keep instructions for team-specific CLIs or MCPs in the vault's `AGENTS.md` or `README.md`.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so DOI, Drive, and GitLab citations open inside Obsidian.
 
 ## Watch out

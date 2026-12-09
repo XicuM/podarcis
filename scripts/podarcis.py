@@ -25,8 +25,11 @@ KNOWN_CONFIG_KEYS = frozenset({
     'max_lines',
     'max_sections',
     'max_pages_per_dir',
+    'max_paragraph_words',
+    'max_list_item_words',
     'search_mode',
     'allowed_sources',
+    'ignore_warnings',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
@@ -65,8 +68,11 @@ def load_config(
         'max_lines': 300,
         'max_sections': 6,
         'max_pages_per_dir': 10,
+        'max_paragraph_words': 140,
+        'max_list_item_words': 40,
         'search_mode': 'open',
         'allowed_sources': [],
+        'ignore_warnings': [],
     }
     paths = [config_path]
     if vault is not None:
@@ -88,7 +94,7 @@ def load_config(
                         'page': label,
                         'message': f'Unknown config key {key!r} in {label}.',
                     })
-        for key in ('max_lines', 'max_sections', 'max_pages_per_dir'):
+        for key in ('max_lines', 'max_sections', 'max_pages_per_dir', 'max_paragraph_words', 'max_list_item_words'):
             if key in raw and raw[key] is not None:
                 cfg[key] = int(raw[key])
         if 'search_mode' in raw and raw['search_mode'] is not None:
@@ -113,6 +119,11 @@ def load_config(
                         raise ValueError(f'Invalid regex in allowed_sources at {path}: {val!r} ({err})') from err
                 cleaned.append(val)
             cfg['allowed_sources'] = cleaned
+        if 'ignore_warnings' in raw and raw['ignore_warnings'] is not None:
+            ignored = raw['ignore_warnings']
+            if not isinstance(ignored, list):
+                raise ValueError(f'ignore_warnings in {path} must be a YAML list.')
+            cfg['ignore_warnings'] = [str(item).strip() for item in ignored if str(item).strip()]
     return cfg
 
 
@@ -621,6 +632,9 @@ def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str,
         cfg['allowed_sources'],
         max_pages_per_dir=int(cfg['max_pages_per_dir']),
         search_mode=str(cfg['search_mode']),
+        max_paragraph_words=int(cfg['max_paragraph_words']),
+        max_list_item_words=int(cfg['max_list_item_words']),
+        ignore_warnings=cfg['ignore_warnings'],
     )
     if config_warnings:
         report['warnings'] = config_warnings + report['warnings']
@@ -683,6 +697,9 @@ def check_cmd(
     check_urls: bool = False,
     max_pages_per_dir: int = 10,
     search_mode: str = 'open',
+    max_paragraph_words: int = 140,
+    max_list_item_words: int = 40,
+    ignore_warnings: list[str] | None = None,
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
     if not vault.is_dir():
@@ -811,12 +828,12 @@ def check_cmd(
             para = ' '.join(para_buf)
             words = len(para.split())
             has_ref = bool(FOOTNOTE_REF_RE.search(para) or REL_MD_LINK_RE.search(para))
-            if words > 140:
+            if max_paragraph_words > 0 and words > max_paragraph_words:
                 warnings.append({
                     'code': 'long_paragraph',
                     'page': rel,
                     'line': para_ln,
-                    'message': f'Paragraph is {words} words (>140); split it into shorter paragraphs or a list of discrete items.',
+                    'message': f'Paragraph is {words} words (>{max_paragraph_words}); split it into shorter paragraphs or a list of discrete items.',
                 })
             if words >= 25 and not para.endswith(':') and not has_ref and not prev_para_cited:
                 warnings.append({
@@ -887,12 +904,12 @@ def check_cmd(
                     list_items += 1
                     list_buf.append(s)
                     item = re.sub(r'\]\([^)]*\)', ']', FOOTNOTE_REF_RE.sub('', LIST_ITEM_RE.sub('', text)))
-                    if len(item.split()) > 40 or SENTENCE_BREAK_RE.search(item):
+                    if (max_list_item_words > 0 and len(item.split()) > max_list_item_words) or SENTENCE_BREAK_RE.search(item):
                         warnings.append({
                             'code': 'prose_list_item',
                             'page': rel,
                             'line': ln,
-                            'message': 'List item reads as a paragraph (2+ sentences or >40 words); shorten or split the item rather than flattening the list into a long paragraph.',
+                            'message': f'List item reads as a paragraph (2+ sentences or >{max_list_item_words} words); shorten or split the item rather than flattening the list into a long paragraph.',
                         })
                 else:
                     _flush_list()
@@ -1110,6 +1127,10 @@ def check_cmd(
                     'message': f'Footnote [^{fid}] URL {reason}: {url}',
                 })
 
+    ignored_codes = {s.strip() for s in (ignore_warnings or []) if s.strip()}
+    if ignored_codes:
+        warnings = [w for w in warnings if w.get('code') not in ignored_codes]
+
     return {
         'ok': len(errors) == 0,
         'errors': errors,
@@ -1208,6 +1229,8 @@ def main() -> None:
     p_check.add_argument('--max-lines', type=int, default=None)
     p_check.add_argument('--max-sections', type=int, default=None)
     p_check.add_argument('--max-pages-per-dir', type=int, default=None)
+    p_check.add_argument('--max-paragraph-words', type=int, default=None)
+    p_check.add_argument('--max-list-item-words', type=int, default=None)
     p_check.add_argument('--check-urls', action='store_true', help='Probe footnote HTTP/HTTPS URLs and warn on failures')
     p_check.add_argument('--errors-only', action='store_true', help='Hide warnings in text output')
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
@@ -1271,12 +1294,16 @@ def main() -> None:
                 c = st['config']
                 sources = ', '.join(c['allowed_sources']) if c['allowed_sources'] else 'any'
                 print(f'policy: search_mode={c["search_mode"]} | allowed_sources={sources}')
-                if (c['max_lines'], c['max_sections'], c['max_pages_per_dir']) != (300, 6, 10):
+                if (c['max_lines'], c['max_sections'], c['max_pages_per_dir'], c['max_paragraph_words'], c['max_list_item_words']) != (300, 6, 10, 140, 40):
                     print(
                         f'limits: max_lines={c["max_lines"]} '
                         f'max_sections={c["max_sections"]} '
-                        f'max_pages_per_dir={c["max_pages_per_dir"]}'
+                        f'max_pages_per_dir={c["max_pages_per_dir"]} '
+                        f'max_paragraph_words={c["max_paragraph_words"]} '
+                        f'max_list_item_words={c["max_list_item_words"]}'
                     )
+                if c['ignore_warnings']:
+                    print(f'ignore_warnings: {", ".join(c["ignore_warnings"])}')
                 h = st['health']
                 err_detail = (
                     ' (' + ', '.join(f'{k}={v}' for k, v in h['error_codes'].items()) + ')'
@@ -1330,6 +1357,8 @@ def main() -> None:
             max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])
             max_sections = args.max_sections if args.max_sections is not None else int(cfg['max_sections'])
             max_pages_per_dir = args.max_pages_per_dir if args.max_pages_per_dir is not None else int(cfg['max_pages_per_dir'])
+            max_paragraph_words = args.max_paragraph_words if args.max_paragraph_words is not None else int(cfg['max_paragraph_words'])
+            max_list_item_words = args.max_list_item_words if args.max_list_item_words is not None else int(cfg['max_list_item_words'])
             report = check_cmd(
                 vault_path,
                 max_lines,
@@ -1338,6 +1367,9 @@ def main() -> None:
                 check_urls=args.check_urls,
                 max_pages_per_dir=max_pages_per_dir,
                 search_mode=str(cfg['search_mode']),
+                max_paragraph_words=max_paragraph_words,
+                max_list_item_words=max_list_item_words,
+                ignore_warnings=cfg['ignore_warnings'],
             )
             if config_warnings:
                 report['warnings'] = config_warnings + report['warnings']

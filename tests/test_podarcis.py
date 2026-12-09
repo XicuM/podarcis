@@ -390,8 +390,11 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
         'max_lines': 500,
         'max_sections': 3,
         'max_pages_per_dir': 10,
+        'max_paragraph_words': 140,
+        'max_list_item_words': 40,
         'search_mode': 'academic',
         'allowed_sources': ['company.com', 'doi.org'],
+        'ignore_warnings': [],
     }
 
     (vault / 'files').mkdir(exist_ok=True)
@@ -1370,3 +1373,64 @@ def test_check_long_paragraph_and_followup_citation(tmp_path):
     # Paragraph 2 (line 11) is exempted as an immediate follow-up to cited paragraph 1;
     # paragraph 3 (line 13) and the opening paragraph under ## Next (line 17) are flagged.
     assert uncited_lines == [13, 17]
+
+
+def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
+    v = tmp_path / 'v'
+    v.mkdir()
+    (v / 'index.md').write_text('# Wiki\n\n- [Alpha](./alpha.md)\n', encoding='utf-8')
+    para_50 = ' '.join(['word'] * 50)
+    bullet_45 = ' '.join(['item'] * 45)
+    uncited_30 = ' '.join(['extra'] * 30)
+    (v / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Parametric limits and ignore_warnings test.\n'
+        '---\n\n'
+        '# Alpha\n\n'
+        f'{para_50}[^s1]\n\n'
+        f'{uncited_30}\n\n'
+        f'{uncited_30}\n\n'
+        'List lead-in:\n\n'
+        f'- {bullet_45}[^s1]\n\n'
+        'Broken [missing](./missing.md).\n\n'
+        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-09)\n',
+        encoding='utf-8',
+    )
+
+    # Lowering thresholds via CLI triggers both long_paragraph and prose_list_item.
+    proc_low = run_cli('check', str(v), '--max-paragraph-words', '40', '--max-list-item-words', '30', '--json')
+    assert proc_low.returncode == 1  # broken_link error
+    low_codes = {w['code'] for w in json.loads(proc_low.stdout)['warnings']}
+    assert {'long_paragraph', 'prose_list_item', 'uncited_paragraph'}.issubset(low_codes)
+
+    # Raising thresholds via CLI clears long_paragraph and word-count-only prose_list_item.
+    proc_high = run_cli('check', str(v), '--max-paragraph-words', '100', '--max-list-item-words', '60', '--json')
+    high_codes = {w['code'] for w in json.loads(proc_high.stdout)['warnings']}
+    assert 'long_paragraph' not in high_codes
+    assert 'prose_list_item' not in high_codes
+    assert 'uncited_paragraph' in high_codes
+
+    # Per-vault podarcis.yaml can raise limits and ignore selected warnings without hiding errors.
+    (v / 'podarcis.yaml').write_text(
+        'max_paragraph_words: 40\n'
+        'max_list_item_words: 60\n'
+        'ignore_warnings:\n'
+        '  - uncited_paragraph\n'
+        '  - long_paragraph\n',
+        encoding='utf-8',
+    )
+    proc_cfg = run_cli('check', str(v), '--json')
+    assert proc_cfg.returncode == 1
+    rep_cfg = json.loads(proc_cfg.stdout)
+    assert [e['code'] for e in rep_cfg['errors']] == ['broken_link']
+    cfg_codes = {w['code'] for w in rep_cfg['warnings']}
+    assert 'uncited_paragraph' not in cfg_codes
+    assert 'long_paragraph' not in cfg_codes
+    assert 'prose_list_item' not in cfg_codes
+
+    # Invalid ignore_warnings (non-list) raises ValueError.
+    (v / 'podarcis.yaml').write_text('ignore_warnings: uncited_paragraph\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='ignore_warnings'):
+        podarcis.load_config(v / 'nonexistent_config.yaml', v)
