@@ -1053,9 +1053,44 @@ def test_check_images_and_assets(vault):
     )
     rep2 = podarcis.check_cmd(vault)
     assert rep2['ok'] is True
-    assert [(w['code'], w['page']) for w in rep2['warnings']] == [
+    assert [(w['code'], w['page']) for w in rep2['warnings'] if not w['code'].startswith('figure_')] == [
         ('orphan_asset', 'assets/unused_root.png'),
         ('orphan_asset', 'topic/assets/unused_topic.png'),
+    ]
+
+
+def test_check_figure_captions_and_licenses(vault):
+    (vault / 'assets').mkdir()
+    for name in ('a.svg', 'b.svg', 'c.svg', 'd.svg'):
+        (vault / 'assets' / name).write_text('<svg/>', encoding='utf-8')
+    (vault / 'alpha.md').write_text(
+        '---\ntype: concept\ntitle: Alpha\ndescription: Figure checks.\n---\n\n'
+        'Alpha claim.[^s1]\n\n'
+        '```mermaid\nflowchart LR\n  A --> B\n```\n\n'
+        '*Figure: Cited mermaid.*[^s1]\n\n'
+        '## Uncited\n\n'
+        '```mermaid\nflowchart LR\n  C --> D\n```\n\n'
+        '```python\nprint(1)\n```\n\n'
+        '## Images\n\n'
+        '![Original diagram](./assets/a.svg)\n\n'
+        '*Figure: Drawn for the vault (original).*[^s1]\n\n'
+        '![Reused figure](./assets/b.svg)\n\n'
+        '*Figure: Reused from a paper.*[^cc]\n\n'
+        '![Unlicensed figure](./assets/c.svg)\n\n'
+        '*Figure: Unknown terms.*[^s1]\n\n'
+        '![Bare figure](./assets/d.svg)\n\n'
+        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-07)\n'
+        '[^cc]: [Paper](https://example.org/paper) (Fig. 3, CC BY 4.0, adapted)\n',
+        encoding='utf-8',
+    )
+    rep = podarcis.check_cmd(vault)
+    lines = (vault / 'alpha.md').read_text(encoding='utf-8').splitlines()
+    got = sorted((w['code'], lines[w['line'] - 1]) for w in rep['warnings'] if w['code'].startswith('figure_'))
+    assert got == [
+        ('figure_missing_license', '![Bare figure](./assets/d.svg)'),
+        ('figure_missing_license', '![Unlicensed figure](./assets/c.svg)'),
+        ('figure_uncited', '![Bare figure](./assets/d.svg)'),
+        ('figure_uncited', '```mermaid'),
     ]
 
 

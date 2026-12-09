@@ -44,6 +44,7 @@ LANDING_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:wo
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
 REL_MD_LINK_RE = re.compile(r'\[[^\]]+\]\((?:\./|\.\./|[a-zA-Z0-9_/-]+\.md)')
+FIGURE_TERMS_RE = re.compile(r'\b(?:original|internal|public[ -]domain|CC0|CC[ -]BY)\b', re.I)
 
 
 def default_registry() -> Path:
@@ -731,7 +732,7 @@ def check_cmd(
 
     for path in all_md:
         rel = path.relative_to(vault).as_posix()
-        meta, has_fm, _, lines, body_numbered, headings = parsed[path]
+        meta, has_fm, body_start, lines, body_numbered, headings = parsed[path]
         is_reserved = path.name in RESERVED
 
         if not is_reserved:
@@ -1003,6 +1004,36 @@ def check_cmd(
                 if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
                     warnings.append({'code': 'uncited_paragraph', 'page': rel, 'line': para_ln, 'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.'})
                 para_buf.clear()
+            # Figures: mermaid blocks and image lines need a cited caption; images also need stated terms.
+            figures: list[tuple[int, int, bool]] = []
+            fence: tuple[str, int, bool] | None = None
+            for i in range(body_start if has_fm else 0, len(lines)):
+                fm = FENCE_RE.match(lines[i])
+                if fence is not None:
+                    if fm and fm.group(1)[0] == fence[0][0] and len(fm.group(1)) >= len(fence[0]) and not fm.group(2).strip():
+                        if fence[2]:
+                            figures.append((fence[1], i, False))
+                        fence = None
+                elif fm:
+                    fence = (fm.group(1), i, fm.group(2).strip().lower().startswith('mermaid'))
+                elif IMAGE_RE.search(re.sub(r'`[^`]+`', '', lines[i])):
+                    figures.append((i, i, True))
+            for start, end, is_image in figures:
+                before = next((lines[j] for j in range(start - 1, -1, -1) if lines[j].strip()), '')
+                if re.match(r'\s*(?:[*_!#|>-]|```|~~~)', before):
+                    before = ''  # only a prose sentence introduces a figure, not another figure's caption
+                after = next((lines[j] for j in range(end + 1, len(lines)) if lines[j].strip()), '')
+                window = ' '.join(t for t in (before, lines[start] if is_image else '', after) if not FOOTNOTE_DEF_RE.match(t))
+                cited = FOOTNOTE_REF_RE.findall(window)
+                if not cited:
+                    warnings.append({'code': 'figure_uncited', 'page': rel, 'line': start + 1, 'message': 'Figure has no [^id] in its caption or preceding sentence.'})
+                if is_image and not FIGURE_TERMS_RE.search(' '.join([window, *(defs.get(f, (0, ''))[1] for f in cited)])):
+                    warnings.append({
+                        'code': 'figure_missing_license',
+                        'page': rel,
+                        'line': start + 1,
+                        'message': 'Image caption and cited footnotes state no terms (original, internal, public domain, CC0, CC BY...).',
+                    })
             substantial = [s for s in section_refs if len(s) >= 2]
             if len(substantial) >= 2 and any(s1.isdisjoint(s2) for i, s1 in enumerate(substantial) for s2 in substantial[i + 1:]):
                 warnings.append({'code': 'disjoint_citations', 'page': rel, 'message': 'Sections cite disjoint footnote sets; page may cover multiple concepts.'})
