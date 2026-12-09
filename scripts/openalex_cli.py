@@ -406,65 +406,14 @@ def _try_download_url(url: str, output_path: str) -> bool:
     return False
 
 
-def _try_fallback_locations(
-    work_id: str, output_path: str, api_key: str | None
-) -> bool:
-  """Tries to download a PDF from alternative locations in work metadata.
-
-  Queries the OpenAlex API for the work's metadata and attempts each location
-  that has a pdf_url. If no PDF can be downloaded, logs any available landing
-  pages as manual alternatives.
-
-  Args:
-      work_id: The OpenAlex work ID.
-      output_path: The local file path to save the PDF to.
-      api_key: Optional API key for authentication.
-
-  Returns:
-      True if a PDF was successfully downloaded, False otherwise.
-  """
-  logging.info("Checking alternative locations in work metadata...")
-  work_url = f"{BASE_URL}/works/{work_id}"
-  work_data = fetch_with_retry(
-      work_url, {}, api_key=api_key, exit_on_error=False
-  )
-  if work_data is None:
-    logging.error("Failed to fetch work metadata for %s.", work_id)
-    return False
-
-  locations = [
-      work_data.get("best_oa_location"),
-      work_data.get("primary_location"),
-      *work_data.get("locations", []),
-  ]
-  attempted = set()
-
-  for loc in locations:
-    if loc and loc.get("pdf_url") and loc["pdf_url"] not in attempted:
-      attempted.add(loc["pdf_url"])
-      logging.info("Attempting fallback download from: %s", loc["pdf_url"])
-      if _try_download_url(loc["pdf_url"], output_path):
-        logging.info("Successfully downloaded PDF from fallback location.")
-        return True
-
-  logging.error("No direct PDF download link found in locations.")
-  landing_pages = [
-      loc.get("landing_page_url")
-      for loc in locations
-      if loc and loc.get("landing_page_url")
-  ]
-  if landing_pages:
-    logging.info("Alternative Landing Pages to check manually:")
-    for page_url in landing_pages:
-      logging.info("  - %s", page_url)
-  return False
-
-
 def handle_download_pdf(args: argparse.Namespace) -> None:
   """Fetches and saves the open-access PDF for a specific work.
 
-  Tries the OpenAlex content server first (requires an API key), then falls
-  back to PDF URLs listed in the work's metadata.
+  Tries the OpenAlex content server first (requires an API key), then the PDF
+  URLs listed in the work's metadata. On success, prints the work's id, doi,
+  title, and the public `pdf_url` to cite next to the DOI: the location that
+  served the PDF, or `best_oa_location.pdf_url` when the content server did
+  (null means no public PDF exists, so keep the file under `files/`).
 
   Args:
       args: Parsed command-line arguments containing `id` (the OpenAlex work
@@ -474,28 +423,61 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
     raise ValueError("download-pdf requires an OpenAlex W-number.")
   if os.path.lexists(Path(args.output).expanduser()):
     raise FileExistsError(f"Destination already exists: {args.output}.")
-  url = f"{PDF_BASE_URL}/works/{args.id}.pdf"
+  work = fetch_with_retry(
+      f"{BASE_URL}/works/{args.id}", {}, api_key=args.api_key,
+      exit_on_error=False,
+  )
+  if work is None:
+    logging.error("Failed to fetch work metadata for %s.", args.id)
+    sys.exit(1)
+  locations = [
+      work.get("best_oa_location"),
+      work.get("primary_location"),
+      *work.get("locations", []),
+  ]
+  best_pdf = (work.get("best_oa_location") or {}).get("pdf_url")
 
   # Build the authenticated URL in a separate variable so the API key
-  # does not leak into log messages that reference ``url``.
-  fetch_url = _build_url_with_api_key(url, args.api_key)
-
-  logging.info("Downloading PDF for %s to %s", args.id, args.output)
-  if args.api_key and _try_download_url(fetch_url, args.output):
-    logging.info("Successfully downloaded PDF to %s", args.output)
-    return
-
-  # Try fallback: download from PDF URLs in the work's metadata.
-  if _try_fallback_locations(args.id, args.output, args.api_key):
-    return
-
-  logging.error(
-      "Could not download PDF for %s. The OpenAlex content server requires an"
-      " API key; if none is set, provide one via --api-key or"
-      " OPENALEX_API_KEY.",
-      args.id,
+  # does not leak into log messages.
+  fetch_url = _build_url_with_api_key(
+      f"{PDF_BASE_URL}/works/{args.id}.pdf", args.api_key
   )
-  sys.exit(1)
+  logging.info("Downloading PDF for %s to %s", args.id, args.output)
+  pdf_url = None
+  if args.api_key and _try_download_url(fetch_url, args.output):
+    downloaded = True
+    pdf_url = best_pdf
+  else:
+    downloaded = False
+    for url in dict.fromkeys(l.get("pdf_url") for l in locations if l):
+      if not url:
+        continue
+      logging.info("Attempting download from: %s", url)
+      if _try_download_url(url, args.output):
+        downloaded, pdf_url = True, url
+        break
+
+  if not downloaded:
+    logging.error(
+        "Could not download PDF for %s. The OpenAlex content server requires"
+        " an API key; if none is set, provide one via --api-key or"
+        " OPENALEX_API_KEY.",
+        args.id,
+    )
+    for page in dict.fromkeys(
+        l.get("landing_page_url") for l in locations if l
+    ):
+      if page:
+        logging.info("Landing page to check manually: %s", page)
+    sys.exit(1)
+
+  logging.info("Successfully downloaded PDF to %s", args.output)
+  print_json({
+      "id": work.get("id"),
+      "doi": work.get("doi"),
+      "title": work.get("display_name"),
+      "pdf_url": pdf_url,
+  })
 
 
 def handle_filter(args: argparse.Namespace) -> None:

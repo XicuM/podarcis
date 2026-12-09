@@ -18,7 +18,8 @@ uv run scripts/openalex_cli.py filter works \
 # Inspect a specific work (get works accepts a W-number, OpenAlex URL, or https://doi.org/<doi>):
 uv run scripts/openalex_cli.py get works W2741809807 > "<tmp-dir>/work.json"
 
-# download-pdf strictly requires an OpenAlex W-number (W...):
+# download-pdf strictly requires an OpenAlex W-number (W...); it prints the
+# work's id, doi, title, and the public pdf_url to cite next to the DOI:
 uv run scripts/openalex_cli.py download-pdf W2741809807 "<tmp-dir>/paper.pdf"
 
 # Extract paged Markdown for selective reading:
@@ -26,7 +27,7 @@ uv run scripts/extract.py "<tmp-dir>/paper.pdf" --out "<tmp-dir>/paper.md"
 ```
 
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.
-- Whenever a paper has an open-access PDF URL (e.g., `best_oa_location.pdf_url`, arXiv, PMC), always record it for the footnote alongside the DOI.
+- Cite the `pdf_url` printed by `download-pdf` alongside the DOI; if it is `null`, no public PDF exists, so keep the file under `files/` instead.
 - Remove `<tmp-dir>` once synthesis is complete.
 - `OPENALEX_API_KEY` is optional for metadata and open-access fallback `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request); surface rate limits or paywalls rather than retrying blindly.
 
