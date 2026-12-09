@@ -38,6 +38,7 @@ HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 LIST_ITEM_RE = re.compile(r'^\s*(?:[-*+]|\d+\.)\s+')
 SEE_ALSO_RE = re.compile(r'^##\s+see\s+also\s*$', re.I)
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
+LANDING_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
 REL_MD_LINK_RE = re.compile(r'\[[^\]]+\]\((?:\./|\.\./|[a-zA-Z0-9_/-]+\.md)')
@@ -729,6 +730,17 @@ def check_cmd(
                         warnings.append({'code': 'footnote_no_link', 'page': rel, 'line': ln, 'message': f'Footnote [^{fid}] has no link or URL.'})
                     if PAPER_URL_RE.search(fbody) and not re.search(r'\b(full-text|abstract-only)\b', fbody, re.I):
                         warnings.append({'code': 'paper_missing_coverage', 'page': rel, 'line': ln, 'message': f'Paper footnote [^{fid}] lacks full-text or abstract-only tag.'})
+                    if (
+                        LANDING_URL_RE.search(fbody)
+                        and re.search(r'\bfull-text\b', fbody, re.I)
+                        and all(LANDING_URL_RE.match(t) for t in re.findall(r'\]\(([^)\s]+)', fbody))
+                    ):
+                        warnings.append({
+                            'code': 'paper_missing_pdf',
+                            'page': rel,
+                            'line': ln,
+                            'message': f'Full-text paper footnote [^{fid}] lacks a [PDF](...) link (online open-access PDF, or ./files/ if paywalled).',
+                        })
                     if re.search(r'\babstract-only\b', fbody, re.I):
                         abstract_only.append({'page': rel, 'id': fid})
                         if search_mode == 'academic':
@@ -792,7 +804,10 @@ def check_cmd(
                 file_part, _, frag = target.partition('#')
                 resolved = (path.parent / file_part).resolve()
                 if not resolved.exists():
-                    errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
+                    if resolved.is_relative_to((vault / 'files').resolve()):
+                        warnings.append({'code': 'local_file_missing', 'page': rel, 'line': ln, 'message': f'Local file {raw_target} is not present (files/ is untracked).'})
+                    else:
+                        errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
                     continue
                 if resolved.is_file():
                     referenced_assets.add(resolved)

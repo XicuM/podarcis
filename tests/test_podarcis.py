@@ -403,7 +403,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
         'description: First concept.\n'
         '---\n\n'
         'Claim A[^a], B[^b], C[^c], D[^d].\n\n'
-        '[^a]: [Paper](https://doi.org/10.1234/example) (p. 1, full-text)\n'
+        '[^a]: [DOI](https://doi.org/10.1234/example) · [PDF](./files/local.pdf) (p. 1, full-text)\n'
         '[^b]: [Internal](https://gitlab.company.com/org/repo) (accessed 2026-12-07)\n'
         '[^c]: [Local](./files/local.pdf) (p. 2, full-text)\n'
         '[^d]: [Web](https://example.org/post) (accessed 2026-12-07)\n',
@@ -1165,3 +1165,27 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
     ]
     assert by_page.get('zeta.md', []) == ['skipped_heading_level']
     assert by_page.get('eta.md', []) == []
+
+
+def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(vault):
+    (vault / 'sub').mkdir()
+    (vault / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: First concept.\n'
+        '---\n\n'
+        'Claims[^doi] [^oa] [^local] [^arxiv] [^abs] [^gone].\n\n'
+        '[^doi]: [DOI](https://doi.org/10.1/a) (p. 1, full-text)\n'
+        '[^oa]: [DOI](https://doi.org/10.1/b) · [PDF](https://example.org/b.pdf) (p. 1, full-text)\n'
+        '[^local]: [DOI](https://doi.org/10.1/c) · [PDF](./files/c.pdf) (p. 1, full-text)\n'
+        '[^arxiv]: [arXiv](https://arxiv.org/abs/2501.1) (p. 1, full-text)\n'
+        '[^abs]: [DOI](https://doi.org/10.1/d) (abstract-only)\n'
+        '[^gone]: See [Gone](./sub/gone.md).\n',
+        encoding='utf-8',
+    )
+    report = podarcis.check_cmd(vault)
+    codes = sorted((w['code'], w['message']) for w in report['warnings'] if w['page'] == 'alpha.md')
+    assert [c for c, _ in codes] == ['local_file_missing', 'paper_missing_pdf']
+    assert '[^doi]' in codes[1][1]
+    assert [e['code'] for e in report['errors']] == ['broken_link']

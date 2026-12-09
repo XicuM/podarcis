@@ -25,7 +25,7 @@ def vault(tmp_path):
         'Alpha is a foundational concept.[^s1]\n\n'
         '## Details\n\n'
         'See [Beta](./beta.md#overview) for related material.[^s1]\n\n'
-        '[^s1]: Smith (2024) — [Paper](https://doi.org/10.1234/alpha) (p. 2, full-text)\n',
+        '[^s1]: Smith (2024) — [DOI](https://doi.org/10.1234/alpha) · [PDF](https://arxiv.org/pdf/2401.00001) (p. 2, full-text)\n',
         encoding='utf-8',
     )
     (v / 'beta.md').write_text(
