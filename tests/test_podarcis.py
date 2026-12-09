@@ -1085,7 +1085,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
         encoding='utf-8',
     )
 
-    # 2. bullet_heavy_page & uncited_list on concept vs protocol.
+    # 2. list_without_intro, prose_list_item & uncited_list; an introduced protocol list is clean.
     (vault / 'gamma.md').write_text(
         '---\ntype: concept\ntitle: Gamma\ndescription: Bullet-heavy concept.\n---\n\n'
         'Short lead.[Alpha](./alpha.md)\n\n'
@@ -1095,13 +1095,18 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
         '- Third uncited bullet item completing the twenty five word minimum requirement.\n'
         '- Fourth item.\n'
         '- Fifth item.\n'
-        '- Sixth item.\n',
+        '- Sixth item.\n\n'
+        '## Notes\n\n'
+        'Two caveats apply:\n\n'
+        '- This item is really a paragraph. It argues a point across [two](./alpha.md) sentences.\n'
+        '- Short item, e.g. Alpha.\n',
         encoding='utf-8',
     )
     (vault / 'delta.md').write_text(
         '---\ntype: protocol\ntitle: Delta\ndescription: Protocol with steps.\n---\n\n'
         'Protocol lead.[Alpha](./alpha.md)\n\n'
         '## Procedure\n\n'
+        'Run these steps in order:\n\n'
         '1. Step one with enough words to test cited list behavior.[^s1]\n'
         '2. Step two.\n'
         '3. Step three.\n'
@@ -1156,7 +1161,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
 
     assert by_page.get('alpha.md', []) == []
     assert by_page.get('beta.md', []) == ['too_many_sections']
-    assert sorted(by_page.get('gamma.md', [])) == ['bullet_heavy_page', 'uncited_list']
+    assert sorted(by_page.get('gamma.md', [])) == ['list_without_intro', 'prose_list_item', 'uncited_list']
     assert by_page.get('delta.md', []) == []
     assert sorted(by_page.get('epsilon.md', [])) == [
         'empty_section',

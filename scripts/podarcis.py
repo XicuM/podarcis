@@ -36,6 +36,8 @@ LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 LIST_ITEM_RE = re.compile(r'^\s*(?:[-*+]|\d+\.)\s+')
+# Sentence end followed by a capitalized word, ignoring common abbreviations and initials.
+SENTENCE_BREAK_RE = re.compile(r'(?<!\be\.g)(?<!\bi\.e)(?<!\bal)(?<!\betc)(?<!\bvs)(?<!\bcf)(?<!\bFig)(?<!\b[A-Z])[.!?]["\')\]]*\s+[A-Z]')
 SEE_ALSO_RE = re.compile(r'^##\s+see\s+also\s*$', re.I)
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 LANDING_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
@@ -787,8 +789,6 @@ def check_cmd(
         list_buf: list[str] = []
         list_ln = 0
         list_items = 0
-        list_lines = 0
-        prose_lines = 0
         in_see_also = False
         prev_level = 1
         prev_heading: tuple[int, int, str] | None = None
@@ -836,18 +836,30 @@ def check_cmd(
                     if level <= 2:
                         in_see_also = bool(SEE_ALSO_RE.match(s))
                 elif s and not FOOTNOTE_DEF_RE.match(text):
+                    if prev_heading is not None and not sec_has_content and not in_see_also and LIST_ITEM_RE.match(text):
+                        warnings.append({
+                            'code': 'list_without_intro',
+                            'page': rel,
+                            'line': ln,
+                            'message': f'List opens section "{prev_heading[2]}" without an introductory sentence.',
+                        })
                     sec_has_content = True
 
                 if not in_see_also and LIST_ITEM_RE.match(text):
-                    list_lines += 1
                     if not list_buf:
                         list_ln = ln
                     list_items += 1
                     list_buf.append(s)
+                    item = re.sub(r'\]\([^)]*\)', ']', FOOTNOTE_REF_RE.sub('', LIST_ITEM_RE.sub('', text)))
+                    if len(item.split()) > 40 or SENTENCE_BREAK_RE.search(item):
+                        warnings.append({
+                            'code': 'prose_list_item',
+                            'page': rel,
+                            'line': ln,
+                            'message': 'List item reads as a paragraph (2+ sentences or >40 words); shorten it or move its reasoning into prose.',
+                        })
                 else:
                     _flush_list()
-                    if not in_see_also and s and not s.startswith(('#', '>', '|', '---', '!')) and not FOOTNOTE_DEF_RE.match(text):
-                        prose_lines += 1
 
                 if s.startswith('```'):
                     if para_buf:
@@ -985,12 +997,6 @@ def check_cmd(
                     'page': rel,
                     'line': prev_heading[0],
                     'message': f'Section "{prev_heading[2]}" has no content.',
-                })
-            if str((meta or {}).get('type') or '').strip().lower() != 'protocol' and list_lines >= 6 and list_lines > prose_lines:
-                warnings.append({
-                    'code': 'bullet_heavy_page',
-                    'page': rel,
-                    'message': f'Page is mostly bullet/list items ({list_lines} list lines vs {prose_lines} prose lines); prefer encyclopedic prose.',
                 })
             if para_buf:
                 para = ' '.join(para_buf)
