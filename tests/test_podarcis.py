@@ -1336,3 +1336,37 @@ def test_mv_refuses_unsafe_moves(vault, tmp_path):
     proc = run_cli('mv', 'ro', 'alpha.md', 'gamma.md', '--registry', str(reg))
     assert proc.returncode == 1 and 'read-only' in proc.stderr
     assert (vault / 'alpha.md').exists()
+
+
+def test_check_long_paragraph_and_followup_citation(tmp_path):
+    v = tmp_path / 'v'
+    v.mkdir()
+    (v / 'index.md').write_text('# Wiki\n\n- [Alpha](./alpha.md)\n', encoding='utf-8')
+    long_para = ' '.join(['word'] * 141)
+    followup_para = ' '.join(['detail'] * 30)
+    third_para = ' '.join(['extra'] * 30)
+    next_sec_para = ' '.join(['other'] * 30)
+    (v / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Readability and follow-up citation checks.\n'
+        '---\n\n'
+        '# Alpha\n\n'
+        f'{long_para}[^s1]\n\n'
+        f'{followup_para}\n\n'
+        f'{third_para}\n\n'
+        '## Next\n\n'
+        f'{next_sec_para}\n\n'
+        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-09)\n',
+        encoding='utf-8',
+    )
+
+    rep = podarcis.check_cmd(v)
+    assert rep['ok'] is True
+    long_lines = [w['line'] for w in rep['warnings'] if w['code'] == 'long_paragraph']
+    uncited_lines = [w['line'] for w in rep['warnings'] if w['code'] == 'uncited_paragraph']
+    assert long_lines == [9]
+    # Paragraph 2 (line 11) is exempted as an immediate follow-up to cited paragraph 1;
+    # paragraph 3 (line 13) and the opening paragraph under ## Next (line 17) are flagged.
+    assert uncited_lines == [13, 17]

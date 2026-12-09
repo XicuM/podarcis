@@ -795,6 +795,7 @@ def check_cmd(
         in_fence = False
         para_buf: list[str] = []
         para_ln = 0
+        prev_para_cited = False
         list_buf: list[str] = []
         list_ln = 0
         list_items = 0
@@ -802,6 +803,30 @@ def check_cmd(
         prev_level = 1
         prev_heading: tuple[int, int, str] | None = None
         sec_has_content = False
+
+        def _flush_para() -> None:
+            nonlocal prev_para_cited
+            if not para_buf:
+                return
+            para = ' '.join(para_buf)
+            words = len(para.split())
+            has_ref = bool(FOOTNOTE_REF_RE.search(para) or REL_MD_LINK_RE.search(para))
+            if words > 140:
+                warnings.append({
+                    'code': 'long_paragraph',
+                    'page': rel,
+                    'line': para_ln,
+                    'message': f'Paragraph is {words} words (>140); split it into shorter paragraphs or a list of discrete items.',
+                })
+            if words >= 25 and not para.endswith(':') and not has_ref and not prev_para_cited:
+                warnings.append({
+                    'code': 'uncited_paragraph',
+                    'page': rel,
+                    'line': para_ln,
+                    'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.',
+                })
+            prev_para_cited = has_ref
+            para_buf.clear()
 
         def _flush_list() -> None:
             nonlocal list_items
@@ -844,6 +869,8 @@ def check_cmd(
                     sec_has_content = False
                     if level <= 2:
                         in_see_also = bool(SEE_ALSO_RE.match(s))
+                    _flush_para()
+                    prev_para_cited = False
                 elif s and not FOOTNOTE_DEF_RE.match(text):
                     if prev_heading is not None and not sec_has_content and not in_see_also and LIST_ITEM_RE.match(text):
                         warnings.append({
@@ -865,25 +892,20 @@ def check_cmd(
                             'code': 'prose_list_item',
                             'page': rel,
                             'line': ln,
-                            'message': 'List item reads as a paragraph (2+ sentences or >40 words); shorten it or move its reasoning into prose.',
+                            'message': 'List item reads as a paragraph (2+ sentences or >40 words); shorten or split the item rather than flattening the list into a long paragraph.',
                         })
                 else:
                     _flush_list()
 
                 if s.startswith('```'):
-                    if para_buf:
-                        para = ' '.join(para_buf)
-                        if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
-                            warnings.append({'code': 'uncited_paragraph', 'page': rel, 'line': para_ln, 'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.'})
-                        para_buf.clear()
+                    _flush_para()
+                    prev_para_cited = False
                     in_fence = not in_fence
                 elif not in_fence:
                     if not s or s.startswith(('#', '>', '|', '-', '*', '---', '!')) or re.match(r'^\d+\.\s', s) or FOOTNOTE_DEF_RE.match(text):
-                        if para_buf:
-                            para = ' '.join(para_buf)
-                            if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
-                                warnings.append({'code': 'uncited_paragraph', 'page': rel, 'line': para_ln, 'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.'})
-                            para_buf.clear()
+                        _flush_para()
+                        if s:
+                            prev_para_cited = False
                     else:
                         if not para_buf:
                             para_ln = ln
@@ -1007,11 +1029,7 @@ def check_cmd(
                     'line': prev_heading[0],
                     'message': f'Section "{prev_heading[2]}" has no content.',
                 })
-            if para_buf:
-                para = ' '.join(para_buf)
-                if len(para.split()) >= 25 and not para.endswith(':') and not FOOTNOTE_REF_RE.search(para) and not REL_MD_LINK_RE.search(para):
-                    warnings.append({'code': 'uncited_paragraph', 'page': rel, 'line': para_ln, 'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.'})
-                para_buf.clear()
+            _flush_para()
             # Figures: mermaid blocks and image lines need a cited caption; images also need stated terms.
             figures: list[tuple[int, int, bool]] = []
             fence: tuple[str, int, bool] | None = None
