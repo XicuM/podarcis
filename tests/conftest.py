@@ -8,6 +8,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 
 
+@pytest.fixture(autouse=True)
+def isolate_user_config(monkeypatch, tmp_path):
+    """Keep the developer's ~/.config/podarcis files out of every test (and CLI subprocess)."""
+    monkeypatch.setenv('PODARCIS_CONFIG', str(tmp_path / 'user-config.yaml'))
+    monkeypatch.setenv('PODARCIS_VAULTS', str(tmp_path / 'user-vaults.yaml'))
+
+
 @pytest.fixture
 def vault(tmp_path):
     v = tmp_path / 'vault'
