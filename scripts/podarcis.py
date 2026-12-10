@@ -640,7 +640,7 @@ def _summarize_report(report: dict[str, object]) -> dict[str, object]:
 
 
 def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str, object]:
-    """Return vault orientation: registration, git state, effective policy, and health summary."""
+    """Return vault orientation: registration, git state, search policy, and health summary."""
     if not vault.is_dir():
         raise FileNotFoundError(f'Vault directory not found: {vault}.')
     entries = load_registry(registry_path)
@@ -672,7 +672,7 @@ def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str,
         'path': str(vault),
         'read_only': read_only,
         'git': _git_info(vault),
-        'config': cfg,
+        'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources']},
         'health': _summarize_report(report),
     }
 
@@ -1326,21 +1326,9 @@ def main() -> None:
                     state = f'dirty ({g["dirty_count"]} files)' if g['dirty'] else 'clean'
                     remote = 'no' if not g['has_remote'] else 'yes' if g['has_upstream'] else 'yes, not pushed yet'
                     print(f'git: {g["branch"]} ({state}, remote: {remote})')
-                c = st['config']
+                c = st['policy']
                 sources = ', '.join(c['allowed_sources']) if c['allowed_sources'] else 'any'
                 print(f'policy: search_mode={c["search_mode"]} | allowed_sources={sources}')
-                if (c['max_lines'], c['max_sections'], c['max_pages_per_dir'], c['max_paragraph_words'], c['max_list_item_words']) != (300, 6, 10, 140, 40):
-                    print(
-                        f'limits: max_lines={c["max_lines"]} '
-                        f'max_sections={c["max_sections"]} '
-                        f'max_pages_per_dir={c["max_pages_per_dir"]} '
-                        f'max_paragraph_words={c["max_paragraph_words"]} '
-                        f'max_list_item_words={c["max_list_item_words"]}'
-                    )
-                if c['ignore_warnings']:
-                    print(f'ignore_warnings: {", ".join(c["ignore_warnings"])}')
-                if c['error_on_warnings']:
-                    print(f'error_on_warnings: {", ".join(c["error_on_warnings"])}')
                 h = st['health']
                 err_detail = (
                     ' (' + ', '.join(f'{k}={v}' for k, v in h['error_codes'].items()) + ')'

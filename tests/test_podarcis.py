@@ -778,6 +778,7 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, vault, monkeypatch
     assert st_json['read_only'] is True
     assert st_json['git']['dirty'] is True
     assert st_json['health']['errors'] == 2
+    assert st_json['policy'] == {'search_mode': 'academic', 'allowed_sources': ['doi.org']}
 
     idx_sub = run_cli('index', 'demo', 'clean_dir', '--registry', str(reg))
     assert idx_sub.returncode == 0
