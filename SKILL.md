@@ -22,12 +22,13 @@ uv run scripts/podarcis.py vaults
 uv run scripts/podarcis.py setup <path> [--remote <url>] [--read-only]
 ```
 
-**Configuration.** User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`); `<vault>/podarcis.yaml` overrides them per vault and accepts only these eight keys (never add custom keys such as `sources:`):
+**Configuration.** User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`); `<vault>/podarcis.yaml` overrides them per vault and accepts only these nine keys (never add custom keys such as `sources:`):
 
 - `max_lines`, `max_sections`, `max_pages_per_dir`, `max_paragraph_words`, `max_list_item_words`: limits that `check` warns about.
 - `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`).
 - `allowed_sources`: when non-empty, a strict allowlist of citation domains (e.g., `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`).
 - `ignore_warnings`: a YAML list of warning codes to suppress; never affects errors.
+- `error_on_warnings`: a YAML list of warning codes to treat as errors (exit code 1), e.g. to block uncited prose in CI.
 
 ## Daily workflow
 

@@ -30,6 +30,7 @@ KNOWN_CONFIG_KEYS = frozenset({
     'search_mode',
     'allowed_sources',
     'ignore_warnings',
+    'error_on_warnings',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
@@ -73,6 +74,7 @@ def load_config(
         'search_mode': 'open',
         'allowed_sources': [],
         'ignore_warnings': [],
+        'error_on_warnings': [],
     }
     paths = [config_path]
     if vault is not None:
@@ -119,11 +121,11 @@ def load_config(
                         raise ValueError(f'Invalid regex in allowed_sources at {path}: {val!r} ({err})') from err
                 cleaned.append(val)
             cfg['allowed_sources'] = cleaned
-        if 'ignore_warnings' in raw and raw['ignore_warnings'] is not None:
-            ignored = raw['ignore_warnings']
-            if not isinstance(ignored, list):
-                raise ValueError(f'ignore_warnings in {path} must be a YAML list.')
-            cfg['ignore_warnings'] = [str(item).strip() for item in ignored if str(item).strip()]
+        for key in ('ignore_warnings', 'error_on_warnings'):
+            if key in raw and raw[key] is not None:
+                if not isinstance(raw[key], list):
+                    raise ValueError(f'{key} in {path} must be a YAML list.')
+                cfg[key] = [str(item).strip() for item in raw[key] if str(item).strip()]
     return cfg
 
 
@@ -661,6 +663,7 @@ def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str,
         max_paragraph_words=int(cfg['max_paragraph_words']),
         max_list_item_words=int(cfg['max_list_item_words']),
         ignore_warnings=cfg['ignore_warnings'],
+        error_on_warnings=cfg['error_on_warnings'],
     )
     if config_warnings:
         report['warnings'] = config_warnings + report['warnings']
@@ -726,6 +729,7 @@ def check_cmd(
     max_paragraph_words: int = 140,
     max_list_item_words: int = 40,
     ignore_warnings: list[str] | None = None,
+    error_on_warnings: list[str] | None = None,
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
     if not vault.is_dir():
@@ -1156,6 +1160,10 @@ def check_cmd(
     ignored_codes = {s.strip() for s in (ignore_warnings or []) if s.strip()}
     if ignored_codes:
         warnings = [w for w in warnings if w.get('code') not in ignored_codes]
+    promoted_codes = {s.strip() for s in (error_on_warnings or []) if s.strip()}
+    if promoted_codes:
+        errors += [w for w in warnings if w.get('code') in promoted_codes]
+        warnings = [w for w in warnings if w.get('code') not in promoted_codes]
 
     return {
         'ok': len(errors) == 0,
@@ -1331,6 +1339,8 @@ def main() -> None:
                     )
                 if c['ignore_warnings']:
                     print(f'ignore_warnings: {", ".join(c["ignore_warnings"])}')
+                if c['error_on_warnings']:
+                    print(f'error_on_warnings: {", ".join(c["error_on_warnings"])}')
                 h = st['health']
                 err_detail = (
                     ' (' + ', '.join(f'{k}={v}' for k, v in h['error_codes'].items()) + ')'
@@ -1397,6 +1407,7 @@ def main() -> None:
                 max_paragraph_words=max_paragraph_words,
                 max_list_item_words=max_list_item_words,
                 ignore_warnings=cfg['ignore_warnings'],
+                error_on_warnings=cfg['error_on_warnings'],
             )
             if config_warnings:
                 report['warnings'] = config_warnings + report['warnings']

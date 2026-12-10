@@ -400,6 +400,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
         'search_mode': 'academic',
         'allowed_sources': ['company.com', 'doi.org'],
         'ignore_warnings': [],
+        'error_on_warnings': [],
     }
 
     (vault / 'files').mkdir(exist_ok=True)
@@ -1491,6 +1492,16 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
     assert 'uncited_paragraph' not in cfg_codes
     assert 'long_paragraph' not in cfg_codes
     assert 'prose_list_item' not in cfg_codes
+
+    # error_on_warnings promotes selected warnings to errors (exit code 1).
+    (v / 'alpha.md').write_text((v / 'alpha.md').read_text(encoding='utf-8').replace('Broken [missing](./missing.md).\n\n', ''), encoding='utf-8')
+    assert run_cli('check', str(v), '--json').returncode == 0
+    (v / 'podarcis.yaml').write_text('error_on_warnings:\n  - uncited_paragraph\n', encoding='utf-8')
+    proc_err = run_cli('check', str(v), '--json')
+    assert proc_err.returncode == 1
+    rep_err = json.loads(proc_err.stdout)
+    assert {e['code'] for e in rep_err['errors']} == {'uncited_paragraph'}
+    assert 'uncited_paragraph' not in {w['code'] for w in rep_err['warnings']}
 
     # Invalid ignore_warnings (non-list) raises ValueError.
     (v / 'podarcis.yaml').write_text('ignore_warnings: uncited_paragraph\n', encoding='utf-8')
