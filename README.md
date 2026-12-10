@@ -31,7 +31,7 @@ Podarcis is an AI agent skill for building and maintaining **[Open Knowledge For
 
 **Option A — Paste this prompt into your AI agent** (installs Podarcis globally and guides you through creating or cloning your first vault):
 
-> Follow https://raw.githubusercontent.com/XicuM/podarcis/master/references/setup.md to install Podarcis and set up my first vault.
+> Follow https://raw.githubusercontent.com/XicuM/podarcis/main/references/setup.md to install Podarcis and set up my first vault.
 
 **Option B — Install the skill first, then ask your agent to set up a vault:**
 
@@ -40,10 +40,20 @@ npx skills add XicuM/podarcis -g
 ```
 
 Once installed, just talk to your agent in plain English:
-- *"Set up a Podarcis vault"* (create a new folder or clone an existing team repo)
-- *"Read this paper and add it to my wiki"*
-- *"What do we know about X?"*
-- *"Garden my vault"* (split overgrown pages, fix stale links, and clean up structure)
+
+| Task | Example prompt | What your agent does |
+| --- | --- | --- |
+| **Create a vault** | *"Set up a Podarcis vault in ~/wikis/ml"* | Creates and registers the folder with `index.md`, `.gitignore`, and Git. |
+| **Join a team vault** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the vault's health. |
+| **Follow a vault read-only** | *"Add ~/wikis/lab as a read-only vault"* | Only pulls and reads it; never edits, commits, or pushes. |
+| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml vault, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, runs the checks, and commits locally. |
+| **Compare sources** | *"Synthesize these three papers on LoRA into one page comparing them"* | Digests each source separately (in parallel subagents if available), then writes one coherent, cited page. |
+| **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the vault and saves the source in the vault's `AGENTS.md` for next time. |
+| **Ask your wiki** | *"What does my ml vault say about attention scaling? Cite the pages"* | Answers only from the vault, linking the pages it used; changes nothing. |
+| **Garden** | *"Garden my ml vault: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
+| **Restrict sources** | *"In the lab vault, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
+
+Your agent never pushes on its own: it commits locally and asks whether to push.
 
 ## How It Works
 
@@ -79,8 +89,11 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `max_lines` | `300` | Warn (`page_too_long`) when a concept page exceeds this many lines (`--max-lines`). |
 | `max_sections` | `6` | Warn (`too_many_sections`) when a concept page exceeds this many `##` sections (excluding `## See also`) (`--max-sections`). |
 | `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
+| `max_paragraph_words` | `140` | Warn (`long_paragraph`) when a paragraph exceeds this many words (`--max-paragraph-words`). |
+| `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words or has 2+ sentences (`--max-list-item-words`). |
 | `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only; forbids `abstract-only` citations), or `open` (web search + `openalex_cli.py`). |
 | `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
+| `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`); never suppresses errors. |
 
 ## License
 
