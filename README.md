@@ -65,6 +65,22 @@ You never need to run Podarcis's internal scripts yourself. Whenever you ask you
 
 ![Podarcis CLI Workflow](docs/assets/cli-workflow.png)
 
+## Sources
+
+Podarcis reads some sources itself and uses your agent's own tools for the rest:
+
+| Source | How it is read | Setup |
+| --- | --- | --- |
+| Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. An [OpenAlex](https://openalex.org) API key is optional (see below). |
+| Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Scanned PDFs without a text layer are not supported (no OCR). |
+| Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
+| Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the vault's `AGENTS.md` so teammates' agents use it too. |
+
+**OpenAlex API key.** Searching paper metadata needs no key. A key raises the shared rate limit and unlocks OpenAlex-hosted full text ($0.01 per PDF). Set it in one of these places (the first one found wins):
+
+1. `OPENALEX_API_KEY` in your agent's settings (e.g. the `"env"` block of `~/.claude/settings.json`) or your shell profile. This keeps the key out of files your agent reads.
+2. `openalex_api_key: <key>` in `~/.config/podarcis/config.yaml`. Never put it in a vault's `podarcis.yaml`: that file is committed, so `check` refuses it.
+
 ## Your Vaults
 
 Vaults are plain folders on disk (registered in `~/.config/podarcis/vaults.yaml`) and can be opened directly in Obsidian, VS Code, or GitHub:
@@ -95,6 +111,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
 | `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`); never suppresses errors. |
 | `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI). |
+| `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
 
 ## License
 
