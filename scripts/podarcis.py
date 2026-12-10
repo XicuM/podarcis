@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
 KNOWN_CONFIG_KEYS = frozenset({
     'max_lines',

@@ -4,7 +4,7 @@ description: Build, query, and maintain personal or team Markdown wikis and know
 license: Apache-2.0
 compatibility: Requires uv and git (uv provides Python 3.11+).
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Podarcis
