@@ -683,6 +683,7 @@ def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str,
         'name': reg_name,
         'path': str(vault),
         'read_only': read_only,
+        'git_installed': shutil.which('git') is not None,
         'git': _git_info(vault),
         'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources']},
         'health': _summarize_report(report),
@@ -1333,7 +1334,7 @@ def main() -> None:
                 print(f'vault: {label}{ro} ({st["path"]})')
                 g = st['git']
                 if g is None:
-                    print('git: not installed' if shutil.which('git') is None else 'git: none')
+                    print('git: none' if st['git_installed'] else 'git: not installed')
                 else:
                     state = f'dirty ({g["dirty_count"]} files)' if g['dirty'] else 'clean'
                     remote = 'no' if not g['has_remote'] else 'yes' if g['has_upstream'] else 'yes, not pushed yet'

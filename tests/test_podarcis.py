@@ -1072,12 +1072,14 @@ def test_status_non_git_and_unregistered(tmp_path, vault):
     data = json.loads(proc_json.stdout)
     assert data['name'] is None
     assert data['git'] is None
+    assert data['git_installed'] is True
 
 
 def test_missing_git_is_reported_not_mistaken_for_no_repo(tmp_path, vault, monkeypatch):
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
     reg = tmp_path / 'reg.yaml'
     assert 'git: not installed' in run_cli('status', str(vault), '--registry', str(reg)).stdout
+    assert json.loads(run_cli('status', str(vault), '--registry', str(reg), '--json').stdout)['git_installed'] is False
     proc = run_cli('setup', str(tmp_path / 'new'), '--registry', str(reg))
     assert proc.returncode == 1
     assert 'git is not installed' in proc.stderr
