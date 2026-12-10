@@ -49,17 +49,35 @@ def rows_section(rows: list[list[object]], total: int) -> str:
 
 
 def extract_pdf(path: Path) -> str:
-    """Extract paged Markdown from a PDF without OCR."""
+    """Extract paged Markdown from a PDF without OCR, marking where pictures were."""
     # Converter diagnostics must not corrupt stdout.
     with contextlib.redirect_stdout(sys.stderr):
         import pymupdf4llm
 
         pages = pymupdf4llm.to_markdown(str(path), use_ocr=False, page_chunks=True)
-    return '\n\n'.join(
-        f'## Page {page["metadata"]["page_number"]}\n\n{clean(page["text"])}'
-        for page in pages
-        if clean(page['text'])
-    )
+    parts = []
+    for page in pages:
+        number = page['metadata']['page_number']
+        text = page['text']
+        # Pictures (raster or vector plots) leave only blank lines; mark them in place.
+        for box in sorted(page.get('page_boxes') or [], key=lambda b: b['pos'][0], reverse=True):
+            if box['class'] == 'picture':
+                start = box['pos'][0]
+                text = f'{text[:start]}\n\n[Picture omitted: view with --render {number}]\n\n{text[start:]}'
+        text = re.sub(r'\n\s*\n\s*\n+', '\n\n', clean(text))
+        if text:
+            parts.append(f'## Page {number}\n\n{text}')
+    return '\n\n'.join(parts)
+
+
+def render_page(path: Path, page: int, out: Path) -> None:
+    """Render one PDF page to a PNG so agents can view its figures as an image."""
+    import pymupdf
+
+    with pymupdf.open(str(path.expanduser())) as doc:
+        if not 1 <= page <= doc.page_count:
+            raise ValueError(f'Page {page} is outside 1-{doc.page_count}.')
+        doc[page - 1].get_pixmap(dpi=150).save(str(out.expanduser()))
 
 
 def extract_docx(path: Path) -> str:
@@ -95,6 +113,7 @@ def extract_docx(path: Path) -> str:
 def extract_pptx(path: Path) -> str:
     """Extract slide titles, text, tables, and speaker notes from a PPTX file."""
     import pptx
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     slides = []
     for number, slide in enumerate(pptx.Presentation(str(path)).slides, 1):
@@ -107,6 +126,8 @@ def extract_pptx(path: Path) -> str:
                 parts.append(shape.text_frame.text.strip())
             elif getattr(shape, 'has_table', False) and shape.has_table:
                 parts.append(table([[c.text for c in r.cells] for r in shape.table.rows]))
+            elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                parts.append('[Picture omitted]')
         if (
             slide.has_notes_slide
             and slide.notes_slide.notes_text_frame is not None
@@ -166,7 +187,8 @@ def extract_cmd(file_path: Path) -> str:
         raise ValueError(f'Unsupported file type: {path.suffix or "(none)"}.')
     text = clean(extractor(path))
     if not text:
-        raise ValueError(f'No text could be extracted from {path.name}.')
+        hint = ' If it is scanned, view its pages with --render <page>.' if path.suffix.lower() == '.pdf' else ''
+        raise ValueError(f'No text could be extracted from {path.name}.{hint}')
     return text
 
 
@@ -175,10 +197,18 @@ def main() -> None:
     parser.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
     parser.add_argument('file', type=Path, help='File to extract')
     parser.add_argument(
-        '--out', type=Path, default=None, help='Write extracted Markdown to this file'
+        '--out', type=Path, default=None, help='Write extracted Markdown (or the --render PNG) to this file'
+    )
+    parser.add_argument(
+        '--render', type=int, metavar='PAGE', help='Render this PDF page to the --out PNG instead of extracting text'
     )
     args = parser.parse_args()
     try:
+        if args.render is not None:
+            if args.out is None:
+                parser.error('--render requires --out <file.png>')
+            render_page(args.file, args.render, args.out)
+            return
         text = extract_cmd(args.file) + '\n'
         if args.out:
             args.out.expanduser().write_text(text, encoding='utf-8')

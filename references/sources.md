@@ -24,6 +24,9 @@ uv run scripts/openalex_cli.py download-pdf W2741809807 "<tmp-dir>/paper.pdf"
 
 # Extract paged Markdown for selective reading:
 uv run scripts/extract.py "<tmp-dir>/paper.pdf" --out "<tmp-dir>/paper.md"
+
+# Render a page whose figure you cite, then view the PNG:
+uv run scripts/extract.py "<tmp-dir>/paper.pdf" --render 5 --out "<tmp-dir>/p5.png"
 ```
 
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.
@@ -39,7 +42,8 @@ uv run scripts/extract.py "<tmp-dir>/paper.pdf" --out "<tmp-dir>/paper.md"
 uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 ```
 
-- PDF extraction runs without OCR (`use_ocr=False`), so scanned/image-only PDFs fail with no extractable text.
+- PDF extraction runs without OCR. Pictures, including vector plots and scanned pages, appear as `[Picture omitted: view with --render N]`; see *Figures and tables* below.
+- Slide pictures appear as `[Picture omitted]` and cannot be rendered; when a claim rests on one, ask the user for a PDF export of the deck.
 - Remove `<tmp-dir>` once synthesis is complete.
 - For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<vault-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`).
 
@@ -51,4 +55,5 @@ Prefer reading internal docs directly via your configured MCP server or CLI (`gl
 
 - Start with metadata, abstract, and headings (`rg -n '^#{1,6} |abstract|limitations' "<tmp-dir>/paper.md"`), then read only the relevant line ranges (`sed -n '1,60p' "<tmp-dir>/paper.md"`).
 - Include methods and limitations when they affect a claim.
+- **Figures and tables:** Key results often live only in figures, and the surrounding text summarizes them loosely. Before writing a claim that rests on a figure (or on a table that extraction garbled), render its page with `extract.py --render <page>` and view the PNG; never rely on the caption or the authors' paraphrase alone. Cite the figure number (`Fig. 3, p. 5, full-text`), and give values read off a plot as approximate ("about 40%"). If you cannot view images, attribute the claim to the authors' description ("the authors report…, Fig. 3") or leave it out. Render only the pages you cite; read everything else as text.
 - **Paywall honesty:** If only the abstract was accessible, tag the footnote `(abstract-only)` and never state quantitative results or methodological details as verified full-text claims. In `search_mode: academic`, `abstract-only` citations fail validation (`abstract_only_citation`)—only full-text sources (open-access or local PDFs in `files/`) may be cited.

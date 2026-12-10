@@ -804,6 +804,41 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, vault, monkeypatch
     assert 'OK: 4 pages, 0 errors, 0 warnings' in auto_proc.stdout
 
 
+def test_extract_marks_pictures_and_renders_pages(tmp_path):
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), 'Results are shown in Figure 1.')
+    for i in range(30):  # a vector plot, like most paper figures
+        page.draw_line((72 + i * 8, 400), (72 + i * 8, 400 - (i * 37 % 200)))
+    page.draw_rect(pymupdf.Rect(72, 180, 330, 400))
+    page.insert_text((72, 420), 'Figure 1: Loss curve.')
+    pdf_path = tmp_path / 'fig.pdf'
+    doc.save(str(pdf_path))
+
+    pdf_md = extract.extract_cmd(pdf_path)
+    assert pdf_md.index('Results are shown') < pdf_md.index('[Picture omitted: view with --render 1]') < pdf_md.index('Figure 1: Loss curve.')
+
+    png = tmp_path / 'p1.png'
+    proc = run_cli(str(pdf_path), '--render', '1', '--out', str(png), script=EXTRACT_SCRIPT)
+    assert proc.returncode == 0, proc.stderr
+    assert png.read_bytes().startswith(b'\x89PNG')
+    assert 'outside 1-1' in run_cli(str(pdf_path), '--render', '2', '--out', str(png), script=EXTRACT_SCRIPT).stderr
+    assert '--render requires --out' in run_cli(str(pdf_path), '--render', '1', script=EXTRACT_SCRIPT).stderr
+
+    # Slide pictures are marked too (they cannot be rendered).
+    img = tmp_path / 'img.png'
+    pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 8, 8), False).save(str(img))
+    prs = pptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    slide.shapes.title.text = 'Architecture'
+    slide.shapes.add_picture(str(img), 0, 0)
+    pptx_path = tmp_path / 'deck.pptx'
+    prs.save(str(pptx_path))
+    assert '[Picture omitted]' in extract.extract_cmd(pptx_path)
+
+
 def test_extract_edge_cases_and_errors(tmp_path):
     # Missing file, unsupported extension, and whitespace-only text
     missing = tmp_path / 'missing.txt'

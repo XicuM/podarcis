@@ -72,7 +72,7 @@ Podarcis reads some sources itself and uses your agent's own tools for the rest:
 | Source | How it is read | Setup |
 | --- | --- | --- |
 | Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. An [OpenAlex](https://openalex.org) API key is optional (see below). |
-| Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Scanned PDFs without a text layer are not supported (no OCR). |
+| Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures (and scanned pages) are marked and rendered to PNG on demand, so agents that read images check them visually; there is no OCR. |
 | Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
 | Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the vault's `AGENTS.md` so teammates' agents use it too. |
 
