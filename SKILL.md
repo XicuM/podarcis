@@ -2,7 +2,7 @@
 name: podarcis
 description: Build, query, and maintain personal or team Markdown wikis and knowledge vaults (Open Knowledge Format / Podarcis) with cited synthesis and deterministic validation. Use whenever the user asks to look up or answer from their wiki/vault/knowledge base, add or synthesize papers, PDFs, slides, or internal docs (Drive, GitLab, OpenAlex) into wiki pages, check/lint/validate/clean up/garden a vault, or create, clone, register, or configure a vault (including search_mode and allowed_sources). Not for ordinary code repo READMEs or project docs outside a wiki vault.
 license: Apache-2.0
-compatibility: Requires uv, Python 3.11+, and git.
+compatibility: Requires uv and git (uv provides Python 3.11+).
 metadata:
   version: "0.2.0"
 ---
@@ -10,6 +10,8 @@ metadata:
 # Podarcis
 
 Podarcis is a portable skill for building and maintaining **Open Knowledge Format (OKF)** Markdown wikis across any number of personal or team vaults. Sources are ingested ephemerally (via MCP or a temporary directory), synthesized into single-concept wiki pages with canonical URL citations, and verified with a deterministic CLI (`podarcis.py check`).
+
+**Prerequisites.** Run every script with `uv run`. If `uv` or `git` is missing, stop and ask the user to install it ([uv](https://docs.astral.sh/uv/getting-started/installation/), [git](https://git-scm.com/downloads)); never `pip install` the scripts' dependencies or run them without `uv`. The first `uv run` of each script downloads its dependencies: if that fails, tell the user it needs network access (or permission to leave your sandbox) instead of retrying.
 
 In commands below, `scripts/...` paths are relative to the directory containing this `SKILL.md`, `<vault-path>` is the vault's filesystem path, and `<vault>` is either a registered vault name or `<vault-path>`.
 
@@ -38,7 +40,7 @@ The user config alone may also hold `openalex_api_key`, used by `openalex_cli.py
    - **Pick the vault:** If the user did not name one, check whether the current working directory is a vault or run `podarcis.py vaults`; ask if several could apply.
    - **Status:** Run `uv run scripts/podarcis.py status "<vault>"` (omitting `"<vault>"` auto-detects from `cwd` or a single-vault registry; pass `--json` for structured output). It shows `read_only`, Git branch, clean state and remote, `search_mode`, `allowed_sources`, and health counts in one call.
    - **Read-only:** For read-only questions, or any vault with `read_only: true`, stop after syncing (pulling only), mapping, and reading the relevant pages. Never edit, garden, commit, or push a `read_only` vault; tell the user if they ask to modify it.
-   - **No Git:** If a writable vault shows `git: none`, run `uv run scripts/podarcis.py setup "<vault-path>"` before editing.
+   - **No Git:** If status shows `git: not installed`, stop and ask the user to install git. If a writable vault shows `git: none`, run `uv run scripts/podarcis.py setup "<vault-path>"` before editing.
    - **Sync:** Never touch uncommitted user changes; ask before pulling if dirty. Otherwise, only when status shows `remote: yes` (not `no` or `not pushed yet`), run `git -C "<vault-path>" pull --rebase`; if it conflicts, stop and ask the user how to resolve it.
 2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<vault>" [subpath]` (or `rg` inside `<vault-path>`) before creating or editing any page. For broad queries spanning many folders or multiple vaults, delegate read-only exploration to subagents when available.
 3. **Read sources selectively:** Before searching, respect `search_mode` and `allowed_sources` from `status` (see Configuration) and read `<vault>/AGENTS.md` if present, for saved upstream sources and team CLI/MCP instructions. Inspect abstracts, headings, and relevant sections only, and view (render) the figures your claims rest on; never cite material you did not read. See [the sources guide](references/sources.md). For ≥2–3 sources or long documents (when subagents are available), delegate per-source fetching, extraction, title/DOI verification, and selective reading to subagents returning compact cited digests (claims, locators, URLs, coverage tag, figures viewed, limitations), keeping cross-source synthesis in the main agent.

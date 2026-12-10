@@ -1074,6 +1074,15 @@ def test_status_non_git_and_unregistered(tmp_path, vault):
     assert data['git'] is None
 
 
+def test_missing_git_is_reported_not_mistaken_for_no_repo(tmp_path, vault, monkeypatch):
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
+    reg = tmp_path / 'reg.yaml'
+    assert 'git: not installed' in run_cli('status', str(vault), '--registry', str(reg)).stdout
+    proc = run_cli('setup', str(tmp_path / 'new'), '--registry', str(reg))
+    assert proc.returncode == 1
+    assert 'git is not installed' in proc.stderr
+
+
 def test_academic_mode_forbids_abstract_only_citations(tmp_path):
     v = tmp_path / 'AcademicVault'
     v.mkdir()

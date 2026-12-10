@@ -27,7 +27,7 @@ Podarcis is an AI agent skill for building and maintaining **[Open Knowledge For
 
 ## Quick Start
 
-> **Prerequisite:** Have [uv](https://docs.astral.sh/uv/) and `git` installed on your machine—your agent runs Podarcis's helper tools automatically under the hood.
+> **Prerequisite:** Have [uv](https://docs.astral.sh/uv/) and `git` installed on your machine—your agent runs Podarcis's helper tools automatically under the hood. uv provides Python, and the first use downloads the tools' dependencies, so the agent needs network access once (sandboxed agents such as Codex CLI may need it allowed).
 
 **Option A — Paste this prompt into your AI agent** (installs Podarcis globally and guides you through creating or cloning your first vault):
 
@@ -71,15 +71,10 @@ Podarcis reads some sources itself and uses your agent's own tools for the rest:
 
 | Source | How it is read | Setup |
 | --- | --- | --- |
-| Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. An [OpenAlex](https://openalex.org) API key is optional (see below). |
+| Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. Optional [OpenAlex](https://openalex.org) API key: add `openalex_api_key: <key>` to `~/.config/podarcis/config.yaml`. |
 | Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures (and scanned pages) are marked and rendered to PNG on demand, so agents that read images check them visually; there is no OCR. |
 | Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
 | Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the vault's `AGENTS.md` so teammates' agents use it too. |
-
-**OpenAlex API key.** Searching paper metadata needs no key. A key raises the shared rate limit and unlocks OpenAlex-hosted full text ($0.01 per PDF). Set it in one of these places (the first one found wins):
-
-1. `OPENALEX_API_KEY` in your agent's settings (e.g. the `"env"` block of `~/.claude/settings.json`) or your shell profile. This keeps the key out of files your agent reads.
-2. `openalex_api_key: <key>` in `~/.config/podarcis/config.yaml`. Never put it in a vault's `podarcis.yaml`: that file is committed, so `check` refuses it.
 
 ## Your Vaults
 

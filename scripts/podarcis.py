@@ -9,6 +9,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -316,6 +317,8 @@ def setup_cmd(
     remote_url: str | None = None,
 ) -> dict[str, object]:
     """Create, clone, or register a Podarcis vault and update vaults.yaml."""
+    if shutil.which('git') is None:
+        raise RuntimeError('git is not installed; ask the user to install it (https://git-scm.com/downloads), then re-run setup.')
     vault_path = path.expanduser().resolve()
     existing = vault_path.exists() and any(vault_path.iterdir())
     if read_only and not existing and not remote_url:
@@ -1330,7 +1333,7 @@ def main() -> None:
                 print(f'vault: {label}{ro} ({st["path"]})')
                 g = st['git']
                 if g is None:
-                    print('git: none')
+                    print('git: not installed' if shutil.which('git') is None else 'git: none')
                 else:
                     state = f'dirty ({g["dirty_count"]} files)' if g['dirty'] else 'clean'
                     remote = 'no' if not g['has_remote'] else 'yes' if g['has_upstream'] else 'yes, not pushed yet'
