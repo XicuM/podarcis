@@ -29,7 +29,7 @@ uv run scripts/extract.py "<tmp-dir>/paper.pdf" --out "<tmp-dir>/paper.md"
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.
 - Cite the `pdf_url` printed by `download-pdf` alongside the DOI; if it is `null`, no public PDF exists, so keep the file under `files/` instead.
 - Remove `<tmp-dir>` once synthesis is complete.
-- `OPENALEX_API_KEY` is optional for metadata and open-access fallback `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request); surface rate limits or paywalls rather than retrying blindly.
+- An API key (`OPENALEX_API_KEY`, or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access fallback `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request); surface rate limits or paywalls rather than retrying blindly.
 
 ## Office docs, spreadsheets, and local files
 
