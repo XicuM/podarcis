@@ -33,6 +33,25 @@ def test_search_parameters_and_environment_key(monkeypatch, capsys):
     assert params['per_page'] == ['5']
 
 
+def test_api_key_from_podarcis_user_config(monkeypatch, tmp_path):
+    requests = []
+    monkeypatch.setattr(
+        openalex._API_CLIENT, 'fetch',
+        lambda url, **kwargs: requests.append(url) or SimpleNamespace(json=lambda: {'results': []}),
+    )
+    cfg = tmp_path / 'user-config.yaml'
+    cfg.write_text('openalex_api_key: config-key\n', encoding='utf-8')
+    monkeypatch.setenv('PODARCIS_CONFIG', str(cfg))
+    monkeypatch.delenv('OPENALEX_API_KEY', raising=False)
+    openalex.main(['openalex', 'filter', 'works', '--search', 'x'])
+    assert parse_qs(urlsplit(requests[-1]).query)['api_key'] == ['config-key']
+
+    # The environment variable takes precedence over the config file.
+    monkeypatch.setenv('OPENALEX_API_KEY', 'env-key')
+    openalex.main(['openalex', 'filter', 'works', '--search', 'x'])
+    assert parse_qs(urlsplit(requests[-1]).query)['api_key'] == ['env-key']
+
+
 def test_plan_restriction_is_not_retried_and_credentials_are_redacted(
     monkeypatch, caplog
 ):

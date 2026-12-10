@@ -31,6 +31,7 @@ KNOWN_CONFIG_KEYS = frozenset({
     'allowed_sources',
     'ignore_warnings',
     'error_on_warnings',
+    'openalex_api_key',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
@@ -75,6 +76,7 @@ def load_config(
         'allowed_sources': [],
         'ignore_warnings': [],
         'error_on_warnings': [],
+        'openalex_api_key': None,
     }
     paths = [config_path]
     if vault is not None:
@@ -121,6 +123,13 @@ def load_config(
                         raise ValueError(f'Invalid regex in allowed_sources at {path}: {val!r} ({err})') from err
                 cleaned.append(val)
             cfg['allowed_sources'] = cleaned
+        if raw.get('openalex_api_key') is not None:
+            if vault is not None and path == vault / 'podarcis.yaml':
+                raise ValueError(
+                    f'openalex_api_key must not be in {path} (it is committed to Git); '
+                    f'move it to {config_path} or the OPENALEX_API_KEY environment variable.'
+                )
+            cfg['openalex_api_key'] = str(raw['openalex_api_key']).strip() or None
         for key in ('ignore_warnings', 'error_on_warnings'):
             if key in raw and raw[key] is not None:
                 if not isinstance(raw[key], list):

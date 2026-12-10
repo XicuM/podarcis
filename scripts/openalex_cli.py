@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# Modified for Podarcis: environment-only credentials, installable entry point,
+# Modified for Podarcis: credentials from the environment or the Podarcis user config, installable entry point,
 # and HTTPS-only, bounded, atomic PDF downloads that never replace a file.
 # Upstream revision and license are recorded in ../NOTICE.md.
 
@@ -26,6 +26,7 @@ pagination handling, rate limit backoffs, and error checking.
 # dependencies = [
 #   "polite-http",
 #   "httpx",
+#   "pyyaml>=6.0",
 # ]
 # ///
 
@@ -594,8 +595,9 @@ def main(argv: Sequence[str] | None = None) -> None:
           "Optional API key for higher rate limits. Without it, requests "
           "share a small daily budget per IP address. If you hit rate limits "
           "frequently, please provide an API key. Defaults to the "
-          "OPENALEX_API_KEY environment variable if set. An explicit "
-          "--api-key flag overrides the environment variable."
+          "OPENALEX_API_KEY environment variable, then openalex_api_key in "
+          "~/.config/podarcis/config.yaml. An explicit --api-key flag "
+          "overrides both."
       ),
   )
 
@@ -684,6 +686,9 @@ def main(argv: Sequence[str] | None = None) -> None:
   # Parse the arguments and dispatch execution to the appropriate handle_*
   # function set as the default via .set_defaults(func=...) above.
   args = parser.parse_args(sys.argv[1:] if argv is None else argv[1:])
+  if not args.api_key:
+    import podarcis
+    args.api_key = podarcis.load_config(podarcis.default_config())["openalex_api_key"]
   args.func(args)
 
 
