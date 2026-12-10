@@ -1,8 +1,8 @@
 # Sources and ephemeral ingestion
 
-Podarcis treats sources as **ephemeral validation inputs**, not permanent copies in Git. Read via MCP or extract into a temporary directory, synthesize into the vault, cite canonical URLs, and remove temporary files when done.
+Podarcis treats sources as **ephemeral validation inputs**, not permanent copies in Git. Read via MCP or extract into a temporary directory, synthesize into the wiki, cite canonical URLs, and remove temporary files when done.
 
-Before searching, check `search_mode` and `allowed_sources` via `podarcis.py status "<vault>"` (or read `<vault>/podarcis.yaml` and `~/.config/podarcis/config.yaml`) plus `<vault>/AGENTS.md` (if present, for saved upstream sources and team CLI/MCP instructions): `none` (skip web search and `openalex_cli.py`; use only local files via `extract.py` / `files/` or internal sources), `academic` (`openalex_cli.py` only; skip general web search), or `open` (default: web search + `openalex_cli.py`). If `allowed_sources` is set, cite only URLs matching those domains, URL prefixes, or regexes (or relative `./files/...` links).
+Before searching, check `search_mode` and `allowed_sources` via `podarcis.py status "<wiki>"` (or read `<wiki>/podarcis.yaml` and `~/.config/podarcis/config.yaml`) plus `<wiki>/AGENTS.md` (if present, for saved upstream sources and team CLI/MCP instructions): `none` (skip web search and `openalex_cli.py`; use only local files via `extract.py` / `files/` or internal sources), `academic` (`openalex_cli.py` only; skip general web search), or `open` (default: web search + `openalex_cli.py`). If `allowed_sources` is set, cite only URLs matching those domains, URL prefixes, or regexes (or relative `./files/...` links).
 
 ## Academic papers (OpenAlex + PDF extraction)
 
@@ -45,11 +45,11 @@ uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 - PDF extraction runs without OCR. Pictures, including vector plots and scanned pages, appear as `[Picture omitted: view with --render N]`; see *Figures and tables* below.
 - Slide pictures appear as `[Picture omitted]` and cannot be rendered; when a claim rests on one, ask the user for a PDF export of the deck.
 - Remove `<tmp-dir>` once synthesis is complete.
-- For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<vault-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`).
+- For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<wiki-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`).
 
 ## Internal docs (Google Drive, GitLab, etc.)
 
-Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP) and citing their canonical URL (or commit-pinned permalink for GitLab files) with `(Section, accessed YYYY-MM-DD)`. Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings. To save a recurring external source (e.g., an external wiki, GitLab repo, or Drive folder), record its URL, ephemeral fetch method, and target folder in `<vault>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` in `<vault>/podarcis.yaml` if an allowlist is active.
+Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP) and citing their canonical URL (or commit-pinned permalink for GitLab files) with `(Section, accessed YYYY-MM-DD)`. Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings. To save a recurring external source (e.g., an external wiki, GitLab repo, or Drive folder), record its URL, ephemeral fetch method, and target folder in `<wiki>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` in `<wiki>/podarcis.yaml` if an allowlist is active.
 
 ## Read selectively and cite honestly
 

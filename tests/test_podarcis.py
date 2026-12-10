@@ -1,4 +1,4 @@
-"""Tests for Podarcis CLI: setup, vaults, index, check, and extract."""
+"""Tests for Podarcis CLI: setup, wikis, index, check, and extract."""
 
 import json
 import subprocess
@@ -26,24 +26,24 @@ def run_cli(*args: str, script: Path = SCRIPT) -> subprocess.CompletedProcess:
     )
 
 
-def test_vaults_missing_registry(tmp_path):
+def test_wikis_missing_registry(tmp_path):
     reg = tmp_path / 'missing.yaml'
-    assert podarcis.vaults_cmd(reg) == []
+    assert podarcis.wikis_cmd(reg) == []
 
 
-def test_vaults_listing_dict_and_shorthand(tmp_path, vault):
-    reg = tmp_path / 'vaults.yaml'
+def test_wikis_listing_dict_and_shorthand(tmp_path, wiki):
+    reg = tmp_path / 'wikis.yaml'
     missing = tmp_path / 'nonexistent'
     reg.write_text(
-        f'science:\n  path: {vault}\n  description: Science wiki\n'
+        f'science:\n  path: {wiki}\n  description: Science wiki\n'
         f'short: {missing}\n',
         encoding='utf-8',
     )
-    items = podarcis.vaults_cmd(reg)
+    items = podarcis.wikis_cmd(reg)
     assert items == [
         {
             'name': 'science',
-            'path': str(vault),
+            'path': str(wiki),
             'description': 'Science wiki',
             'read_only': False,
             'exists': True,
@@ -56,20 +56,20 @@ def test_vaults_listing_dict_and_shorthand(tmp_path, vault):
             'exists': False,
         },
     ]
-    assert podarcis.resolve_vault('science', reg) == vault.resolve()
-    assert podarcis.resolve_vault(str(vault), reg) == vault.resolve()
+    assert podarcis.resolve_wiki('science', reg) == wiki.resolve()
+    assert podarcis.resolve_wiki(str(wiki), reg) == wiki.resolve()
 
 
-def test_index_json_and_text_skips_reserved(vault, tmp_path):
-    (vault / 'log.md').write_text('# Log\n', encoding='utf-8')
-    (vault / 'README.md').write_text('# Readme\n', encoding='utf-8')
-    (vault / 'AGENTS.md').write_text('# Agents\n', encoding='utf-8')
-    (vault / 'no_desc.md').write_text(
+def test_index_json_and_text_skips_reserved(wiki, tmp_path):
+    (wiki / 'log.md').write_text('# Log\n', encoding='utf-8')
+    (wiki / 'README.md').write_text('# Readme\n', encoding='utf-8')
+    (wiki / 'AGENTS.md').write_text('# Agents\n', encoding='utf-8')
+    (wiki / 'no_desc.md').write_text(
         '---\ntype: protocol\n---\n\nFirst body sentence.\n',
         encoding='utf-8',
     )
 
-    items = podarcis.index_cmd(vault)
+    items = podarcis.index_cmd(wiki)
     paths = [i['path'] for i in items]
     assert paths == ['alpha.md', 'beta.md', 'no_desc.md']
     assert items[2] == {
@@ -79,15 +79,15 @@ def test_index_json_and_text_skips_reserved(vault, tmp_path):
         'description': 'First body sentence.',
     }
 
-    reg = tmp_path / 'vaults.yaml'
-    reg.write_text(f'sci: {vault}\n', encoding='utf-8')
+    reg = tmp_path / 'wikis.yaml'
+    reg.write_text(f'sci: {wiki}\n', encoding='utf-8')
     proc = run_cli('index', 'sci', '--registry', str(reg))
     assert proc.returncode == 0
-    assert 'alpha.md — [concept] Alpha: First concept in the vault.' in proc.stdout
+    assert 'alpha.md — [concept] Alpha: First concept in the wiki.' in proc.stdout
 
 
-def test_check_clean_vault_and_abstract_only_stats(vault):
-    report = podarcis.check_cmd(vault)
+def test_check_clean_wiki_and_abstract_only_stats(wiki):
+    report = podarcis.check_cmd(wiki)
     assert report['ok'] is True
     assert report['errors'] == []
     assert report['warnings'] == []
@@ -96,16 +96,16 @@ def test_check_clean_vault_and_abstract_only_stats(vault):
         'abstract_only': [{'page': 'beta.md', 'id': 's2'}],
     }
 
-    proc = run_cli('check', str(vault), '--json')
+    proc = run_cli('check', str(wiki), '--json')
     assert proc.returncode == 0
     assert json.loads(proc.stdout)['ok'] is True
 
 
-def test_check_errors_and_exit_code(vault):
-    (vault / 'no_fm.md').write_text('# No FM\n', encoding='utf-8')
-    (vault / 'bad_yaml.md').write_text('---\nfoo: [unclosed\n---\n', encoding='utf-8')
-    (vault / 'no_type.md').write_text('---\ntitle: Missing Type\n---\n', encoding='utf-8')
-    (vault / 'broken.md').write_text(
+def test_check_errors_and_exit_code(wiki):
+    (wiki / 'no_fm.md').write_text('# No FM\n', encoding='utf-8')
+    (wiki / 'bad_yaml.md').write_text('---\nfoo: [unclosed\n---\n', encoding='utf-8')
+    (wiki / 'no_type.md').write_text('---\ntitle: Missing Type\n---\n', encoding='utf-8')
+    (wiki / 'broken.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Broken\n'
@@ -117,7 +117,7 @@ def test_check_errors_and_exit_code(vault):
         encoding='utf-8',
     )
 
-    report = podarcis.check_cmd(vault)
+    report = podarcis.check_cmd(wiki)
     assert report['ok'] is False
     codes = {e['code'] for e in report['errors']}
     assert codes == {
@@ -130,7 +130,7 @@ def test_check_errors_and_exit_code(vault):
         'broken_anchor',
     }
 
-    proc = run_cli('check', str(vault), '--json')
+    proc = run_cli('check', str(wiki), '--json')
     assert proc.returncode == 1
     assert json.loads(proc.stdout)['ok'] is False
 
@@ -183,8 +183,8 @@ def test_check_warnings_and_graph_health(tmp_path):
     }.issubset(wcodes)
 
 
-def test_check_ignores_fenced_code_blocks(vault):
-    (vault / 'alpha.md').write_text(
+def test_check_ignores_fenced_code_blocks(wiki):
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -198,7 +198,7 @@ def test_check_ignores_fenced_code_blocks(vault):
         'Clean body.\n',
         encoding='utf-8',
     )
-    report = podarcis.check_cmd(vault)
+    report = podarcis.check_cmd(wiki)
     assert report['ok'] is True
     assert report['errors'] == []
 
@@ -253,13 +253,13 @@ def test_extract_formats_and_out(tmp_path, pdf):
 
 
 def test_setup_create_register_and_clone(tmp_path):
-    reg = tmp_path / 'vaults.yaml'
+    reg = tmp_path / 'wikis.yaml'
 
-    # 1. Create a new vault
-    new_v = tmp_path / 'My Science Vault'
+    # 1. Create a new wiki
+    new_v = tmp_path / 'My Science Wiki'
     res = podarcis.setup_cmd(new_v, reg)
     assert res['mode'] == 'created'
-    assert res['name'] == 'my-science-vault'
+    assert res['name'] == 'my-science-wiki'
     assert (new_v / 'index.md').is_file()
     assert not (new_v / 'wiki').exists()
     assert not (new_v / 'AGENTS.md').exists()
@@ -267,14 +267,14 @@ def test_setup_create_register_and_clone(tmp_path):
     assert (new_v / '.git').is_dir()
     assert podarcis.check_cmd(new_v)['ok'] is True
 
-    # 2. Register an existing non-empty vault without modifying its files
+    # 2. Register an existing non-empty wiki without modifying its files
     existing_v = tmp_path / 'Existing'
     existing_v.mkdir(parents=True)
     (existing_v / 'index.md').write_text('# Existing wiki\n', encoding='utf-8')
     proc = run_cli(
         'setup', str(existing_v),
         '--name', 'custom',
-        '--description', 'Existing vault',
+        '--description', 'Existing wiki',
         '--registry', str(reg),
         '--json',
     )
@@ -282,7 +282,7 @@ def test_setup_create_register_and_clone(tmp_path):
     reg_res = json.loads(proc.stdout)
     assert reg_res['mode'] == 'registered'
     assert (existing_v / 'index.md').read_text(encoding='utf-8') == '# Existing wiki\n'
-    assert len(podarcis.vaults_cmd(reg)) == 2
+    assert len(podarcis.wikis_cmd(reg)) == 2
 
     # 3. Clone an existing git repo into a new path
     subprocess.run(['git', '-C', str(new_v), 'add', '.'], check=True)
@@ -302,7 +302,7 @@ def test_setup_create_register_and_clone(tmp_path):
 
 
 def test_setup_read_only(tmp_path):
-    reg = tmp_path / 'vaults.yaml'
+    reg = tmp_path / 'wikis.yaml'
 
     src_v = tmp_path / 'TeamWiki'
     podarcis.setup_cmd(src_v, reg)
@@ -329,15 +329,15 @@ def test_setup_read_only(tmp_path):
     assert res['mode'] == 'cloned'
     assert res['read_only'] is True
 
-    vaults = {v['name']: v for v in podarcis.vaults_cmd(reg)}
-    assert vaults['teamwiki']['read_only'] is False
-    assert vaults['teamwikiro']['read_only'] is True
+    wikis = {v['name']: v for v in podarcis.wikis_cmd(reg)}
+    assert wikis['teamwiki']['read_only'] is False
+    assert wikis['teamwikiro']['read_only'] is True
 
     reg_yaml = yaml.safe_load(reg.read_text(encoding='utf-8'))
     assert 'read_only' not in reg_yaml['teamwiki']
     assert reg_yaml['teamwikiro']['read_only'] is True
 
-    # A new read-only vault with nothing to clone is refused
+    # A new read-only wiki with nothing to clone is refused
     with pytest.raises(ValueError, match='needs --remote'):
         podarcis.setup_cmd(tmp_path / 'EmptyRO', reg, read_only=True)
     assert not (tmp_path / 'EmptyRO').exists()
@@ -349,8 +349,8 @@ def test_setup_read_only(tmp_path):
     assert 'read_only' not in reg_yaml['teamwikiro']
 
 
-def test_check_summary_flag(vault):
-    proc = run_cli('check', str(vault), '--summary', '--json')
+def test_check_summary_flag(wiki):
+    proc = run_cli('check', str(wiki), '--summary', '--json')
     assert proc.returncode == 0
     summary = json.loads(proc.stdout)
     assert summary == {
@@ -363,8 +363,8 @@ def test_check_summary_flag(vault):
         'abstract_only': 1,
     }
 
-    (vault / 'bad.md').write_text('# No FM\n', encoding='utf-8')
-    proc_fail = run_cli('check', str(vault), '--summary', '--json')
+    (wiki / 'bad.md').write_text('# No FM\n', encoding='utf-8')
+    proc_fail = run_cli('check', str(wiki), '--summary', '--json')
     assert proc_fail.returncode == 1
     summary_fail = json.loads(proc_fail.stdout)
     assert summary_fail['ok'] is False
@@ -372,7 +372,7 @@ def test_check_summary_flag(vault):
     assert summary_fail['error_codes'] == {'frontmatter_missing': 1}
 
 
-def test_config_precedence_and_allowed_sources(tmp_path, vault):
+def test_config_precedence_and_allowed_sources(tmp_path, wiki):
     user_cfg = tmp_path / 'config.yaml'
     user_cfg.write_text(
         'max_lines: 5\n'
@@ -382,7 +382,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
         '  - doi.org\n',
         encoding='utf-8',
     )
-    (vault / 'podarcis.yaml').write_text(
+    (wiki / 'podarcis.yaml').write_text(
         'max_lines: 500\n'
         'allowed_sources:\n'
         '  - company.com\n'
@@ -390,7 +390,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
         encoding='utf-8',
     )
 
-    cfg = podarcis.load_config(user_cfg, vault)
+    cfg = podarcis.load_config(user_cfg, wiki)
     assert cfg == {
         'max_lines': 500,
         'max_sections': 3,
@@ -404,9 +404,9 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
         'openalex_api_key': None,
     }
 
-    (vault / 'files').mkdir(exist_ok=True)
-    (vault / 'files' / 'local.pdf').write_text('pdf', encoding='utf-8')
-    (vault / 'alpha.md').write_text(
+    (wiki / 'files').mkdir(exist_ok=True)
+    (wiki / 'files' / 'local.pdf').write_text('pdf', encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -420,14 +420,14 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
         encoding='utf-8',
     )
 
-    proc = run_cli('check', str(vault), '--config', str(user_cfg), '--summary', '--json')
+    proc = run_cli('check', str(wiki), '--config', str(user_cfg), '--summary', '--json')
     assert proc.returncode == 1
     summary = json.loads(proc.stdout)
     assert summary['ok'] is False
     assert summary['error_codes'] == {'abstract_only_citation': 1}
     assert summary['warning_codes'] == {'disallowed_source': 1}
 
-    idx_proc = run_cli('index', str(vault))
+    idx_proc = run_cli('index', str(wiki))
     assert idx_proc.returncode == 0
     assert not idx_proc.stdout.startswith('[config]')
     assert 'alpha.md — [concept] Alpha: First concept.' in idx_proc.stdout
@@ -437,23 +437,23 @@ def test_config_precedence_and_allowed_sources(tmp_path, vault):
     with pytest.raises(ValueError, match='search_mode'):
         podarcis.load_config(bad_cfg)
 
-    # CLI --max-lines overrides vault podarcis.yaml (500)
-    proc_cli = run_cli('check', str(vault), '--config', str(user_cfg), '--max-lines', '5', '--summary', '--json')
+    # CLI --max-lines overrides wiki podarcis.yaml (500)
+    proc_cli = run_cli('check', str(wiki), '--config', str(user_cfg), '--max-lines', '5', '--summary', '--json')
     assert proc_cli.returncode == 1
     assert json.loads(proc_cli.stdout)['warning_codes']['page_too_long'] == 2
 
 
-def test_unknown_config_key_warns(tmp_path, vault):
+def test_unknown_config_key_warns(tmp_path, wiki):
     user_cfg = tmp_path / 'config.yaml'
     user_cfg.write_text('bogus_user_key: 1\n', encoding='utf-8')
-    (vault / 'podarcis.yaml').write_text(
+    (wiki / 'podarcis.yaml').write_text(
         'max_lines: 200\n'
         'sources:\n'
         '  gitlab: []\n',
         encoding='utf-8',
     )
 
-    proc = run_cli('check', str(vault), '--config', str(user_cfg), '--json')
+    proc = run_cli('check', str(wiki), '--config', str(user_cfg), '--json')
     assert proc.returncode == 0
     report = json.loads(proc.stdout)
     assert report['ok'] is True
@@ -462,14 +462,14 @@ def test_unknown_config_key_warns(tmp_path, vault):
     assert any(w['page'] == 'podarcis.yaml' and "'sources'" in w['message'] for w in unknown_warnings)
     assert any(w['page'] == str(user_cfg) and "'bogus_user_key'" in w['message'] for w in unknown_warnings)
 
-    proc_summary = run_cli('check', str(vault), '--config', str(user_cfg), '--summary', '--json')
+    proc_summary = run_cli('check', str(wiki), '--config', str(user_cfg), '--summary', '--json')
     assert proc_summary.returncode == 0
     summary = json.loads(proc_summary.stdout)
     assert summary['warning_codes']['unknown_config_key'] == 2
 
 
-def test_allowed_sources_prefixes_and_regex(tmp_path, vault):
-    (vault / 'podarcis.yaml').write_text(
+def test_allowed_sources_prefixes_and_regex(tmp_path, wiki):
+    (wiki / 'podarcis.yaml').write_text(
         'allowed_sources:\n'
         '  - doi.org\n'
         '  - git.example.com/team/docs\n'
@@ -479,7 +479,7 @@ def test_allowed_sources_prefixes_and_regex(tmp_path, vault):
         '  - ^https://arxiv\\.org/abs/\\d{4}\\.\\d+\n',
         encoding='utf-8',
     )
-    (vault / 'alpha.md').write_text(
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -498,7 +498,7 @@ def test_allowed_sources_prefixes_and_regex(tmp_path, vault):
         encoding='utf-8',
     )
 
-    proc = run_cli('check', str(vault), '--json')
+    proc = run_cli('check', str(wiki), '--json')
     assert proc.returncode == 0
     report = json.loads(proc.stdout)
     assert report['ok'] is True
@@ -511,21 +511,21 @@ def test_allowed_sources_prefixes_and_regex(tmp_path, vault):
     assert 'other.org/page' in messages
 
     # Invalid regex in allowed_sources raises ValueError
-    (vault / 'podarcis.yaml').write_text(
+    (wiki / 'podarcis.yaml').write_text(
         'allowed_sources:\n'
         '  - re:[unclosed\n',
         encoding='utf-8',
     )
     with pytest.raises(ValueError, match='Invalid regex in allowed_sources'):
-        podarcis.load_config(tmp_path / 'missing.yaml', vault)
+        podarcis.load_config(tmp_path / 'missing.yaml', wiki)
 
 
-def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, vault):
+def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, wiki):
     import io
     import urllib.error
     import urllib.request
 
-    (vault / 'alpha.md').write_text(
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -559,12 +559,12 @@ def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, vault):
     monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
 
     # Default check stays offline.
-    offline = podarcis.check_cmd(vault)
+    offline = podarcis.check_cmd(wiki)
     assert offline['ok'] is True
     assert calls == []
 
     # --check-urls probes footnotes and warns without failing ok.
-    online = podarcis.check_cmd(vault, check_urls=True)
+    online = podarcis.check_cmd(wiki, check_urls=True)
     assert online['ok'] is True
     broken = [w for w in online['warnings'] if w['code'] == 'broken_url']
     assert len(broken) == 2
@@ -573,53 +573,53 @@ def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, vault):
     assert ('GET', 'https://example.org/ok.pdf') in calls
 
 
-def test_check_recursive_subfolder_index(vault):
-    (vault / 'files').mkdir()
-    (vault / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
-    (vault / 'topic' / 'sub').mkdir(parents=True)
-    (vault / 'topic' / 'gamma.md').write_text(
+def test_check_recursive_subfolder_index(wiki):
+    (wiki / 'files').mkdir()
+    (wiki / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
+    (wiki / 'topic' / 'sub').mkdir(parents=True)
+    (wiki / 'topic' / 'gamma.md').write_text(
         '---\ntype: concept\ntitle: Gamma\ndescription: Third concept.\n---\n\n'
         'Gamma belongs to [Topic](./index.md).\n',
         encoding='utf-8',
     )
-    (vault / 'topic' / 'sub' / 'delta.md').write_text(
+    (wiki / 'topic' / 'sub' / 'delta.md').write_text(
         '---\ntype: concept\ntitle: Delta\ndescription: Fourth concept.\n---\n\n'
         'Delta is a nested concept.\n',
         encoding='utf-8',
     )
 
     # Missing index.md in topic/ and topic/sub/, but NOT in files/.
-    r1 = podarcis.check_cmd(vault)
+    r1 = podarcis.check_cmd(wiki)
     missing = {w['page'] for w in r1['warnings'] if w['code'] == 'missing_index'}
     assert missing == {'topic/index.md', 'topic/sub/index.md'}
 
     # Add subfolder index.md files; topic/gamma.md back-link must not mask topic/index.md being unlinked from outside.
-    (vault / 'topic' / 'index.md').write_text(
+    (wiki / 'topic' / 'index.md').write_text(
         '# Topic\n\n- [Gamma](./gamma.md)\n- [Sub](./sub/index.md)\n',
         encoding='utf-8',
     )
-    (vault / 'topic' / 'sub' / 'index.md').write_text(
+    (wiki / 'topic' / 'sub' / 'index.md').write_text(
         '# Sub\n\n- [Delta](./delta.md)\n',
         encoding='utf-8',
     )
-    r2 = podarcis.check_cmd(vault)
+    r2 = podarcis.check_cmd(wiki)
     assert [w for w in r2['warnings'] if w['code'] == 'missing_index'] == []
     orphans = {w['page'] for w in r2['warnings'] if w['code'] == 'orphan_page'}
     assert orphans == {'topic/index.md'}
 
     # Link topic/index.md from root index.md -> completely clean.
-    (vault / 'index.md').write_text(
+    (wiki / 'index.md').write_text(
         '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
         encoding='utf-8',
     )
-    r3 = podarcis.check_cmd(vault)
+    r3 = podarcis.check_cmd(wiki)
     assert r3['ok'] is True
     assert r3['errors'] == []
     assert r3['warnings'] == []
 
 
-def test_check_folder_too_crowded(vault):
-    topic = vault / 'topic'
+def test_check_folder_too_crowded(wiki):
+    topic = wiki / 'topic'
     topic.mkdir()
     links = []
     for i in range(11):
@@ -630,29 +630,29 @@ def test_check_folder_too_crowded(vault):
         )
         links.append(f'- [P{i}](./p{i}.md)')
     (topic / 'index.md').write_text('# Topic\n\n' + '\n'.join(links) + '\n', encoding='utf-8')
-    (vault / 'index.md').write_text(
+    (wiki / 'index.md').write_text(
         '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
         encoding='utf-8',
     )
 
-    r_default = podarcis.check_cmd(vault)
+    r_default = podarcis.check_cmd(wiki)
     assert r_default['ok'] is True
     crowded = [w for w in r_default['warnings'] if w['code'] == 'folder_too_crowded']
     assert [w['page'] for w in crowded] == ['topic/index.md']
 
-    proc_11 = run_cli('check', str(vault), '--max-pages-per-dir', '11', '--summary', '--json')
+    proc_11 = run_cli('check', str(wiki), '--max-pages-per-dir', '11', '--summary', '--json')
     assert proc_11.returncode == 0
     assert 'folder_too_crowded' not in json.loads(proc_11.stdout)['warning_codes']
 
-    proc_1 = run_cli('check', str(vault), '--max-pages-per-dir', '1', '--summary', '--json')
+    proc_1 = run_cli('check', str(wiki), '--max-pages-per-dir', '1', '--summary', '--json')
     assert proc_1.returncode == 0
     assert json.loads(proc_1.stdout)['warning_codes']['folder_too_crowded'] == 2
 
 
-def test_check_stale_after_datetime_and_ignores_files_dir(vault):
-    (vault / 'files').mkdir()
-    (vault / 'files' / 'notes.md').write_text('# Untracked raw notes\n', encoding='utf-8')
-    (vault / 'alpha.md').write_text(
+def test_check_stale_after_datetime_and_ignores_files_dir(wiki):
+    (wiki / 'files').mkdir()
+    (wiki / 'files' / 'notes.md').write_text('# Untracked raw notes\n', encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -663,15 +663,15 @@ def test_check_stale_after_datetime_and_ignores_files_dir(vault):
         encoding='utf-8',
     )
 
-    assert [i['path'] for i in podarcis.index_cmd(vault)] == ['alpha.md', 'beta.md']
-    report = podarcis.check_cmd(vault)
+    assert [i['path'] for i in podarcis.index_cmd(wiki)] == ['alpha.md', 'beta.md']
+    report = podarcis.check_cmd(wiki)
     assert report['ok'] is True
     assert report['errors'] == []
     assert [w['code'] for w in report['warnings']] == ['stale_after_expired']
 
 
 def test_setup_rejects_slug_collision(tmp_path):
-    reg = tmp_path / 'vaults.yaml'
+    reg = tmp_path / 'wikis.yaml'
     v1 = tmp_path / 'work' / 'wiki'
     v2 = tmp_path / 'personal' / 'wiki'
     podarcis.setup_cmd(v1, reg)
@@ -679,8 +679,8 @@ def test_setup_rejects_slug_collision(tmp_path):
         podarcis.setup_cmd(v2, reg)
 
 
-def test_check_ignores_nested_and_indented_fences(vault):
-    (vault / 'alpha.md').write_text(
+def test_check_ignores_nested_and_indented_fences(wiki):
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -699,17 +699,17 @@ def test_check_ignores_nested_and_indented_fences(vault):
         '````\n',
         encoding='utf-8',
     )
-    report = podarcis.check_cmd(vault)
+    report = podarcis.check_cmd(wiki)
     assert report['ok'] is True
     assert report['errors'] == []
 
 
-def test_check_urls_head_403_fallback_and_trailing_punctuation(monkeypatch, vault):
+def test_check_urls_head_403_fallback_and_trailing_punctuation(monkeypatch, wiki):
     import io
     import urllib.error
     import urllib.request
 
-    (vault / 'alpha.md').write_text(
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -736,7 +736,7 @@ def test_check_urls_head_403_fallback_and_trailing_punctuation(monkeypatch, vaul
 
     monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
 
-    report = podarcis.check_cmd(vault, check_urls=True)
+    report = podarcis.check_cmd(wiki, check_urls=True)
     assert report['ok'] is True
     assert [w for w in report['warnings'] if w['code'] == 'broken_url'] == []
     assert ('HEAD', 'https://example.org/protected') in calls
@@ -744,34 +744,34 @@ def test_check_urls_head_403_fallback_and_trailing_punctuation(monkeypatch, vaul
     assert all(not url.endswith('.') for _, url in calls)
 
 
-def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, vault, monkeypatch):
-    subprocess.run(['git', 'init', '-q', str(vault)], check=True)
-    reg = tmp_path / 'vaults.yaml'
-    reg.write_text(f'demo:\n  path: {vault}\n  description: Demo vault\n  read_only: true\n', encoding='utf-8')
+def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, wiki, monkeypatch):
+    subprocess.run(['git', 'init', '-q', str(wiki)], check=True)
+    reg = tmp_path / 'wikis.yaml'
+    reg.write_text(f'demo:\n  path: {wiki}\n  description: Demo wiki\n  read_only: true\n', encoding='utf-8')
     user_cfg = tmp_path / 'config.yaml'
     user_cfg.write_text('search_mode: academic\n', encoding='utf-8')
-    (vault / 'podarcis.yaml').write_text('allowed_sources:\n  - doi.org\n', encoding='utf-8')
+    (wiki / 'podarcis.yaml').write_text('allowed_sources:\n  - doi.org\n', encoding='utf-8')
 
-    (vault / 'clean_dir').mkdir()
-    (vault / 'clean_dir' / 'index.md').write_text('# Clean\n\n- [Good](./good.md)\n', encoding='utf-8')
-    (vault / 'index.md').write_text(
-        (vault / 'index.md').read_text(encoding='utf-8') + '\n- [clean_dir](./clean_dir/index.md)\n',
+    (wiki / 'clean_dir').mkdir()
+    (wiki / 'clean_dir' / 'index.md').write_text('# Clean\n\n- [Good](./good.md)\n', encoding='utf-8')
+    (wiki / 'index.md').write_text(
+        (wiki / 'index.md').read_text(encoding='utf-8') + '\n- [clean_dir](./clean_dir/index.md)\n',
         encoding='utf-8',
     )
-    (vault / 'clean_dir' / 'good.md').write_text(
+    (wiki / 'clean_dir' / 'good.md').write_text(
         '---\ntype: concept\ntitle: Good\ndescription: Clean page.\n---\n\nGood body.\n',
         encoding='utf-8',
     )
-    (vault / 'broken_dir').mkdir()
-    (vault / 'broken_dir' / 'bad.md').write_text('# Missing frontmatter\n', encoding='utf-8')
+    (wiki / 'broken_dir').mkdir()
+    (wiki / 'broken_dir' / 'bad.md').write_text('# Missing frontmatter\n', encoding='utf-8')
 
-    v_proc = run_cli('vaults', '--registry', str(reg))
+    v_proc = run_cli('wikis', '--registry', str(reg))
     assert v_proc.returncode == 0
-    assert 'demo' in v_proc.stdout and '[read-only]' in v_proc.stdout and 'Demo vault' in v_proc.stdout
+    assert 'demo' in v_proc.stdout and '[read-only]' in v_proc.stdout and 'Demo wiki' in v_proc.stdout
 
     st_proc = run_cli('status', 'demo', '--registry', str(reg), '--config', str(user_cfg))
     assert st_proc.returncode == 0
-    assert 'vault: demo [read-only]' in st_proc.stdout
+    assert 'wiki: demo [read-only]' in st_proc.stdout
     assert 'policy: search_mode=academic | allowed_sources=doi.org' in st_proc.stdout
     assert '2 errors (abstract_only_citation=1, frontmatter_missing=1)' in st_proc.stdout
 
@@ -794,8 +794,8 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, vault, monkeypatch
     assert 'ERROR broken_dir/bad.md [frontmatter_missing]' in chk_err.stdout
     assert 'WARN ' not in chk_err.stdout
 
-    # Auto-detect vault from cwd when [vault] is omitted
-    monkeypatch.chdir(vault)
+    # Auto-detect wiki from cwd when [wiki] is omitted
+    monkeypatch.chdir(wiki)
     auto_proc = subprocess.run(
         [sys.executable, str(SCRIPT), 'check', 'clean_dir', '--registry', str(reg), '--config', str(user_cfg)],
         capture_output=True, text=True, check=False,
@@ -916,8 +916,8 @@ def test_extract_edge_cases_and_errors(tmp_path):
     assert '| a | b |' in pptx_md
 
 
-def test_check_edge_cases_anchors_stale_and_index_json(vault):
-    (vault / 'has space.md').write_text(
+def test_check_edge_cases_anchors_stale_and_index_json(wiki):
+    (wiki / 'has space.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Has Space\n'
@@ -926,7 +926,7 @@ def test_check_edge_cases_anchors_stale_and_index_json(vault):
         'Back to [Alpha](./alpha.md).\n',
         encoding='utf-8',
     )
-    (vault / 'alpha.md').write_text(
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -939,18 +939,18 @@ def test_check_edge_cases_anchors_stale_and_index_json(vault):
         '## Notes\n\nSecond.\n',
         encoding='utf-8',
     )
-    (vault / 'index.md').write_text(
+    (wiki / 'index.md').write_text(
         '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Has Space](./has%20space.md)\n',
         encoding='utf-8',
     )
 
-    report = podarcis.check_cmd(vault)
+    report = podarcis.check_cmd(wiki)
     assert report['ok'] is False
     assert [e['code'] for e in report['errors']] == ['broken_anchor']
     assert '#notes-2' in report['errors'][0]['message']
     assert [w['code'] for w in report['warnings']] == ['invalid_stale_after']
 
-    proc = run_cli('index', str(vault), '--json')
+    proc = run_cli('index', str(wiki), '--json')
     assert proc.returncode == 0
     items = json.loads(proc.stdout)
     paths = [i['path'] for i in items]
@@ -958,22 +958,22 @@ def test_check_edge_cases_anchors_stale_and_index_json(vault):
     assert 'beta.md' in paths
 
 
-def test_setup_clone_empty_remote_scaffolds_new_vault(tmp_path):
-    reg = tmp_path / 'vaults.yaml'
+def test_setup_clone_empty_remote_scaffolds_new_wiki(tmp_path):
+    reg = tmp_path / 'wikis.yaml'
     remote = tmp_path / 'remote.git'
     subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
-    vault = tmp_path / 'New'
-    res = podarcis.setup_cmd(vault, reg, remote_url=str(remote))
+    wiki = tmp_path / 'New'
+    res = podarcis.setup_cmd(wiki, reg, remote_url=str(remote))
     assert res['mode'] == 'cloned'
     assert res['git_initialized'] is False
-    assert (vault / 'index.md').is_file()
-    assert (vault / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
-    assert podarcis._git_info(vault)['has_remote'] is True
-    assert podarcis.check_cmd(vault)['ok'] is True
+    assert (wiki / 'index.md').is_file()
+    assert (wiki / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
+    assert podarcis._git_info(wiki)['has_remote'] is True
+    assert podarcis.check_cmd(wiki)['ok'] is True
 
 
 def test_setup_remote_clones_new_paths_and_attaches_to_existing(tmp_path):
-    reg = tmp_path / 'vaults.yaml'
+    reg = tmp_path / 'wikis.yaml'
     remote = tmp_path / 'remote.git'
     subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
     url = str(remote)
@@ -986,7 +986,7 @@ def test_setup_remote_clones_new_paths_and_attaches_to_existing(tmp_path):
     res = podarcis.setup_cmd(tmp_path / 'New', reg, remote_url=url)
     assert res['mode'] == 'cloned' and res['has_remote'] is True
 
-    # Existing git vault without a remote: re-running setup adds it; same URL again is a no-op
+    # Existing git wiki without a remote: re-running setup adds it; same URL again is a no-op
     local = tmp_path / 'Local'
     assert podarcis.setup_cmd(local, reg)['has_remote'] is False
     res = podarcis.setup_cmd(local, reg, remote_url=url)
@@ -1027,7 +1027,7 @@ def test_setup_remote_clones_new_paths_and_attaches_to_existing(tmp_path):
 
 
 def test_setup_enforces_git_without_nesting(tmp_path):
-    reg = tmp_path / 'vaults.yaml'
+    reg = tmp_path / 'wikis.yaml'
 
     # Registering an unversioned writable folder initializes Git
     plain = tmp_path / 'Plain'
@@ -1038,10 +1038,10 @@ def test_setup_enforces_git_without_nesting(tmp_path):
     assert res['git_initialized'] is True
     assert (plain / '.git').is_dir()
 
-    # Re-running setup on a versioned vault is a no-op for Git
+    # Re-running setup on a versioned wiki is a no-op for Git
     assert podarcis.setup_cmd(plain, reg)['git_initialized'] is False
 
-    # A vault inside an existing repo reuses it instead of nesting a new one
+    # A wiki inside an existing repo reuses it instead of nesting a new one
     for mode, path in [('registered', plain / 'notes'), ('created', plain / 'wiki')]:
         if mode == 'registered':
             path.mkdir()
@@ -1052,7 +1052,7 @@ def test_setup_enforces_git_without_nesting(tmp_path):
         assert not (path / '.git').exists()
         assert podarcis._git_info(path) is not None
 
-    # Read-only vaults are never modified
+    # Read-only wikis are never modified
     ro = tmp_path / 'ReadOnly'
     ro.mkdir()
     (ro / 'index.md').write_text('# RO\n', encoding='utf-8')
@@ -1061,13 +1061,13 @@ def test_setup_enforces_git_without_nesting(tmp_path):
     assert not (ro / '.git').exists()
 
 
-def test_status_non_git_and_unregistered(tmp_path, vault):
+def test_status_non_git_and_unregistered(tmp_path, wiki):
     empty_reg = tmp_path / 'empty.yaml'
-    proc = run_cli('status', str(vault), '--registry', str(empty_reg))
+    proc = run_cli('status', str(wiki), '--registry', str(empty_reg))
     assert proc.returncode == 0
     assert 'git: none' in proc.stdout
 
-    proc_json = run_cli('status', str(vault), '--registry', str(empty_reg), '--json')
+    proc_json = run_cli('status', str(wiki), '--registry', str(empty_reg), '--json')
     assert proc_json.returncode == 0
     data = json.loads(proc_json.stdout)
     assert data['name'] is None
@@ -1075,18 +1075,18 @@ def test_status_non_git_and_unregistered(tmp_path, vault):
     assert data['git_installed'] is True
 
 
-def test_missing_git_is_reported_not_mistaken_for_no_repo(tmp_path, vault, monkeypatch):
+def test_missing_git_is_reported_not_mistaken_for_no_repo(tmp_path, wiki, monkeypatch):
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
     reg = tmp_path / 'reg.yaml'
-    assert 'git: not installed' in run_cli('status', str(vault), '--registry', str(reg)).stdout
-    assert json.loads(run_cli('status', str(vault), '--registry', str(reg), '--json').stdout)['git_installed'] is False
+    assert 'git: not installed' in run_cli('status', str(wiki), '--registry', str(reg)).stdout
+    assert json.loads(run_cli('status', str(wiki), '--registry', str(reg), '--json').stdout)['git_installed'] is False
     proc = run_cli('setup', str(tmp_path / 'new'), '--registry', str(reg))
     assert proc.returncode == 1
     assert 'git is not installed' in proc.stderr
 
 
 def test_academic_mode_forbids_abstract_only_citations(tmp_path):
-    v = tmp_path / 'AcademicVault'
+    v = tmp_path / 'AcademicWiki'
     v.mkdir()
     (v / 'index.md').write_text('# Index\n\n- [Alpha](./alpha.md)\n', encoding='utf-8')
     (v / 'alpha.md').write_text(
@@ -1118,27 +1118,27 @@ def test_academic_mode_forbids_abstract_only_citations(tmp_path):
     assert 'abstract_only_citation' in proc.stdout
 
 
-def test_check_images_and_assets(vault):
-    (vault / 'assets').mkdir()
-    (vault / 'assets' / 'plot.svg').write_text('<svg/>', encoding='utf-8')
-    (vault / 'assets' / 'linked.png').write_bytes(b'png')
-    (vault / 'assets' / 'unused_root.png').write_bytes(b'png')
-    (vault / 'files').mkdir()
-    (vault / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
-    (vault / 'topic' / 'assets').mkdir(parents=True)
-    (vault / 'topic' / 'assets' / 'diagram.svg').write_text('<svg/>', encoding='utf-8')
-    (vault / 'topic' / 'assets' / 'unused_topic.png').write_bytes(b'png')
+def test_check_images_and_assets(wiki):
+    (wiki / 'assets').mkdir()
+    (wiki / 'assets' / 'plot.svg').write_text('<svg/>', encoding='utf-8')
+    (wiki / 'assets' / 'linked.png').write_bytes(b'png')
+    (wiki / 'assets' / 'unused_root.png').write_bytes(b'png')
+    (wiki / 'files').mkdir()
+    (wiki / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
+    (wiki / 'topic' / 'assets').mkdir(parents=True)
+    (wiki / 'topic' / 'assets' / 'diagram.svg').write_text('<svg/>', encoding='utf-8')
+    (wiki / 'topic' / 'assets' / 'unused_topic.png').write_bytes(b'png')
 
     long_alt = ' '.join(['word'] * 26)
-    (vault / 'index.md').write_text(
+    (wiki / 'index.md').write_text(
         '# Index\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
         encoding='utf-8',
     )
-    (vault / 'topic' / 'index.md').write_text(
+    (wiki / 'topic' / 'index.md').write_text(
         '# Topic\n\n- [Gamma](./gamma.md)\n',
         encoding='utf-8',
     )
-    (vault / 'alpha.md').write_text(
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -1155,7 +1155,7 @@ def test_check_images_and_assets(vault):
         '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-07)\n',
         encoding='utf-8',
     )
-    (vault / 'topic' / 'gamma.md').write_text(
+    (wiki / 'topic' / 'gamma.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Gamma\n'
@@ -1168,7 +1168,7 @@ def test_check_images_and_assets(vault):
         encoding='utf-8',
     )
 
-    rep = podarcis.check_cmd(vault)
+    rep = podarcis.check_cmd(wiki)
     assert rep['ok'] is False
     assert [(e['code'], e['page'], e['message']) for e in rep['errors']] == [
         ('broken_link', 'topic/gamma.md', 'Broken image ./assets/missing.png.'),
@@ -1184,7 +1184,7 @@ def test_check_images_and_assets(vault):
     assert ('orphan_asset', 'files/paper.pdf') not in warn_codes
 
     # Fix missing image and alt text -> ok is True, only the two orphan_asset warnings remain.
-    (vault / 'topic' / 'gamma.md').write_text(
+    (wiki / 'topic' / 'gamma.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Gamma\n'
@@ -1195,7 +1195,7 @@ def test_check_images_and_assets(vault):
         '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-07)\n',
         encoding='utf-8',
     )
-    rep2 = podarcis.check_cmd(vault)
+    rep2 = podarcis.check_cmd(wiki)
     assert rep2['ok'] is True
     assert [(w['code'], w['page']) for w in rep2['warnings'] if not w['code'].startswith('figure_')] == [
         ('orphan_asset', 'assets/unused_root.png'),
@@ -1203,11 +1203,11 @@ def test_check_images_and_assets(vault):
     ]
 
 
-def test_check_figure_captions_and_licenses(vault):
-    (vault / 'assets').mkdir()
+def test_check_figure_captions_and_licenses(wiki):
+    (wiki / 'assets').mkdir()
     for name in ('a.svg', 'b.svg', 'c.svg', 'd.svg'):
-        (vault / 'assets' / name).write_text('<svg/>', encoding='utf-8')
-    (vault / 'alpha.md').write_text(
+        (wiki / 'assets' / name).write_text('<svg/>', encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
         '---\ntype: concept\ntitle: Alpha\ndescription: Figure checks.\n---\n\n'
         'Alpha claim.[^s1]\n\n'
         '```mermaid\nflowchart LR\n  A --> B\n```\n\n'
@@ -1217,7 +1217,7 @@ def test_check_figure_captions_and_licenses(vault):
         '```python\nprint(1)\n```\n\n'
         '## Images\n\n'
         '![Original diagram](./assets/a.svg)\n\n'
-        '*Figure: Drawn for the vault (original).*[^s1]\n\n'
+        '*Figure: Drawn for the wiki (original).*[^s1]\n\n'
         '![Reused figure](./assets/b.svg)\n\n'
         '*Figure: Reused from a paper.*[^cc]\n\n'
         '![Unlicensed figure](./assets/c.svg)\n\n'
@@ -1227,8 +1227,8 @@ def test_check_figure_captions_and_licenses(vault):
         '[^cc]: [Paper](https://example.org/paper) (Fig. 3, CC BY 4.0, adapted)\n',
         encoding='utf-8',
     )
-    rep = podarcis.check_cmd(vault)
-    lines = (vault / 'alpha.md').read_text(encoding='utf-8').splitlines()
+    rep = podarcis.check_cmd(wiki)
+    lines = (wiki / 'alpha.md').read_text(encoding='utf-8').splitlines()
     got = sorted((w['code'], lines[w['line'] - 1]) for w in rep['warnings'] if w['code'].startswith('figure_'))
     assert got == [
         ('figure_missing_license', '![Bare figure](./assets/d.svg)'),
@@ -1238,10 +1238,10 @@ def test_check_figure_captions_and_licenses(vault):
     ]
 
 
-def test_check_wikipedia_style_prose_lists_and_headings(vault):
+def test_check_wikipedia_style_prose_lists_and_headings(wiki):
     # 1. Default max_sections=6 excludes ## See also; 7 body sections triggers too_many_sections.
     six_secs = '\n\n'.join(f'## Sec {i}\n\nBody text {i}.[^s1]' for i in range(1, 7))
-    (vault / 'alpha.md').write_text(
+    (wiki / 'alpha.md').write_text(
         '---\ntype: concept\ntitle: Alpha\ndescription: Six sections plus See also.\n---\n\n'
         'Lead paragraph.[^s1]\n\n'
         f'{six_secs}\n\n'
@@ -1256,7 +1256,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
         encoding='utf-8',
     )
     seven_secs = '\n\n'.join(f'## Sec {i}\n\nBody text {i}.[^s1]' for i in range(1, 8))
-    (vault / 'beta.md').write_text(
+    (wiki / 'beta.md').write_text(
         '---\ntype: concept\ntitle: Beta\ndescription: Seven sections.\n---\n\n'
         'Lead paragraph.[^s1]\n\n'
         f'{seven_secs}\n\n'
@@ -1265,7 +1265,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
     )
 
     # 2. list_without_intro, prose_list_item & uncited_list; an introduced protocol list is clean.
-    (vault / 'gamma.md').write_text(
+    (wiki / 'gamma.md').write_text(
         '---\ntype: concept\ntitle: Gamma\ndescription: Bullet-heavy concept.\n---\n\n'
         'Short lead.[Alpha](./alpha.md)\n\n'
         '## Details\n\n'
@@ -1281,7 +1281,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
         '- Short item, e.g. Alpha.\n',
         encoding='utf-8',
     )
-    (vault / 'delta.md').write_text(
+    (wiki / 'delta.md').write_text(
         '---\ntype: protocol\ntitle: Delta\ndescription: Protocol with steps.\n---\n\n'
         'Protocol lead.[Alpha](./alpha.md)\n\n'
         '## Procedure\n\n'
@@ -1297,7 +1297,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
     )
 
     # 3. skipped_heading_level & empty_section.
-    (vault / 'epsilon.md').write_text(
+    (wiki / 'epsilon.md').write_text(
         '---\ntype: concept\ntitle: Epsilon\ndescription: Heading issues.\n---\n\n'
         'Lead.[Alpha](./alpha.md)\n\n'
         '## Parent\n\n'
@@ -1310,13 +1310,13 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
         '## Trailing empty\n',
         encoding='utf-8',
     )
-    (vault / 'zeta.md').write_text(
+    (wiki / 'zeta.md').write_text(
         '---\ntype: concept\ntitle: Zeta\ndescription: Starts at H3.\n---\n\n'
         '### Bad start\n\n'
         'Content.[Alpha](./alpha.md)\n',
         encoding='utf-8',
     )
-    (vault / 'eta.md').write_text(
+    (wiki / 'eta.md').write_text(
         '---\ntype: concept\ntitle: Eta\ndescription: Parent with child subsection.\n---\n\n'
         'Lead.[Alpha](./alpha.md)\n\n'
         '## Parent\n\n'
@@ -1324,7 +1324,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
         'Has content here.\n',
         encoding='utf-8',
     )
-    (vault / 'index.md').write_text(
+    (wiki / 'index.md').write_text(
         '# Test Wiki\n\n'
         '- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Gamma](./gamma.md)\n'
         '- [Delta](./delta.md)\n- [Epsilon](./epsilon.md)\n- [Zeta](./zeta.md)\n'
@@ -1332,7 +1332,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
         encoding='utf-8',
     )
 
-    rep = podarcis.check_cmd(vault)
+    rep = podarcis.check_cmd(wiki)
     assert rep['ok'] is True
     by_page: dict[str, list[str]] = {}
     for w in rep['warnings']:
@@ -1351,9 +1351,9 @@ def test_check_wikipedia_style_prose_lists_and_headings(vault):
     assert by_page.get('eta.md', []) == []
 
 
-def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(vault):
-    (vault / 'sub').mkdir()
-    (vault / 'alpha.md').write_text(
+def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(wiki):
+    (wiki / 'sub').mkdir()
+    (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
@@ -1368,7 +1368,7 @@ def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(vault):
         '[^gone]: See [Gone](./sub/gone.md).\n',
         encoding='utf-8',
     )
-    report = podarcis.check_cmd(vault)
+    report = podarcis.check_cmd(wiki)
     codes = sorted((w['code'], w['message']) for w in report['warnings'] if w['page'] == 'alpha.md')
     assert [c for c, _ in codes] == ['local_file_missing', 'paper_missing_pdf']
     assert '[^doi]' in codes[1][1]
@@ -1435,21 +1435,21 @@ def test_mv_folder_into_section_and_generated_entry(tmp_path):
     assert podarcis.check_cmd(v)['ok']
 
 
-def test_mv_refuses_unsafe_moves(vault, tmp_path):
-    (vault / 'sub').mkdir()
+def test_mv_refuses_unsafe_moves(wiki, tmp_path):
+    (wiki / 'sub').mkdir()
     with pytest.raises(FileExistsError):
-        podarcis.mv_cmd(vault, 'alpha.md', 'beta.md')
+        podarcis.mv_cmd(wiki, 'alpha.md', 'beta.md')
     with pytest.raises(ValueError):
-        podarcis.mv_cmd(vault, 'index.md', 'sub/index.md')
+        podarcis.mv_cmd(wiki, 'index.md', 'sub/index.md')
     with pytest.raises(ValueError):
-        podarcis.mv_cmd(vault, 'sub', 'sub/inner')
+        podarcis.mv_cmd(wiki, 'sub', 'sub/inner')
     with pytest.raises(FileNotFoundError):
-        podarcis.mv_cmd(vault, 'missing.md', 'x.md')
+        podarcis.mv_cmd(wiki, 'missing.md', 'x.md')
     reg = tmp_path / 'reg.yaml'
-    reg.write_text(f'ro:\n  path: {vault}\n  read_only: true\n', encoding='utf-8')
+    reg.write_text(f'ro:\n  path: {wiki}\n  read_only: true\n', encoding='utf-8')
     proc = run_cli('mv', 'ro', 'alpha.md', 'gamma.md', '--registry', str(reg))
     assert proc.returncode == 1 and 'read-only' in proc.stderr
-    assert (vault / 'alpha.md').exists()
+    assert (wiki / 'alpha.md').exists()
 
 
 def test_check_long_paragraph_and_followup_citation(tmp_path):
@@ -1523,7 +1523,7 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
     assert 'prose_list_item' not in high_codes
     assert 'uncited_paragraph' in high_codes
 
-    # Per-vault podarcis.yaml can raise limits and ignore selected warnings without hiding errors.
+    # Per-wiki podarcis.yaml can raise limits and ignore selected warnings without hiding errors.
     (v / 'podarcis.yaml').write_text(
         'max_paragraph_words: 40\n'
         'max_list_item_words: 60\n'

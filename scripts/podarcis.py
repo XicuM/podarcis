@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyyaml>=6.0"]
 # ///
-"""Manage Podarcis OKF vaults: setup, list vaults, index wiki pages, and check."""
+"""Manage Podarcis OKF wikis: setup, list wikis, index wiki pages, and check."""
 
 import argparse
 import datetime
@@ -54,7 +54,13 @@ FIGURE_TERMS_RE = re.compile(r'\b(?:original|internal|public[ -]domain|CC0|CC[ -
 
 
 def default_registry() -> Path:
-    return Path(os.environ.get('PODARCIS_VAULTS', '~/.config/podarcis/vaults.yaml')).expanduser()
+    # TODO(0.4): drop the pre-0.3 PODARCIS_VAULTS / vaults.yaml fallback.
+    env = os.environ.get('PODARCIS_WIKIS') or os.environ.get('PODARCIS_VAULTS')
+    if env:
+        return Path(env).expanduser()
+    path = Path('~/.config/podarcis/wikis.yaml').expanduser()
+    legacy = path.with_name('vaults.yaml')
+    return legacy if not path.exists() and legacy.exists() else path
 
 
 def default_config() -> Path:
@@ -63,10 +69,10 @@ def default_config() -> Path:
 
 def load_config(
     config_path: Path,
-    vault: Path | None = None,
+    wiki: Path | None = None,
     warnings: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
-    """Load user defaults and optional per-vault podarcis.yaml overrides."""
+    """Load user defaults and optional per-wiki podarcis.yaml overrides."""
     cfg: dict[str, object] = {
         'max_lines': 300,
         'max_sections': 6,
@@ -80,8 +86,8 @@ def load_config(
         'openalex_api_key': None,
     }
     paths = [config_path]
-    if vault is not None:
-        paths.append(vault / 'podarcis.yaml')
+    if wiki is not None:
+        paths.append(wiki / 'podarcis.yaml')
     for path in paths:
         if not path.is_file():
             continue
@@ -91,7 +97,7 @@ def load_config(
         if not isinstance(raw, dict):
             raise ValueError(f'Config at {path} must be a YAML mapping.')
         if warnings is not None:
-            label = 'podarcis.yaml' if vault is not None and path == vault / 'podarcis.yaml' else str(path)
+            label = 'podarcis.yaml' if wiki is not None and path == wiki / 'podarcis.yaml' else str(path)
             for key in raw:
                 if key not in KNOWN_CONFIG_KEYS:
                     warnings.append({
@@ -125,7 +131,7 @@ def load_config(
                 cleaned.append(val)
             cfg['allowed_sources'] = cleaned
         if raw.get('openalex_api_key') is not None:
-            if vault is not None and path == vault / 'podarcis.yaml':
+            if wiki is not None and path == wiki / 'podarcis.yaml':
                 raise ValueError(
                     f'openalex_api_key must not be in {path} (it is committed to Git); '
                     f'move it to {config_path} or the OPENALEX_API_KEY environment variable.'
@@ -140,7 +146,7 @@ def load_config(
 
 
 def load_registry(registry_path: Path) -> dict[str, dict[str, object]]:
-    """Load vault registry YAML into {name: {'path': ..., 'description': ..., 'read_only': ...}}."""
+    """Load wiki registry YAML into {name: {'path': ..., 'description': ..., 'read_only': ...}}."""
     if not registry_path.is_file():
         return {}
     raw = yaml.safe_load(registry_path.read_text(encoding='utf-8'))
@@ -163,8 +169,8 @@ def load_registry(registry_path: Path) -> dict[str, dict[str, object]]:
     return entries
 
 
-def resolve_vault(target: str | None, registry_path: Path) -> Path:
-    """Resolve a registered vault name, path, or auto-detect from cwd / single-vault registry."""
+def resolve_wiki(target: str | None, registry_path: Path) -> Path:
+    """Resolve a registered wiki name, path, or auto-detect from cwd / single-wiki registry."""
     entries = load_registry(registry_path)
     if target is not None:
         if target in entries:
@@ -181,33 +187,33 @@ def resolve_vault(target: str | None, registry_path: Path) -> Path:
     if len(entries) == 1:
         only = next(iter(entries.values()))
         return Path(only['path']).expanduser().resolve()
-    raise ValueError('Specify a vault name or path (or run inside a vault).')
+    raise ValueError('Specify a wiki name or path (or run inside a wiki).')
 
 
-def _resolve_vault_and_paths(
-    vault_arg: str | None,
+def _resolve_wiki_and_paths(
+    wiki_arg: str | None,
     path_args: list[str],
     registry_path: Path,
 ) -> tuple[Path, list[str]]:
-    """Resolve vault and optional relative filter paths, supporting omitted [vault] inside a vault."""
-    if vault_arg is None:
-        return resolve_vault(None, registry_path), path_args
+    """Resolve wiki and optional relative filter paths, supporting omitted [wiki] inside a wiki."""
+    if wiki_arg is None:
+        return resolve_wiki(None, registry_path), path_args
     entries = load_registry(registry_path)
-    if vault_arg in entries or Path(vault_arg).expanduser().is_absolute():
-        return resolve_vault(vault_arg, registry_path), path_args
+    if wiki_arg in entries or Path(wiki_arg).expanduser().is_absolute():
+        return resolve_wiki(wiki_arg, registry_path), path_args
     try:
-        auto_vault = resolve_vault(None, registry_path)
+        auto_wiki = resolve_wiki(None, registry_path)
     except ValueError:
-        auto_vault = None
+        auto_wiki = None
     if (
-        auto_vault is not None
-        and vault_arg not in {'.', '..'}
-        and (auto_vault / vault_arg).exists()
-        and Path(vault_arg).resolve() != auto_vault
-        and not (Path(vault_arg) / 'podarcis.yaml').is_file()
+        auto_wiki is not None
+        and wiki_arg not in {'.', '..'}
+        and (auto_wiki / wiki_arg).exists()
+        and Path(wiki_arg).resolve() != auto_wiki
+        and not (Path(wiki_arg) / 'podarcis.yaml').is_file()
     ):
-        return auto_vault, [vault_arg, *path_args]
-    return resolve_vault(vault_arg, registry_path), path_args
+        return auto_wiki, [wiki_arg, *path_args]
+    return resolve_wiki(wiki_arg, registry_path), path_args
 
 
 def read_front_matter(path: Path) -> tuple[dict | None, bool, int]:
@@ -292,8 +298,8 @@ def extract_headings(body_lines: list[tuple[int, str]]) -> set[str]:
     return slugs
 
 
-def vaults_cmd(registry_path: Path) -> list[dict[str, object]]:
-    """List registered vaults and their local existence."""
+def wikis_cmd(registry_path: Path) -> list[dict[str, object]]:
+    """List registered wikis and their local existence."""
     entries = load_registry(registry_path)
     result = []
     for name, info in entries.items():
@@ -316,71 +322,71 @@ def setup_cmd(
     read_only: bool = False,
     remote_url: str | None = None,
 ) -> dict[str, object]:
-    """Create, clone, or register a Podarcis vault and update vaults.yaml."""
+    """Create, clone, or register a Podarcis wiki and update wikis.yaml."""
     if shutil.which('git') is None:
         raise RuntimeError('git is not installed; ask the user to install it (https://git-scm.com/downloads), then re-run setup.')
-    vault_path = path.expanduser().resolve()
-    existing = vault_path.exists() and any(vault_path.iterdir())
+    wiki_path = path.expanduser().resolve()
+    existing = wiki_path.exists() and any(wiki_path.iterdir())
     if read_only and not existing and not remote_url:
-        raise ValueError('A new read-only vault needs --remote <url> to clone; it could never get content otherwise.')
+        raise ValueError('A new read-only wiki needs --remote <url> to clone; it could never get content otherwise.')
     add_origin = False
     if remote_url and existing:
         # An existing folder keeps its files: attach the remote instead of cloning.
         git_dir = lambda *a: subprocess.run(
-            ['git', '-C', str(vault_path), *a], capture_output=True, text=True, check=False
+            ['git', '-C', str(wiki_path), *a], capture_output=True, text=True, check=False
         ).stdout.strip()
         top = git_dir('rev-parse', '--show-toplevel')
-        if top and Path(top).resolve() != vault_path:
-            raise ValueError(f'{vault_path} is inside the Git repo {top}; set that repo\'s remote with git remote.')
+        if top and Path(top).resolve() != wiki_path:
+            raise ValueError(f'{wiki_path} is inside the Git repo {top}; set that repo\'s remote with git remote.')
         origin = git_dir('remote', 'get-url', 'origin') if top else ''
         if origin and origin != remote_url:
-            raise ValueError(f'{vault_path} already has origin {origin}; change it with git remote set-url.')
+            raise ValueError(f'{wiki_path} already has origin {origin}; change it with git remote set-url.')
         if not top and read_only:
-            raise ValueError(f'{vault_path} is not a Git repo; a read-only vault cannot get a remote.')
+            raise ValueError(f'{wiki_path} is not a Git repo; a read-only wiki cannot get a remote.')
         add_origin = not origin
     slug = (
         name
-        or re.sub(r'[^a-z0-9]+', '-', vault_path.name.lower()).strip('-')
-        or 'vault'
+        or re.sub(r'[^a-z0-9]+', '-', wiki_path.name.lower()).strip('-')
+        or 'wiki'
     )
     entries = load_registry(registry_path)
-    if slug in entries and Path(entries[slug]['path']).expanduser().resolve() != vault_path:
+    if slug in entries and Path(entries[slug]['path']).expanduser().resolve() != wiki_path:
         raise ValueError(
-            f'Vault name {slug!r} is already registered to {entries[slug]["path"]}; pass --name to choose another.'
+            f'Wiki name {slug!r} is already registered to {entries[slug]["path"]}; pass --name to choose another.'
         )
     existing_desc = entries.get(slug, {}).get('description', '')
-    desc = description if description is not None else (existing_desc or f'{vault_path.name} wiki')
+    desc = description if description is not None else (existing_desc or f'{wiki_path.name} wiki')
 
     if remote_url and not existing:
-        vault_path.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(['git', 'clone', remote_url, str(vault_path)], check=True)
+        wiki_path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(['git', 'clone', remote_url, str(wiki_path)], check=True)
         mode = 'cloned'
     elif existing:
         mode = 'registered'
     else:
-        vault_path.mkdir(parents=True, exist_ok=True)
+        wiki_path.mkdir(parents=True, exist_ok=True)
         mode = 'created'
-    # Scaffold new vaults, including a clone of an empty remote (only .git inside).
-    if mode != 'registered' and all(p.name == '.git' for p in vault_path.iterdir()):
-        (vault_path / 'index.md').write_text(
-            f'# {vault_path.name}\n', encoding='utf-8'
+    # Scaffold new wikis, including a clone of an empty remote (only .git inside).
+    if mode != 'registered' and all(p.name == '.git' for p in wiki_path.iterdir()):
+        (wiki_path / 'index.md').write_text(
+            f'# {wiki_path.name}\n', encoding='utf-8'
         )
-        (vault_path / '.gitignore').write_text('files/\n', encoding='utf-8')
+        (wiki_path / '.gitignore').write_text('files/\n', encoding='utf-8')
 
-    # Every writable vault is versioned so agent edits can be reviewed and undone.
-    # A vault nested inside an existing repo is already versioned: never nest a repo.
-    git_initialized = not read_only and _git_info(vault_path) is None
+    # Every writable wiki is versioned so agent edits can be reviewed and undone.
+    # A wiki nested inside an existing repo is already versioned: never nest a repo.
+    git_initialized = not read_only and _git_info(wiki_path) is None
     if git_initialized:
-        subprocess.run(['git', 'init', '-q', str(vault_path)], check=True)
+        subprocess.run(['git', 'init', '-q', str(wiki_path)], check=True)
     if add_origin:
-        subprocess.run(['git', '-C', str(vault_path), 'remote', 'add', 'origin', remote_url], check=True)
-    git = _git_info(vault_path)
+        subprocess.run(['git', '-C', str(wiki_path), 'remote', 'add', 'origin', remote_url], check=True)
+    git = _git_info(wiki_path)
 
     home = Path.home().resolve()
     stored_path = (
-        '~/' + vault_path.relative_to(home).as_posix()
-        if vault_path.is_relative_to(home)
-        else str(vault_path)
+        '~/' + wiki_path.relative_to(home).as_posix()
+        if wiki_path.is_relative_to(home)
+        else str(wiki_path)
     )
     entries[slug] = {'path': stored_path, 'description': desc, 'read_only': read_only}
     serialized = {
@@ -398,7 +404,7 @@ def setup_cmd(
     )
     return {
         'name': slug,
-        'path': str(vault_path),
+        'path': str(wiki_path),
         'description': desc,
         'read_only': read_only,
         'mode': mode,
@@ -408,16 +414,16 @@ def setup_cmd(
     }
 
 
-def index_cmd(vault: Path, subpath: str | None = None) -> list[dict[str, str]]:
-    """Index concept pages in the vault's wiki, optionally filtered to a relative subpath."""
-    if not vault.is_dir():
-        raise FileNotFoundError(f'Vault directory not found: {vault}.')
+def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
+    """Index concept pages in the wiki, optionally filtered to a relative subpath."""
+    if not wiki.is_dir():
+        raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
     norm = subpath.strip().lstrip('./').rstrip('/') if subpath else ''
     items: list[dict[str, str]] = []
-    for path in iter_markdown_files(vault):
+    for path in iter_markdown_files(wiki):
         if path.name in RESERVED:
             continue
-        rel = path.relative_to(vault).as_posix()
+        rel = path.relative_to(wiki).as_posix()
         if norm and rel != norm and not rel.startswith(norm + '/'):
             continue
         meta, has_fm, body_start = read_front_matter(path)
@@ -440,29 +446,29 @@ def index_cmd(vault: Path, subpath: str | None = None) -> list[dict[str, str]]:
     return items
 
 
-def mv_cmd(vault: Path, src: str, dst: str, section: str | None = None) -> dict[str, object]:
-    """Move a page or folder, rewrite relative links vault-wide, and move its index.md entry.
+def mv_cmd(wiki: Path, src: str, dst: str, section: str | None = None) -> dict[str, object]:
+    """Move a page or folder, rewrite relative links wiki-wide, and move its index.md entry.
 
-    Relative src/dst are vault-relative. Only the moved entry's index line is touched: it keeps
+    Relative src/dst are wiki-relative. Only the moved entry's index line is touched: it keeps
     its curated text, leaves the old folder's index.md, and lands in the new folder's index.md
     (under `## <section>` when given, else at the end). Missing index.md files are created.
     """
-    vault = vault.resolve()
-    src_p = (vault / src).resolve()
-    dst_p = (vault / dst).resolve()
-    if src_p == vault or not src_p.is_relative_to(vault) or not src_p.exists():
-        raise FileNotFoundError(f'No page or folder {src} in vault {vault}.')
+    wiki = wiki.resolve()
+    src_p = (wiki / src).resolve()
+    dst_p = (wiki / dst).resolve()
+    if src_p == wiki or not src_p.is_relative_to(wiki) or not src_p.exists():
+        raise FileNotFoundError(f'No page or folder {src} in wiki {wiki}.')
     if src_p.is_file() and (src_p.suffix != '.md' or src_p.name in RESERVED):
         raise ValueError('mv moves concept pages (.md) or folders; to move an index.md, move its folder.')
     if dst_p.is_dir() or dst.endswith('/'):
         dst_p = dst_p / src_p.name
-    if not dst_p.is_relative_to(vault) or dst_p.is_relative_to(src_p):
-        raise ValueError(f'Destination {dst} must be inside the vault and outside {src}.')
+    if not dst_p.is_relative_to(wiki) or dst_p.is_relative_to(src_p):
+        raise ValueError(f'Destination {dst} must be inside the wiki and outside {src}.')
     if dst_p.exists():
-        raise FileExistsError(f'Destination already exists: {dst_p.relative_to(vault).as_posix()}.')
+        raise FileExistsError(f'Destination already exists: {dst_p.relative_to(wiki).as_posix()}.')
     if src_p.is_file() and dst_p.suffix != '.md':
         raise ValueError('A moved page must keep the .md extension.')
-    rel = lambda p: p.relative_to(vault).as_posix()
+    rel = lambda p: p.relative_to(wiki).as_posix()
 
     def new_path(p: Path) -> Path:
         return dst_p / p.relative_to(src_p) if p.is_relative_to(src_p) else p
@@ -523,7 +529,7 @@ def mv_cmd(vault: Path, src: str, dst: str, section: str | None = None) -> dict[
 
     # 2. Rewrite links in every page (links into the moved tree, and links out of it).
     links: dict[str, int] = {}
-    for f in iter_markdown_files(vault):
+    for f in iter_markdown_files(wiki):
         lines = f.read_text(encoding='utf-8').splitlines(keepends=True)
         old_dir, new_dir = f.parent, new_path(f).parent
         total = 0
@@ -572,7 +578,7 @@ def mv_cmd(vault: Path, src: str, dst: str, section: str | None = None) -> dict[
             title = d.name.replace('_', ' ').capitalize()
             idx.write_text(f'# {title}\n', encoding='utf-8')
             created.append(rel(idx))
-            if d != vault:
+            if d != wiki:
                 insert(ensure_index(d.parent), f'- [{title}](./{d.name}/index.md)\n', None)
         return idx
 
@@ -584,45 +590,45 @@ def mv_cmd(vault: Path, src: str, dst: str, section: str | None = None) -> dict[
         index_info['created'] = created
 
     result: dict[str, object] = {'moved': f'{rel(src_p)} -> {rel(dst_p)}', 'links_rewritten': links, 'index': index_info}
-    if old_parent != vault and old_parent.is_dir() and not any(
+    if old_parent != wiki and old_parent.is_dir() and not any(
         p.name != 'index.md' for p in old_parent.iterdir() if p.suffix == '.md' or p.is_dir()
     ):
         result['emptied_folder'] = rel(old_parent)
     return result
 
 
-def _git_info(vault: Path) -> dict[str, object] | None:
-    """Return compact git state for a vault, or None if it is not inside a git work tree."""
+def _git_info(wiki: Path) -> dict[str, object] | None:
+    """Return compact git state for a wiki, or None if it is not inside a git work tree."""
     try:
         top = subprocess.run(
-            ['git', '-C', str(vault), 'rev-parse', '--show-toplevel'],
+            ['git', '-C', str(wiki), 'rev-parse', '--show-toplevel'],
             capture_output=True, text=True, check=False,
         )
         if top.returncode != 0:
             return None
         head = subprocess.run(
-            ['git', '-C', str(vault), 'rev-parse', '--abbrev-ref', 'HEAD'],
+            ['git', '-C', str(wiki), 'rev-parse', '--abbrev-ref', 'HEAD'],
             capture_output=True, text=True, check=False,
         )
         if head.returncode == 0:
             branch = head.stdout.strip()
         else:
             sym = subprocess.run(
-                ['git', '-C', str(vault), 'symbolic-ref', '--short', 'HEAD'],
+                ['git', '-C', str(wiki), 'symbolic-ref', '--short', 'HEAD'],
                 capture_output=True, text=True, check=True,
             )
             branch = sym.stdout.strip()
         porcelain = subprocess.run(
-            ['git', '-C', str(vault), 'status', '--porcelain'],
+            ['git', '-C', str(wiki), 'status', '--porcelain'],
             capture_output=True, text=True, check=True,
         ).stdout.splitlines()
         remotes = subprocess.run(
-            ['git', '-C', str(vault), 'remote'],
+            ['git', '-C', str(wiki), 'remote'],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
         # The remote branch exists only after a first push (or a non-empty clone).
         upstream = subprocess.run(
-            ['git', '-C', str(vault), 'rev-parse', '--verify', '-q', '@{u}'],
+            ['git', '-C', str(wiki), 'rev-parse', '--verify', '-q', '@{u}'],
             capture_output=True, text=True, check=False,
         ).returncode == 0
     except (subprocess.CalledProcessError, OSError):
@@ -651,22 +657,22 @@ def _summarize_report(report: dict[str, object]) -> dict[str, object]:
     }
 
 
-def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str, object]:
-    """Return vault orientation: registration, git state, search policy, and health summary."""
-    if not vault.is_dir():
-        raise FileNotFoundError(f'Vault directory not found: {vault}.')
+def status_cmd(wiki: Path, registry_path: Path, config_path: Path) -> dict[str, object]:
+    """Return wiki orientation: registration, git state, search policy, and health summary."""
+    if not wiki.is_dir():
+        raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
     entries = load_registry(registry_path)
     reg_name: str | None = None
     read_only = False
     for name, info in entries.items():
-        if Path(info['path']).expanduser().resolve() == vault:
+        if Path(info['path']).expanduser().resolve() == wiki:
             reg_name = name
             read_only = bool(info['read_only'])
             break
     config_warnings: list[dict[str, object]] = []
-    cfg = load_config(config_path, vault, warnings=config_warnings)
+    cfg = load_config(config_path, wiki, warnings=config_warnings)
     report = check_cmd(
-        vault,
+        wiki,
         int(cfg['max_lines']),
         int(cfg['max_sections']),
         cfg['allowed_sources'],
@@ -681,10 +687,10 @@ def status_cmd(vault: Path, registry_path: Path, config_path: Path) -> dict[str,
         report['warnings'] = config_warnings + report['warnings']
     return {
         'name': reg_name,
-        'path': str(vault),
+        'path': str(wiki),
         'read_only': read_only,
         'git_installed': shutil.which('git') is not None,
-        'git': _git_info(vault),
+        'git': _git_info(wiki),
         'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources']},
         'health': _summarize_report(report),
     }
@@ -732,7 +738,7 @@ def _source_matches(url: str, pattern: str) -> bool:
 
 
 def check_cmd(
-    vault: Path,
+    wiki: Path,
     max_lines: int = 300,
     max_sections: int = 6,
     allowed_sources: list[str] | None = None,
@@ -745,24 +751,24 @@ def check_cmd(
     error_on_warnings: list[str] | None = None,
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
-    if not vault.is_dir():
-        raise FileNotFoundError(f'Vault directory not found: {vault}.')
+    if not wiki.is_dir():
+        raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
     sources = [s.strip() for s in (allowed_sources or []) if s.strip()]
-    all_md = [p for p in iter_markdown_files(vault) if p.name not in {'AGENTS.md', 'README.md'}]
+    all_md = [p for p in iter_markdown_files(wiki) if p.name not in {'AGENTS.md', 'README.md'}]
     errors: list[dict[str, object]] = []
     warnings: list[dict[str, object]] = []
     abstract_only: list[dict[str, str]] = []
 
-    required_index_dirs: set[Path] = {vault}
+    required_index_dirs: set[Path] = {wiki}
     for p in all_md:
         cur = p.parent
-        while cur != vault and cur.is_relative_to(vault):
+        while cur != wiki and cur.is_relative_to(wiki):
             required_index_dirs.add(cur)
             cur = cur.parent
-    for d in sorted(required_index_dirs, key=lambda p: p.relative_to(vault).as_posix()):
+    for d in sorted(required_index_dirs, key=lambda p: p.relative_to(wiki).as_posix()):
         if not (d / 'index.md').is_file():
-            idx_rel = (d / 'index.md').relative_to(vault).as_posix()
-            msg = 'Missing wiki index.md.' if d == vault else f'Missing subfolder index.md for {d.relative_to(vault).as_posix()}/.'
+            idx_rel = (d / 'index.md').relative_to(wiki).as_posix()
+            msg = 'Missing wiki index.md.' if d == wiki else f'Missing subfolder index.md for {d.relative_to(wiki).as_posix()}/.'
             warnings.append({'code': 'missing_index', 'page': idx_rel, 'message': msg})
 
     # Precompute headings and body lines for all markdown files so anchor checks are O(1).
@@ -780,18 +786,18 @@ def check_cmd(
 
     concept_paths = [p for p in all_md if p.name not in RESERVED]
     dir_counts: Counter[Path] = Counter(p.parent for p in concept_paths)
-    for d in sorted(dir_counts, key=lambda p: p.relative_to(vault).as_posix()):
+    for d in sorted(dir_counts, key=lambda p: p.relative_to(wiki).as_posix()):
         count = dir_counts[d]
         if count > max_pages_per_dir:
-            idx_rel = (d / 'index.md').relative_to(vault).as_posix()
-            label = 'root folder' if d == vault else f'folder {d.relative_to(vault).as_posix()}/'
+            idx_rel = (d / 'index.md').relative_to(wiki).as_posix()
+            label = 'root folder' if d == wiki else f'folder {d.relative_to(wiki).as_posix()}/'
             warnings.append({
                 'code': 'folder_too_crowded',
                 'page': idx_rel,
                 'message': f'{count} concept pages in {label} exceeds {max_pages_per_dir}; group related pages into subfolders with their own index.md.',
             })
 
-    sub_index_paths = [p for p in all_md if p.name == 'index.md' and p.parent != vault]
+    sub_index_paths = [p for p in all_md if p.name == 'index.md' and p.parent != wiki]
     incoming: dict[Path, set[Path]] = {p: set() for p in (*concept_paths, *sub_index_paths)}
     outgoing: dict[Path, set[Path]] = {p: set() for p in concept_paths}
     referenced_assets: set[Path] = set()
@@ -799,7 +805,7 @@ def check_cmd(
     today = datetime.date.today()
 
     for path in all_md:
-        rel = path.relative_to(vault).as_posix()
+        rel = path.relative_to(wiki).as_posix()
         meta, has_fm, body_start, lines, body_numbered, headings = parsed[path]
         is_reserved = path.name in RESERVED
 
@@ -883,7 +889,7 @@ def check_cmd(
                     'code': 'uncited_paragraph',
                     'page': rel,
                     'line': para_ln,
-                    'message': 'Substantial prose paragraph lacks a [^id] footnote or relative vault link.',
+                    'message': 'Substantial prose paragraph lacks a [^id] footnote or relative wiki link.',
                 })
             prev_para_cited = has_ref
             para_buf.clear()
@@ -898,7 +904,7 @@ def check_cmd(
                             'code': 'uncited_list',
                             'page': rel,
                             'line': list_ln,
-                            'message': 'Substantial list block lacks a [^id] footnote or relative vault link.',
+                            'message': 'Substantial list block lacks a [^id] footnote or relative wiki link.',
                         })
                 list_buf.clear()
                 list_items = 0
@@ -1058,7 +1064,7 @@ def check_cmd(
                 file_part, _, frag = target.partition('#')
                 resolved = (path.parent / file_part).resolve()
                 if not resolved.exists():
-                    if resolved.is_relative_to((vault / 'files').resolve()):
+                    if resolved.is_relative_to((wiki / 'files').resolve()):
                         warnings.append({'code': 'local_file_missing', 'page': rel, 'line': ln, 'message': f'Local file {raw_target} is not present (files/ is untracked).'})
                     else:
                         errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
@@ -1127,23 +1133,23 @@ def check_cmd(
     if len(concept_paths) >= 3:
         for p in concept_paths:
             if not incoming[p]:
-                warnings.append({'code': 'orphan_page', 'page': p.relative_to(vault).as_posix(), 'message': 'No incoming links from other pages or index.md.'})
+                warnings.append({'code': 'orphan_page', 'page': p.relative_to(wiki).as_posix(), 'message': 'No incoming links from other pages or index.md.'})
     for p in sub_index_paths:
         if not any(not src.is_relative_to(p.parent) for src in incoming[p]):
             warnings.append({
                 'code': 'orphan_page',
-                'page': p.relative_to(vault).as_posix(),
+                'page': p.relative_to(wiki).as_posix(),
                 'message': 'Subfolder index.md has no incoming links from outside its folder.',
             })
     if len(concept_paths) >= 10:
         for p in concept_paths:
             if not outgoing[p]:
-                warnings.append({'code': 'dead_end_page', 'page': p.relative_to(vault).as_posix(), 'message': 'No outgoing links to other wiki pages.'})
+                warnings.append({'code': 'dead_end_page', 'page': p.relative_to(wiki).as_posix(), 'message': 'No outgoing links to other wiki pages.'})
 
-    for asset_dir in sorted(vault.rglob('assets')):
+    for asset_dir in sorted(wiki.rglob('assets')):
         if not asset_dir.is_dir():
             continue
-        rel_parts = asset_dir.relative_to(vault).parts
+        rel_parts = asset_dir.relative_to(wiki).parts
         if any(part.startswith('.') for part in rel_parts) or rel_parts[0] == 'files':
             continue
         for asset in sorted(asset_dir.rglob('*')):
@@ -1152,7 +1158,7 @@ def check_cmd(
             if asset.resolve() not in referenced_assets:
                 warnings.append({
                     'code': 'orphan_asset',
-                    'page': asset.relative_to(vault).as_posix(),
+                    'page': asset.relative_to(wiki).as_posix(),
                     'message': 'Asset in assets/ is not referenced by any wiki page.',
                 })
 
@@ -1186,15 +1192,15 @@ def check_cmd(
     }
 
 
-def _filter_report(report: dict[str, object], vault: Path, paths: list[str]) -> dict[str, object]:
-    """Filter report errors and warnings to the given vault-relative paths or directories."""
+def _filter_report(report: dict[str, object], wiki: Path, paths: list[str]) -> dict[str, object]:
+    """Filter report errors and warnings to the given wiki-relative paths or directories."""
     if not paths:
         return report
     norms: list[str] = []
     for raw in paths:
         p = Path(raw)
-        if p.is_absolute() and p.resolve().is_relative_to(vault):
-            rel = p.resolve().relative_to(vault).as_posix()
+        if p.is_absolute() and p.resolve().is_relative_to(wiki):
+            rel = p.resolve().relative_to(wiki).as_posix()
         else:
             rel = raw.strip().lstrip('./').rstrip('/')
         if rel and rel != '.':
@@ -1239,37 +1245,37 @@ def main() -> None:
     parser.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
     commands = parser.add_subparsers(dest='command', required=True)
 
-    p_vaults = commands.add_parser('vaults', help='List registered vaults')
-    p_vaults.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
-    p_vaults.add_argument('--json', action='store_true', help='Emit JSON output')
+    p_wikis = commands.add_parser('wikis', help='List registered wikis')
+    p_wikis.add_argument('--registry', type=Path, default=None, help='Wikis registry YAML path')
+    p_wikis.add_argument('--json', action='store_true', help='Emit JSON output')
 
-    p_setup = commands.add_parser('setup', help='Create, clone, or register a vault in one step')
-    p_setup.add_argument('path', type=Path, help='Local directory for the vault')
-    p_setup.add_argument('--name', default=None, help='Short vault slug (defaults to slugified folder name)')
-    p_setup.add_argument('--description', default=None, help='One-line vault description')
-    p_setup.add_argument('--remote', dest='remote_url', default=None, help='Git URL of the vault remote: cloned into a new or empty path, added as origin to an existing one')
-    p_setup.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
+    p_setup = commands.add_parser('setup', help='Create, clone, or register a wiki in one step')
+    p_setup.add_argument('path', type=Path, help='Local directory for the wiki')
+    p_setup.add_argument('--name', default=None, help='Short wiki slug (defaults to slugified folder name)')
+    p_setup.add_argument('--description', default=None, help='One-line wiki description')
+    p_setup.add_argument('--remote', dest='remote_url', default=None, help='Git URL of the wiki remote: cloned into a new or empty path, added as origin to an existing one')
+    p_setup.add_argument('--registry', type=Path, default=None, help='Wikis registry YAML path')
     p_setup.add_argument(
         '--read-only',
         action='store_true',
-        help='Register the vault as read-only (agent may pull and read, but not edit or push)',
+        help='Register the wiki as read-only (agent may pull and read, but not edit or push)',
     )
     p_setup.add_argument('--json', action='store_true', help='Emit JSON output')
 
-    p_status = commands.add_parser('status', help='Show vault path, git state, active policy, and health')
-    p_status.add_argument('vault', nargs='?', default=None, help='Registered vault name or path (optional inside a vault)')
+    p_status = commands.add_parser('status', help='Show wiki path, git state, active policy, and health')
+    p_status.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_status.add_argument('--registry', type=Path, default=None)
     p_status.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_status.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_index = commands.add_parser('index', help='List wiki concept pages')
-    p_index.add_argument('vault', nargs='?', default=None, help='Registered vault name or path (optional inside a vault)')
+    p_index.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_index.add_argument('path', nargs='?', default=None, help='Optional relative subfolder or page filter')
     p_index.add_argument('--registry', type=Path, default=None)
     p_index.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_check = commands.add_parser('check', help='Validate OKF format, links, anchors, and footnotes')
-    p_check.add_argument('vault', nargs='?', default=None, help='Registered vault name or path (optional inside a vault)')
+    p_check.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_check.add_argument('paths', nargs='*', help='Optional relative files or folders to filter output')
     p_check.add_argument('--registry', type=Path, default=None)
     p_check.add_argument('--config', type=Path, default=None, help='User config YAML path')
@@ -1284,20 +1290,20 @@ def main() -> None:
     p_check.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_mv = commands.add_parser('mv', help='Move a page or folder, rewriting links and index.md entries')
-    p_mv.add_argument('args', nargs='+', metavar='[vault] src dst', help='Vault-relative (or absolute) source and destination')
+    p_mv.add_argument('args', nargs='+', metavar='[wiki] src dst', help='Wiki-relative (or absolute) source and destination')
     p_mv.add_argument('--section', default=None, help='Heading in the destination index.md to file the entry under (created if missing)')
     p_mv.add_argument('--registry', type=Path, default=None)
     p_mv.add_argument('--json', action='store_true', help='Emit JSON output')
 
     args = parser.parse_args()
     try:
-        if args.command == 'vaults':
+        if args.command == 'wikis':
             reg = args.registry.expanduser() if args.registry else default_registry()
-            entries = vaults_cmd(reg)
+            entries = wikis_cmd(reg)
             if args.json:
                 print(json.dumps(entries, ensure_ascii=False, indent=2))
             elif not entries:
-                print('(no vaults registered)')
+                print('(no wikis registered)')
             else:
                 for v in entries:
                     ro = '  [read-only]' if v['read_only'] else ''
@@ -1324,14 +1330,14 @@ def main() -> None:
         elif args.command == 'status':
             reg = args.registry.expanduser() if args.registry else default_registry()
             cfg_path = args.config.expanduser() if args.config else default_config()
-            vault_path = resolve_vault(args.vault, reg)
-            st = status_cmd(vault_path, reg, cfg_path)
+            wiki_path = resolve_wiki(args.wiki, reg)
+            st = status_cmd(wiki_path, reg, cfg_path)
             if args.json:
                 print(json.dumps(st, ensure_ascii=False, indent=2))
             else:
                 label = st['name'] or Path(str(st['path'])).name
                 ro = ' [read-only]' if st['read_only'] else ''
-                print(f'vault: {label}{ro} ({st["path"]})')
+                print(f'wiki: {label}{ro} ({st["path"]})')
                 g = st['git']
                 if g is None:
                     print('git: none' if st['git_installed'] else 'git: not installed')
@@ -1351,9 +1357,9 @@ def main() -> None:
         elif args.command == 'index':
             reg = args.registry.expanduser() if args.registry else default_registry()
             subpaths = [args.path] if args.path else []
-            vault_path, resolved_paths = _resolve_vault_and_paths(args.vault, subpaths, reg)
+            wiki_path, resolved_paths = _resolve_wiki_and_paths(args.wiki, subpaths, reg)
             subpath = resolved_paths[0] if resolved_paths else None
-            items = index_cmd(vault_path, subpath=subpath)
+            items = index_cmd(wiki_path, subpath=subpath)
             if args.json:
                 print(json.dumps(items, ensure_ascii=False, indent=2))
             else:
@@ -1361,15 +1367,15 @@ def main() -> None:
                     print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
         elif args.command == 'mv':
             if len(args.args) not in (2, 3):
-                parser.error('mv takes [vault] src dst')
+                parser.error('mv takes [wiki] src dst')
             reg = args.registry.expanduser() if args.registry else default_registry()
-            vault_path = resolve_vault(args.args[0] if len(args.args) == 3 else None, reg)
+            wiki_path = resolve_wiki(args.args[0] if len(args.args) == 3 else None, reg)
             if any(
-                info['read_only'] and Path(str(info['path'])).expanduser().resolve() == vault_path
+                info['read_only'] and Path(str(info['path'])).expanduser().resolve() == wiki_path
                 for info in load_registry(reg).values()
             ):
-                raise PermissionError(f'Vault {vault_path} is read-only.')
-            result = mv_cmd(vault_path, args.args[-2], args.args[-1], section=args.section)
+                raise PermissionError(f'Wiki {wiki_path} is read-only.')
+            result = mv_cmd(wiki_path, args.args[-2], args.args[-1], section=args.section)
             if args.json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
@@ -1388,17 +1394,17 @@ def main() -> None:
                     print(f'note: {result["emptied_folder"]}/ has no pages left; flatten or delete it')
         elif args.command == 'check':
             reg = args.registry.expanduser() if args.registry else default_registry()
-            vault_path, filter_paths = _resolve_vault_and_paths(args.vault, args.paths, reg)
+            wiki_path, filter_paths = _resolve_wiki_and_paths(args.wiki, args.paths, reg)
             cfg_path = args.config.expanduser() if args.config else default_config()
             config_warnings: list[dict[str, object]] = []
-            cfg = load_config(cfg_path, vault_path, warnings=config_warnings)
+            cfg = load_config(cfg_path, wiki_path, warnings=config_warnings)
             max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])
             max_sections = args.max_sections if args.max_sections is not None else int(cfg['max_sections'])
             max_pages_per_dir = args.max_pages_per_dir if args.max_pages_per_dir is not None else int(cfg['max_pages_per_dir'])
             max_paragraph_words = args.max_paragraph_words if args.max_paragraph_words is not None else int(cfg['max_paragraph_words'])
             max_list_item_words = args.max_list_item_words if args.max_list_item_words is not None else int(cfg['max_list_item_words'])
             report = check_cmd(
-                vault_path,
+                wiki_path,
                 max_lines,
                 max_sections,
                 cfg['allowed_sources'],
@@ -1412,7 +1418,7 @@ def main() -> None:
             )
             if config_warnings:
                 report['warnings'] = config_warnings + report['warnings']
-            report = _filter_report(report, vault_path, filter_paths)
+            report = _filter_report(report, wiki_path, filter_paths)
             if args.json:
                 if args.summary:
                     print(json.dumps(_summarize_report(report), ensure_ascii=False, indent=2))

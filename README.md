@@ -16,24 +16,24 @@
 
 </div>
 
-Podarcis is an AI agent skill for building and maintaining **[Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)** Markdown wikis across personal and team vaults. Give your agent a paper, slide deck, or internal doc, and it reads the source once, synthesizes it into single-concept pages with honest citations, and verifies the whole wiki automatically.
+Podarcis is an AI agent skill for building and maintaining **[Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)** Markdown wikis across personal and team wikis. Give your agent a paper, slide deck, or internal doc, and it reads the source once, synthesizes it into single-concept pages with honest citations, and verifies the whole wiki automatically.
 
 ## Why Podarcis?
 
 - **Zero repo bloat:** Papers, slide decks, and internal docs are read ephemerally and discarded after synthesis—only clean Markdown is committed to Git.
 - **Honest, verifiable citations:** Every claim links to a canonical URL or DOI footnote tagged with `(p. 4, full-text)`, `(abstract-only)`, or `(accessed YYYY-MM-DD)` so you always know what was actually read.
 - **Wikipedia-style coherence:** Single-concept pages, focused summaries, and strict separation between cited facts and inferences prevent wiki rot as your knowledge base grows.
-- **Plain Git + Markdown:** Works natively with Obsidian, VS Code, GitHub, and any AI agent. Teammates just `git clone` a vault and start contributing.
+- **Plain Git + Markdown:** Works natively with Obsidian, VS Code, GitHub, and any AI agent. Teammates just `git clone` a wiki and start contributing.
 
 ## Quick Start
 
 > **Prerequisite:** Have [uv](https://docs.astral.sh/uv/) and `git` installed on your machine—your agent runs Podarcis's helper tools automatically under the hood. uv provides Python, and the first use downloads the tools' dependencies, so the agent needs network access once (sandboxed agents such as Codex CLI may need it allowed).
 
-**Option A — Paste this prompt into your AI agent** (installs Podarcis globally and guides you through creating or cloning your first vault):
+**Option A — Paste this prompt into your AI agent** (installs Podarcis globally and guides you through creating or cloning your first wiki):
 
-> Follow https://raw.githubusercontent.com/XicuM/podarcis/main/references/setup.md to install Podarcis and set up my first vault.
+> Follow https://raw.githubusercontent.com/XicuM/podarcis/main/references/setup.md to install Podarcis and set up my first wiki.
 
-**Option B — Install the skill first, then ask your agent to set up a vault:**
+**Option B — Install the skill first, then ask your agent to set up a wiki:**
 
 ```bash
 npx skills add XicuM/podarcis -g
@@ -43,23 +43,23 @@ Once installed, just talk to your agent in plain English:
 
 | Task | Example prompt | What your agent does |
 | --- | --- | --- |
-| **Create a vault** | *"Set up a Podarcis vault in ~/wikis/ml"* | Creates and registers the folder with `index.md`, `.gitignore`, and Git. |
-| **Join a team vault** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the vault's health. |
-| **Follow a vault read-only** | *"Add ~/wikis/lab as a read-only vault"* | Only pulls and reads it; never edits, commits, or pushes. |
-| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml vault, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, runs the checks, and commits locally. |
+| **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml"* | Creates and registers the folder with `index.md`, `.gitignore`, and Git. |
+| **Join a team wiki** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the wiki's health. |
+| **Follow a wiki read-only** | *"Add ~/wikis/lab as a read-only wiki"* | Only pulls and reads it; never edits, commits, or pushes. |
+| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, runs the checks, and commits locally. |
 | **Compare sources** | *"Synthesize these three papers on LoRA into one page comparing them"* | Digests each source separately (in parallel subagents if available), then writes one coherent, cited page. |
-| **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the vault and saves the source in the vault's `AGENTS.md` for next time. |
-| **Ask your wiki** | *"What does my ml vault say about attention scaling? Cite the pages"* | Answers only from the vault, linking the pages it used; changes nothing. |
-| **Garden** | *"Garden my ml vault: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
-| **Restrict sources** | *"In the lab vault, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
+| **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the wiki and saves the source in the wiki's `AGENTS.md` for next time. |
+| **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. |
+| **Garden** | *"Garden my ml wiki: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
+| **Restrict sources** | *"In the lab wiki, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
 
 Your agent never pushes on its own: it commits locally and asks whether to push.
 
 ## How It Works
 
-You never need to run Podarcis's internal scripts yourself. Whenever you ask your agent to read, update, or garden a vault, it automatically:
+You never need to run Podarcis's internal scripts yourself. Whenever you ask your agent to read, update, or garden a wiki, it automatically:
 
-1. **Syncs & maps the vault** so new knowledge fits into existing concept pages instead of creating duplicates.
+1. **Syncs & maps the wiki** so new knowledge fits into existing concept pages instead of creating duplicates.
 2. **Reads sources selectively** from PDFs, Office docs, OpenAlex, or connected MCP tools without committing bulky files to Git.
 3. **Runs deterministic health checks** before finishing—catching broken relative links, missing `#anchors`, out-of-sync footnotes, orphan pages, stale docs, and overgrown articles.
 
@@ -74,15 +74,15 @@ Podarcis reads some sources itself and uses your agent's own tools for the rest:
 | Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. Optional [OpenAlex](https://openalex.org) API key: add `openalex_api_key: <key>` to `~/.config/podarcis/config.yaml`. |
 | Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures (and scanned pages) are marked and rendered to PNG on demand, so agents that read images check them visually; there is no OCR. |
 | Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
-| Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the vault's `AGENTS.md` so teammates' agents use it too. |
+| Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the wiki's `AGENTS.md` so teammates' agents use it too. |
 
-## Your Vaults
+## Your Wikis
 
-Vaults are plain folders on disk (registered in `~/.config/podarcis/vaults.yaml`) and can be opened directly in Obsidian, VS Code, or GitHub:
+Wikis are plain folders on disk (registered in `~/.config/podarcis/wikis.yaml`) and can be opened directly in Obsidian (a wiki is a valid Obsidian vault), VS Code, or GitHub:
 
 ```text
-my-vault/
-├── podarcis.yaml            # Optional per-vault rules (page size limits, internet search policy)
+my-wiki/
+├── podarcis.yaml            # Optional per-wiki rules (page size limits, internet search policy)
 ├── .gitignore               # Keeps untracked local paywalled PDFs out of Git
 ├── index.md                 # Entry map linking top-level concepts and topic folders
 ├── <concept>.md             # Clean snake_case concept pages with footnote citations
@@ -93,7 +93,7 @@ For Obsidian users, enabling **Core plugins → Web viewer → Open external lin
 
 ## Configuration
 
-Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`) and can be overridden per vault in `<vault>/podarcis.yaml` (or via CLI flags where noted):
+Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`) and can be overridden per wiki in `<wiki>/podarcis.yaml` (or via CLI flags where noted):
 
 | Key | Default | Description |
 | --- | --- | --- |

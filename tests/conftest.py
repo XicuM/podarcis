@@ -1,4 +1,4 @@
-"""Vault and PDF fixtures for Podarcis tests."""
+"""Wiki and PDF fixtures for Podarcis tests."""
 
 import sys
 from pathlib import Path
@@ -12,12 +12,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 def isolate_user_config(monkeypatch, tmp_path):
     """Keep the developer's ~/.config/podarcis files out of every test (and CLI subprocess)."""
     monkeypatch.setenv('PODARCIS_CONFIG', str(tmp_path / 'user-config.yaml'))
-    monkeypatch.setenv('PODARCIS_VAULTS', str(tmp_path / 'user-vaults.yaml'))
+    monkeypatch.setenv('PODARCIS_WIKIS', str(tmp_path / 'user-wikis.yaml'))
 
 
 @pytest.fixture
-def vault(tmp_path):
-    v = tmp_path / 'vault'
+def wiki(tmp_path):
+    v = tmp_path / 'wiki'
     v.mkdir(parents=True)
     (v / 'index.md').write_text(
         '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n',
@@ -27,7 +27,7 @@ def vault(tmp_path):
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
-        'description: First concept in the vault.\n'
+        'description: First concept in the wiki.\n'
         '---\n\n'
         'Alpha is a foundational concept.[^s1]\n\n'
         '## Details\n\n'
@@ -39,7 +39,7 @@ def vault(tmp_path):
         '---\n'
         'type: concept\n'
         'title: Beta\n'
-        'description: Second concept in the vault.\n'
+        'description: Second concept in the wiki.\n'
         '---\n\n'
         'Beta builds on [Alpha](./alpha.md).\n\n'
         '## Overview\n\n'

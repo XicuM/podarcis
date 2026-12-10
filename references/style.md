@@ -1,6 +1,6 @@
 # Wiki style guide
 
-Podarcis pages follow Wikipedia's encyclopedic conventions adapted for personal and team Open Knowledge Format (OKF) vaults. Load this guide when authoring new pages or gardening existing ones.
+Podarcis pages follow Wikipedia's encyclopedic conventions adapted for personal and team Open Knowledge Format (OKF) wikis. Load this guide when authoring new pages or gardening existing ones.
 
 ## Section outlines by `type`
 
@@ -17,7 +17,7 @@ Use these as lightweight defaults rather than rigid templates—omit sections th
 - **Readable prose:** Aim for one idea per sentence (~15–25 words) and 3–4 sentences per paragraph. Unpack stacked parentheticals into separate sentences instead of chaining clauses with semicolons inside parentheses, and explain *what* and *why* in plain English before quoting formulas, bit counts, or code identifiers. Tightening prose means cutting filler and repetition, never compressing distinct ideas into telegraphic shorthand.
 - **Rewrite and integrate, don't append:** When updating a page, rewrite existing prose to weave new facts in smoothly rather than bolting on extra paragraphs or sections; create a dedicated section only when it genuinely clarifies structure. Prune superseded or redundant text so pages stay concise.
 - **Neutral, concrete tone (`WP:NPOV`, `WP:WEASEL`):** Avoid promotional adjectives (*"state-of-the-art"*, *"powerful"*, *"revolutionary"*) and vague attribution (*"studies show"*, *"many experts believe"*). Attribute findings concretely to named authors, teams, or benchmarks.
-- **Inline wikilinks at first mention (`WP:BUILD`):** Link related vault pages naturally inside the prose the first time they appear. Keep `## See also` concise and limited to related pages not already linked in the body.
+- **Inline wikilinks at first mention (`WP:BUILD`):** Link related wiki pages naturally inside the prose the first time they appear. Keep `## See also` concise and limited to related pages not already linked in the body.
 - **Claim-level citations:** Place `[^id]` footnotes immediately after the specific claim, number, or sentence they support—not as a single catch-all at the end of a paragraph. Include page or section locators for full-text sources, and synthesize at least two independent sources on core concept pages when available.
 - **Figures earn their place (`MOS:IMAGES`, `WP:OI`):** Add a figure only when a process or structure is hard to follow in prose, draw it only from claims the page already cites, and caption it with those footnotes.
 - **Heading hierarchy:** Use `##` for top-level sections and `###` for subsections without skipping levels (frontmatter `title` serves as the implicit `H1`). Never leave an empty section without prose, subsections, or content.

@@ -9,7 +9,7 @@
 
 Podarcis modifications remove automatic loading of the home `.env` (reading only `openalex_api_key` from the Podarcis user config instead), allow an installed CLI entry point, and use bounded, atomic HTTPS PDF downloads that never replace a destination. Downloads try OpenAlex-hosted content when authenticated and then recorded PDF locations, including primary and best-OA locations, without changing scholarly providers. Upstream entity discovery, filtering, and retry behavior are retained.
 
-The Podarcis-specific skill and vault command are licensed under Apache-2.0; see [LICENSE](LICENSE). Earlier Podarcis code was distributed under the following MIT notice, retained for the reused ingestion and citation-status logic:
+The Podarcis-specific skill and wiki command are licensed under Apache-2.0; see [LICENSE](LICENSE). Earlier Podarcis code was distributed under the following MIT notice, retained for the reused ingestion and citation-status logic:
 
 MIT License
 
