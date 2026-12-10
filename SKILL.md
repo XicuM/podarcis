@@ -59,7 +59,7 @@ The user config alone may also hold `openalex_api_key`, used by `openalex_cli.py
 
 ## Sources (ephemeral by default)
 
-Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temporary directory, synthesize into the wiki, and discard the temporary download. Use an untracked (`files/` in `.gitignore`) local folder only for paywalled or unhosted files you need to re-verify later; see [the sources guide](references/sources.md) for commands and selective-reading steps. When the user asks to save a recurring external source (such as a GitLab wiki/repo, Drive folder, or non-Podarcis wiki), create or update `<wiki>/AGENTS.md` with its URL, ephemeral fetch method, and target folder (and add its domain or URL prefix to `allowed_sources` in `podarcis.yaml` if an allowlist is active)—never invent custom keys in `podarcis.yaml`.
+Read papers and internal docs (Google Drive, GitLab, OpenAlex) via MCP or a temporary directory, and synthesize into the wiki. Use an untracked (`files/` in `.gitignore`) local folder only for paywalled or unhosted files you need to re-verify later; see [the sources guide](references/sources.md) for commands and selective-reading steps. When the user asks to save a recurring external source (such as a GitLab wiki/repo, Drive folder, or non-Podarcis wiki), create or update `<wiki>/AGENTS.md` with its URL, ephemeral fetch method, and target folder (and add its domain or URL prefix to `allowed_sources` in `podarcis.yaml` if an allowlist is active)—never invent custom keys in `podarcis.yaml`.
 
 ## Wiki contract
 

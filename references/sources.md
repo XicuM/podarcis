@@ -1,6 +1,6 @@
 # Sources and ephemeral ingestion
 
-Podarcis treats sources as **ephemeral validation inputs**, not permanent copies in Git. Read via MCP or extract into a temporary directory, synthesize into the wiki, cite canonical URLs, and remove temporary files when done.
+Podarcis treats sources as **ephemeral validation inputs**, not permanent copies in Git. Read via MCP or extract into a temporary directory, synthesize into the wiki, and cite canonical URLs.
 
 Before searching, check `search_mode` and `allowed_sources` via `podarcis.py status "<wiki>"` (or read `<wiki>/podarcis.yaml` and `~/.config/podarcis/config.yaml`) plus `<wiki>/AGENTS.md` (if present, for saved upstream sources and team CLI/MCP instructions): `none` (skip web search and `openalex_cli.py`; use only local files via `extract.py` / `files/` or internal sources), `academic` (`openalex_cli.py` only; skip general web search), or `open` (default: web search + `openalex_cli.py`). If `allowed_sources` is set, cite only URLs matching those domains, URL prefixes, or regexes (or relative `./files/...` links).
 
@@ -31,7 +31,6 @@ uv run scripts/extract.py "<tmp-dir>/paper.pdf" --render 5 --out "<tmp-dir>/p5.p
 
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.
 - Cite the `pdf_url` printed by `download-pdf` alongside the DOI; if it is `null`, no public PDF exists, so keep the file under `files/` instead.
-- Remove `<tmp-dir>` once synthesis is complete.
 - An API key (`OPENALEX_API_KEY`, or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access fallback `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request); surface rate limits or paywalls rather than retrying blindly.
 
 ## Office docs, spreadsheets, and local files
@@ -44,7 +43,6 @@ uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 
 - PDF extraction runs without OCR. Pictures, including vector plots and scanned pages, appear as `[Picture omitted: view with --render N]`; see *Figures and tables* below.
 - Slide pictures appear as `[Picture omitted]` and cannot be rendered; when a claim rests on one, ask the user for a PDF export of the deck.
-- Remove `<tmp-dir>` once synthesis is complete.
 - For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<wiki-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`).
 
 ## Internal docs (Google Drive, GitLab, etc.)
