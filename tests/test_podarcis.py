@@ -295,7 +295,7 @@ def test_setup_create_register_and_clone(tmp_path):
         check=True,
     )
     cloned_v = tmp_path / 'Cloned'
-    clone_res = podarcis.setup_cmd(cloned_v, reg, clone_url=str(new_v))
+    clone_res = podarcis.setup_cmd(cloned_v, reg, remote_url=str(new_v))
     assert clone_res['mode'] == 'cloned'
     assert clone_res['read_only'] is False
     assert (cloned_v / 'index.md').is_file()
@@ -319,7 +319,7 @@ def test_setup_read_only(tmp_path):
     ro_v = tmp_path / 'TeamWikiRO'
     proc = run_cli(
         'setup', str(ro_v),
-        '--clone', str(src_v),
+        '--remote', str(src_v),
         '--read-only',
         '--registry', str(reg),
         '--json',
@@ -336,6 +336,11 @@ def test_setup_read_only(tmp_path):
     reg_yaml = yaml.safe_load(reg.read_text(encoding='utf-8'))
     assert 'read_only' not in reg_yaml['teamwiki']
     assert reg_yaml['teamwikiro']['read_only'] is True
+
+    # A new read-only vault with nothing to clone is refused
+    with pytest.raises(ValueError, match='needs --remote'):
+        podarcis.setup_cmd(tmp_path / 'EmptyRO', reg, read_only=True)
+    assert not (tmp_path / 'EmptyRO').exists()
 
     # Re-registering without --read-only clears the flag
     rw_res = podarcis.setup_cmd(ro_v, reg, read_only=False)
@@ -915,15 +920,72 @@ def test_check_edge_cases_anchors_stale_and_index_json(vault):
     assert 'beta.md' in paths
 
 
-def test_setup_clone_into_nonempty_fails(tmp_path):
+def test_setup_clone_empty_remote_scaffolds_new_vault(tmp_path):
     reg = tmp_path / 'vaults.yaml'
-    src = tmp_path / 'Src'
-    podarcis.setup_cmd(src, reg)
-    non_empty = tmp_path / 'NonEmpty'
-    non_empty.mkdir()
-    (non_empty / 'existing.txt').write_text('keep', encoding='utf-8')
-    with pytest.raises(FileExistsError):
-        podarcis.setup_cmd(non_empty, reg, clone_url=str(src))
+    remote = tmp_path / 'remote.git'
+    subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
+    vault = tmp_path / 'New'
+    res = podarcis.setup_cmd(vault, reg, remote_url=str(remote))
+    assert res['mode'] == 'cloned'
+    assert res['git_initialized'] is False
+    assert (vault / 'index.md').is_file()
+    assert (vault / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
+    assert podarcis._git_info(vault)['has_remote'] is True
+    assert podarcis.check_cmd(vault)['ok'] is True
+
+
+def test_setup_remote_clones_new_paths_and_attaches_to_existing(tmp_path):
+    reg = tmp_path / 'vaults.yaml'
+    remote = tmp_path / 'remote.git'
+    subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
+    url = str(remote)
+    origin = lambda p: subprocess.run(
+        ['git', '-C', str(p), 'remote', 'get-url', 'origin'],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+    # New path: cloned, so origin is set
+    res = podarcis.setup_cmd(tmp_path / 'New', reg, remote_url=url)
+    assert res['mode'] == 'cloned' and res['has_remote'] is True
+
+    # Existing git vault without a remote: re-running setup adds it; same URL again is a no-op
+    local = tmp_path / 'Local'
+    assert podarcis.setup_cmd(local, reg)['has_remote'] is False
+    res = podarcis.setup_cmd(local, reg, remote_url=url)
+    assert res['mode'] == 'registered' and origin(local) == url
+    assert podarcis.setup_cmd(local, reg, remote_url=url)['has_remote'] is True
+
+    # Not pushed yet (no upstream) until the first `git push -u origin HEAD`
+    git = lambda *a: subprocess.run(
+        ['git', '-C', str(local), '-c', 'user.name=T', '-c', 'user.email=t@t', *a], check=True
+    )
+    assert podarcis._git_info(tmp_path / 'New')['has_upstream'] is False
+    assert podarcis._git_info(local)['has_upstream'] is False
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    git('push', '-q', '-u', 'origin', 'HEAD')
+    assert podarcis._git_info(local)['has_upstream'] is True
+
+    # Existing non-git folder: files kept, git init, origin added
+    plain = tmp_path / 'Plain'
+    plain.mkdir()
+    (plain / 'existing.txt').write_text('keep', encoding='utf-8')
+    res = podarcis.setup_cmd(plain, reg, remote_url=url)
+    assert res['git_initialized'] is True and origin(plain) == url
+    assert (plain / 'existing.txt').read_text(encoding='utf-8') == 'keep'
+    assert not (plain / 'index.md').exists()
+
+    # Rejected, leaving the repo untouched: different origin, or nested in a larger repo
+    with pytest.raises(ValueError, match='already has origin'):
+        podarcis.setup_cmd(local, reg, remote_url='https://example.com/other.git')
+    assert origin(local) == url
+    outer = tmp_path / 'outer'
+    subprocess.run(['git', 'init', '-q', str(outer)], check=True)
+    (outer / 'wiki').mkdir()
+    (outer / 'wiki' / 'index.md').write_text('# wiki\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='inside the Git repo'):
+        podarcis.setup_cmd(outer / 'wiki', reg, remote_url=url)
+    assert subprocess.run(['git', '-C', str(outer), 'remote'], capture_output=True, text=True).stdout == ''
 
 
 def test_setup_enforces_git_without_nesting(tmp_path):

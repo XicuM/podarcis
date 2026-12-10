@@ -301,11 +301,29 @@ def setup_cmd(
     registry_path: Path,
     name: str | None = None,
     description: str | None = None,
-    clone_url: str | None = None,
     read_only: bool = False,
+    remote_url: str | None = None,
 ) -> dict[str, object]:
     """Create, clone, or register a Podarcis vault and update vaults.yaml."""
     vault_path = path.expanduser().resolve()
+    existing = vault_path.exists() and any(vault_path.iterdir())
+    if read_only and not existing and not remote_url:
+        raise ValueError('A new read-only vault needs --remote <url> to clone; it could never get content otherwise.')
+    add_origin = False
+    if remote_url and existing:
+        # An existing folder keeps its files: attach the remote instead of cloning.
+        git_dir = lambda *a: subprocess.run(
+            ['git', '-C', str(vault_path), *a], capture_output=True, text=True, check=False
+        ).stdout.strip()
+        top = git_dir('rev-parse', '--show-toplevel')
+        if top and Path(top).resolve() != vault_path:
+            raise ValueError(f'{vault_path} is inside the Git repo {top}; set that repo\'s remote with git remote.')
+        origin = git_dir('remote', 'get-url', 'origin') if top else ''
+        if origin and origin != remote_url:
+            raise ValueError(f'{vault_path} already has origin {origin}; change it with git remote set-url.')
+        if not top and read_only:
+            raise ValueError(f'{vault_path} is not a Git repo; a read-only vault cannot get a remote.')
+        add_origin = not origin
     slug = (
         name
         or re.sub(r'[^a-z0-9]+', '-', vault_path.name.lower()).strip('-')
@@ -319,29 +337,30 @@ def setup_cmd(
     existing_desc = entries.get(slug, {}).get('description', '')
     desc = description if description is not None else (existing_desc or f'{vault_path.name} wiki')
 
-    if clone_url:
-        if vault_path.exists() and any(vault_path.iterdir()):
-            raise FileExistsError(
-                f'Destination already exists and is not empty: {vault_path}.'
-            )
+    if remote_url and not existing:
         vault_path.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(['git', 'clone', clone_url, str(vault_path)], check=True)
+        subprocess.run(['git', 'clone', remote_url, str(vault_path)], check=True)
         mode = 'cloned'
-    elif vault_path.exists() and any(vault_path.iterdir()):
+    elif existing:
         mode = 'registered'
     else:
         vault_path.mkdir(parents=True, exist_ok=True)
+        mode = 'created'
+    # Scaffold new vaults, including a clone of an empty remote (only .git inside).
+    if mode != 'registered' and all(p.name == '.git' for p in vault_path.iterdir()):
         (vault_path / 'index.md').write_text(
             f'# {vault_path.name}\n', encoding='utf-8'
         )
         (vault_path / '.gitignore').write_text('files/\n', encoding='utf-8')
-        mode = 'created'
 
     # Every writable vault is versioned so agent edits can be reviewed and undone.
     # A vault nested inside an existing repo is already versioned: never nest a repo.
     git_initialized = not read_only and _git_info(vault_path) is None
     if git_initialized:
         subprocess.run(['git', 'init', '-q', str(vault_path)], check=True)
+    if add_origin:
+        subprocess.run(['git', '-C', str(vault_path), 'remote', 'add', 'origin', remote_url], check=True)
+    git = _git_info(vault_path)
 
     home = Path.home().resolve()
     stored_path = (
@@ -370,6 +389,7 @@ def setup_cmd(
         'read_only': read_only,
         'mode': mode,
         'git_initialized': git_initialized,
+        'has_remote': bool(git and git['has_remote']),
         'registry': str(registry_path),
     }
 
@@ -586,6 +606,11 @@ def _git_info(vault: Path) -> dict[str, object] | None:
             ['git', '-C', str(vault), 'remote'],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
+        # The remote branch exists only after a first push (or a non-empty clone).
+        upstream = subprocess.run(
+            ['git', '-C', str(vault), 'rev-parse', '--verify', '-q', '@{u}'],
+            capture_output=True, text=True, check=False,
+        ).returncode == 0
     except (subprocess.CalledProcessError, OSError):
         return None
     return {
@@ -593,6 +618,7 @@ def _git_info(vault: Path) -> dict[str, object] | None:
         'dirty': len(porcelain) > 0,
         'dirty_count': len(porcelain),
         'has_remote': bool(remotes),
+        'has_upstream': upstream,
     }
 
 
@@ -1200,7 +1226,7 @@ def main() -> None:
     p_setup.add_argument('path', type=Path, help='Local directory for the vault')
     p_setup.add_argument('--name', default=None, help='Short vault slug (defaults to slugified folder name)')
     p_setup.add_argument('--description', default=None, help='One-line vault description')
-    p_setup.add_argument('--clone', dest='clone_url', default=None, help='Git URL to clone into path')
+    p_setup.add_argument('--remote', dest='remote_url', default=None, help='Git URL of the vault remote: cloned into a new or empty path, added as origin to an existing one')
     p_setup.add_argument('--registry', type=Path, default=None, help='Vaults registry YAML path')
     p_setup.add_argument(
         '--read-only',
@@ -1264,15 +1290,16 @@ def main() -> None:
                 reg,
                 name=args.name,
                 description=args.description,
-                clone_url=args.clone_url,
                 read_only=args.read_only,
+                remote_url=args.remote_url,
             )
             if args.json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
                 ro = ' [read-only]' if result['read_only'] else ''
                 git = ' (git initialized)' if result['git_initialized'] else ''
-                print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}{git}')
+                remote = '' if result['has_remote'] or result['read_only'] else ' (no remote)'
+                print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}{git}{remote}')
         elif args.command == 'status':
             reg = args.registry.expanduser() if args.registry else default_registry()
             cfg_path = args.config.expanduser() if args.config else default_config()
@@ -1289,7 +1316,7 @@ def main() -> None:
                     print('git: none')
                 else:
                     state = f'dirty ({g["dirty_count"]} files)' if g['dirty'] else 'clean'
-                    remote = 'yes' if g['has_remote'] else 'no'
+                    remote = 'no' if not g['has_remote'] else 'yes' if g['has_upstream'] else 'yes, not pushed yet'
                     print(f'git: {g["branch"]} ({state}, remote: {remote})')
                 c = st['config']
                 sources = ', '.join(c['allowed_sources']) if c['allowed_sources'] else 'any'
