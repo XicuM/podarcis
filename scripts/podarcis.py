@@ -1054,7 +1054,16 @@ def check_cmd(
 
             for raw_target in LINK_RE.findall(plain):
                 target = urllib.parse.unquote(raw_target)
-                if re.match(r'^(?:https?://|mailto:|data:)', target, re.I):
+                if re.match(r'^https?://', target, re.I):
+                    if not is_reserved and not fdef:
+                        warnings.append({
+                            'code': 'inline_external_link',
+                            'page': rel,
+                            'line': ln,
+                            'message': f'External URL {raw_target} is inline in body prose; move cited sources to [^id] footnotes.',
+                        })
+                    continue
+                if re.match(r'^(?:mailto:|data:)', target, re.I):
                     continue
                 if target.startswith('#'):
                     slug = target[1:]

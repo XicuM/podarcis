@@ -1563,3 +1563,26 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
     (v / 'podarcis.yaml').write_text('ignore_warnings: uncited_paragraph\n', encoding='utf-8')
     with pytest.raises(ValueError, match='ignore_warnings'):
         podarcis.load_config(v / 'nonexistent_config.yaml', v)
+
+
+def test_check_warns_on_inline_external_link(tmp_path):
+    v = tmp_path / 'wiki'
+    v.mkdir()
+    (v / 'index.md').write_text('# Index\n\n- [Alpha](./alpha.md) — test\n', encoding='utf-8')
+    (v / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Alpha concept.\n'
+        '---\n\n'
+        'See [Example](https://example.com) and footnote.[^src]\n\n'
+        '[^src]: Example — [Site](https://example.com) (accessed 2026-12-10)\n',
+        encoding='utf-8',
+    )
+    proc = run_cli('check', str(v), '--json')
+    assert proc.returncode == 0
+    rep = json.loads(proc.stdout)
+    inline_warns = [w for w in rep['warnings'] if w['code'] == 'inline_external_link']
+    assert len(inline_warns) == 1
+    assert inline_warns[0]['page'] == 'alpha.md'
+    assert inline_warns[0]['line'] == 7
