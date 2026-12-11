@@ -4,23 +4,11 @@ Podarcis pages follow Wikipedia's encyclopedic conventions adapted for personal 
 
 ## Section outlines by `type`
 
-Use these as lightweight defaults rather than rigid templates—omit sections that do not apply and split overgrown sections into their own pages using Summary style. When a page explains a process or structure, its Mechanism / Architecture (or Procedure) section is the natural home for its one captioned figure (see *Diagrams and images* in `SKILL.md`).
+Use these as lightweight defaults rather than rigid templates—omit sections that do not apply and split overgrown sections into their own pages using Summary style. Use `##` for sections and `###` for subsections without skipping levels (the frontmatter `title` serves as the implicit H1).
 
 - **`concept`:** Lead (1–2 paragraphs) → Mechanism / Architecture → Trade-offs / Limitations → Applications / Comparisons → See also
 - **`decision`:** Lead → Context → Chosen approach → Alternatives considered → Consequences
 - **`protocol`:** Lead → Scope / Prerequisites → Procedure → Verification / Failure modes
-
-## Encyclopedic writing checklist
-
-- **Lead as scope contract (`WP:LEAD`):** Define the subject clearly in the first sentence, establish its scope and significance, and summarize the major `##` sections that follow. Everything in the body must fit the lead.
-- **Prose for reasoning, lists for discrete items (`WP:PROSE`, `MOS:LIST`, `MOS:EMBED`):** Write explanation and argument as connected paragraphs with topic sentences and transitions. Use bulleted or numbered lists (and tables) for discrete, parallel items such as components, options, parameters, benchmarks, or `protocol` steps; introduce each list with a sentence and keep items short, with no multi-sentence items. Never convert a working list to prose just to clear a warning.
-- **Readable prose:** Aim for one idea per sentence (~15–25 words) and 3–4 sentences per paragraph. Unpack stacked parentheticals into separate sentences instead of chaining clauses with semicolons inside parentheses, and explain *what* and *why* in plain English before quoting formulas, bit counts, or code identifiers. Tightening prose means cutting filler and repetition, never compressing distinct ideas into telegraphic shorthand.
-- **Rewrite and integrate, don't append:** When updating a page, rewrite existing prose to weave new facts in smoothly rather than bolting on extra paragraphs or sections; create a dedicated section only when it genuinely clarifies structure. Prune superseded or redundant text so pages stay concise.
-- **Neutral, concrete tone (`WP:NPOV`, `WP:WEASEL`):** Avoid promotional adjectives (*"state-of-the-art"*, *"powerful"*, *"revolutionary"*) and vague attribution (*"studies show"*, *"many experts believe"*). Attribute findings concretely to named authors, teams, or benchmarks.
-- **Inline wikilinks at first mention (`WP:BUILD`):** Link related wiki pages naturally inside the prose the first time they appear. Keep `## See also` concise and limited to related pages not already linked in the body.
-- **Claim-level citations:** Place `[^id]` footnotes immediately after the specific claim, number, or sentence they support—not as a single catch-all at the end of a paragraph. Include page or section locators for full-text sources, and synthesize at least two independent sources on core concept pages when available.
-- **Figures earn their place (`MOS:IMAGES`, `WP:OI`):** Add a figure only when a process or structure is hard to follow in prose, draw it only from claims the page already cites, and caption it with those footnotes.
-- **Heading hierarchy:** Use `##` for top-level sections and `###` for subsections without skipping levels (frontmatter `title` serves as the implicit `H1`). Never leave an empty section without prose, subsections, or content.
 
 ## Gold-standard example (`concept`)
 

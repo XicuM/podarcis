@@ -2,8 +2,6 @@
 
 Install Podarcis globally (if needed) and create, clone, or register a wiki in one command.
 
-**Prerequisites:** `uv` and `git` must be installed (ask the user to install `uv` if missing; fall back to `git clone` in Step 0 if `npx` is unavailable).
-
 ## Protocol
 
 0. **Install the skill globally (skip if already installed):**
@@ -36,10 +34,8 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
 ## Optional follow-ups
 
-- **Per-wiki config:** See the `podarcis.yaml` keys in [SKILL.md](../SKILL.md#wikis-and-setup). Keep instructions for team-specific CLIs or MCPs in the wiki's `AGENTS.md` or `README.md`.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so DOI, Drive, and GitLab citations open inside Obsidian.
 
 ## Watch out
 
-- **Never change existing files:** `setup` may add Git metadata (`git init`, `origin`) to an existing folder, but never edits, moves, or deletes its files.
 - **Never touch global or project agent configs silently:** Ask before editing global or project agent/MCP configuration files.

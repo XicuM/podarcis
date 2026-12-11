@@ -2,7 +2,7 @@
 
 Podarcis treats sources as **ephemeral validation inputs**, not permanent copies in Git. Read via MCP or extract into a temporary directory, synthesize into the wiki, and cite canonical URLs.
 
-Before searching, check `search_mode` and `allowed_sources` via `podarcis.py status "<wiki>"` (or read `<wiki>/podarcis.yaml` and `~/.config/podarcis/config.yaml`) plus `<wiki>/AGENTS.md` (if present, for saved upstream sources and team CLI/MCP instructions): `none` (skip web search and `openalex_cli.py`; use only local files via `extract.py` / `files/` or internal sources), `academic` (`openalex_cli.py` only; skip general web search), or `open` (default: web search + `openalex_cli.py`). If `allowed_sources` is set, cite only URLs matching those domains, URL prefixes, or regexes (or relative `./files/...` links).
+Respect `search_mode` and `allowed_sources` (see Configuration in `SKILL.md`): under `none`, use only local files (`extract.py`, `files/`) and internal sources; with an allowlist, cite only matching URLs or relative `./files/` links.
 
 ## Academic papers (OpenAlex + PDF extraction)
 
@@ -43,15 +43,13 @@ uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 
 - PDF extraction runs without OCR. Pictures, including vector plots and scanned pages, appear as `[Picture omitted: view with --render N]`; see *Figures and tables* below.
 - Slide pictures appear as `[Picture omitted]` and cannot be rendered; when a claim rests on one, ask the user for a PDF export of the deck.
-- For paywalled papers or unhosted local files that you must keep for later re-verification, place the file in `<wiki-path>/files/` (which is `.gitignore`d) and cite it with a relative link (`./files/paper.pdf`), paired with the canonical DOI (`[DOI](https://doi.org/...) · [PDF](./files/paper.pdf)`).
 
 ## Internal docs (Google Drive, GitLab, etc.)
 
-Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP) and citing their canonical URL (or commit-pinned permalink for GitLab files) with `(Section, accessed YYYY-MM-DD)`. Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings. To save a recurring external source (e.g., an external wiki, GitLab repo, or Drive folder), record its URL, ephemeral fetch method, and target folder in `<wiki>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` in `<wiki>/podarcis.yaml` if an allowlist is active.
+Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP), citing a commit-pinned permalink for GitLab files. Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings.
 
 ## Read selectively and cite honestly
 
 - Start with metadata, abstract, and headings (`rg -n '^#{1,6} |abstract|limitations' "<tmp-dir>/paper.md"`), then read only the relevant line ranges (`sed -n '1,60p' "<tmp-dir>/paper.md"`).
 - Include methods and limitations when they affect a claim.
 - **Figures and tables:** Key results often live only in figures, and the surrounding text summarizes them loosely. Before writing a claim that rests on a figure (or on a table that extraction garbled), render its page with `extract.py --render <page>` and view the PNG; never rely on the caption or the authors' paraphrase alone. Cite the figure number (`Fig. 3, p. 5, full-text`), and give values read off a plot as approximate ("about 40%"). If you cannot view images, attribute the claim to the authors' description ("the authors report…, Fig. 3") or leave it out. Render only the pages you cite; read everything else as text.
-- **Paywall honesty:** If only the abstract was accessible, tag the footnote `(abstract-only)` and never state quantitative results or methodological details as verified full-text claims. In `search_mode: academic`, `abstract-only` citations fail validation (`abstract_only_citation`)—only full-text sources (open-access or local PDFs in `files/`) may be cited.
