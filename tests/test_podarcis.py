@@ -110,7 +110,7 @@ def test_check_errors_and_exit_code(wiki):
         'type: concept\n'
         'title: Broken\n'
         'description: Broken links and footnotes.\n'
-        '---\n\n'
+        '---\n\n# Missing Type\n\n'
         'Missing footnote[^missing] and [bad link](./nope.md) and [bad anchor](./alpha.md#missing) '
         'and [self anchor](#nope).\n\n'
         '[^unused]: [Unused](https://example.org)\n',
@@ -160,7 +160,7 @@ def test_check_warnings_and_graph_health(tmp_path):
     )
     for i in range(2, 11):
         (v / f'p{i}.md').write_text(
-            f'---\ntype: concept\ntitle: P{i}\ndescription: Desc {i}.\n---\n\nLead {i}.\n',
+            f'---\ntype: concept\ntitle: P{i}\ndescription: Desc {i}.\n---\n\n# P{i}\n\nLead {i}.\n',
             encoding='utf-8',
         )
 
@@ -189,7 +189,7 @@ def test_check_ignores_fenced_code_blocks(wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Alpha lead.[see below](#example)\n\n'
         '```markdown\n'
         'Fake footnote[^not_real] and [fake link](./does_not_exist.md)\n'
@@ -411,7 +411,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Claim A[^a], B[^b], C[^c], D[^d].\n\n'
         '[^a]: [DOI](https://doi.org/10.1234/example) · [PDF](./files/local.pdf) (p. 1, full-text)\n'
         '[^b]: [Internal](https://gitlab.company.com/org/repo) (accessed 2026-12-07)\n'
@@ -484,7 +484,7 @@ def test_allowed_sources_prefixes_and_regex(tmp_path, wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: Prefix and regex matching.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Ok[^ok1] [^ok2] [^ok3] [^ok4] [^ok5] and bad[^bad1] [^bad2] [^bad3] [^bad4].\n\n'
         '[^ok1]: [Wiki](https://git.example.com/team/docs/-/wikis/home) (accessed 2026-12-07)\n'
         '[^ok2]: [Internal](https://internal.example.org/wiki/page) (accessed 2026-12-07)\n'
@@ -530,7 +530,7 @@ def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Alpha claim[^s1] and another[^s2] and dead[^s3].\n\n'
         '[^s1]: [DOI](https://doi.org/10.1234/ok) · [PDF](https://example.org/ok.pdf) (p. 1, full-text)\n'
         '[^s2]: [DOI](https://doi.org/10.1234/missing) (p. 2, full-text)\n'
@@ -578,12 +578,12 @@ def test_check_recursive_subfolder_index(wiki):
     (wiki / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
     (wiki / 'topic' / 'sub').mkdir(parents=True)
     (wiki / 'topic' / 'gamma.md').write_text(
-        '---\ntype: concept\ntitle: Gamma\ndescription: Third concept.\n---\n\n'
+        '---\ntype: concept\ntitle: Gamma\ndescription: Third concept.\n---\n\n# Gamma\n\n'
         'Gamma belongs to [Topic](./index.md).\n',
         encoding='utf-8',
     )
     (wiki / 'topic' / 'sub' / 'delta.md').write_text(
-        '---\ntype: concept\ntitle: Delta\ndescription: Fourth concept.\n---\n\n'
+        '---\ntype: concept\ntitle: Delta\ndescription: Fourth concept.\n---\n\n# Delta\n\n'
         'Delta is a nested concept.\n',
         encoding='utf-8',
     )
@@ -624,7 +624,7 @@ def test_check_folder_too_crowded(wiki):
     links = []
     for i in range(11):
         (topic / f'p{i}.md').write_text(
-            f'---\ntype: concept\ntitle: P{i}\ndescription: Desc {i}.\n---\n\n'
+            f'---\ntype: concept\ntitle: P{i}\ndescription: Desc {i}.\n---\n\n# P{i}\n\n'
             f'Concept {i} in [Topic](./index.md).\n',
             encoding='utf-8',
         )
@@ -658,7 +658,7 @@ def test_check_stale_after_datetime_and_ignores_files_dir(wiki):
         'title: Alpha\n'
         'description: First concept.\n'
         'stale_after: 2020-01-01T00:00:00\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Alpha body.\n',
         encoding='utf-8',
     )
@@ -685,7 +685,7 @@ def test_check_ignores_nested_and_indented_fences(wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Alpha lead.\n\n'
         '- Example:\n\n'
         '  ```markdown\n'
@@ -714,7 +714,7 @@ def test_check_urls_head_403_fallback_and_trailing_punctuation(monkeypatch, wiki
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Alpha claim[^s1].\n\n'
         '[^s1]: See https://example.org/protected.\n',
         encoding='utf-8',
@@ -759,7 +759,7 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, wiki, monkeypatch)
         encoding='utf-8',
     )
     (wiki / 'clean_dir' / 'good.md').write_text(
-        '---\ntype: concept\ntitle: Good\ndescription: Clean page.\n---\n\nGood body.\n',
+        '---\ntype: concept\ntitle: Good\ndescription: Clean page.\n---\n\n# Good\n\nGood body.\n',
         encoding='utf-8',
     )
     (wiki / 'broken_dir').mkdir()
@@ -922,7 +922,7 @@ def test_check_edge_cases_anchors_stale_and_index_json(wiki):
         'type: concept\n'
         'title: Has Space\n'
         'description: Target with space.\n'
-        '---\n\n'
+        '---\n\n# Has Space\n\n'
         'Back to [Alpha](./alpha.md).\n',
         encoding='utf-8',
     )
@@ -932,7 +932,7 @@ def test_check_edge_cases_anchors_stale_and_index_json(wiki):
         'title: Alpha\n'
         'description: First concept.\n'
         'stale_after: not-a-date\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'See [First](#notes), [Second](#notes-1), [Missing](#notes-2), '
         'and [Space](./has%20space.md).\n\n'
         '## Notes\n\nFirst.\n\n'
@@ -1143,7 +1143,7 @@ def test_check_images_and_assets(wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: Images and assets test.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Alpha claim.[^s1]\n\n'
         f'![{long_alt}](./assets/plot.svg)\n\n'
         'See also [Linked asset](./assets/linked.png).\n\n'
@@ -1160,7 +1160,7 @@ def test_check_images_and_assets(wiki):
         'type: concept\n'
         'title: Gamma\n'
         'description: Topic image checks.\n'
-        '---\n\n'
+        '---\n\n# Gamma\n\n'
         'Gamma claim.[^s1]\n\n'
         '![](./assets/diagram.svg)\n\n'
         '![Missing](./assets/missing.png)\n\n'
@@ -1189,7 +1189,7 @@ def test_check_images_and_assets(wiki):
         'type: concept\n'
         'title: Gamma\n'
         'description: Topic image checks.\n'
-        '---\n\n'
+        '---\n\n# Gamma\n\n'
         'Gamma claim.[^s1]\n\n'
         '![Topic diagram](./assets/diagram.svg)\n\n'
         '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-07)\n',
@@ -1208,7 +1208,7 @@ def test_check_figure_captions_and_licenses(wiki):
     for name in ('a.svg', 'b.svg', 'c.svg', 'd.svg'):
         (wiki / 'assets' / name).write_text('<svg/>', encoding='utf-8')
     (wiki / 'alpha.md').write_text(
-        '---\ntype: concept\ntitle: Alpha\ndescription: Figure checks.\n---\n\n'
+        '---\ntype: concept\ntitle: Alpha\ndescription: Figure checks.\n---\n\n# Alpha\n\n'
         'Alpha claim.[^s1]\n\n'
         '```mermaid\nflowchart LR\n  A --> B\n```\n\n'
         '*Figure: Cited mermaid.*[^s1]\n\n'
@@ -1242,7 +1242,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
     # 1. Default max_sections=6 excludes ## See also; 7 body sections triggers too_many_sections.
     six_secs = '\n\n'.join(f'## Sec {i}\n\nBody text {i}.[^s1]' for i in range(1, 7))
     (wiki / 'alpha.md').write_text(
-        '---\ntype: concept\ntitle: Alpha\ndescription: Six sections plus See also.\n---\n\n'
+        '---\ntype: concept\ntitle: Alpha\ndescription: Six sections plus See also.\n---\n\n# Alpha\n\n'
         'Lead paragraph.[^s1]\n\n'
         f'{six_secs}\n\n'
         '## See also\n\n'
@@ -1257,7 +1257,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
     )
     seven_secs = '\n\n'.join(f'## Sec {i}\n\nBody text {i}.[^s1]' for i in range(1, 8))
     (wiki / 'beta.md').write_text(
-        '---\ntype: concept\ntitle: Beta\ndescription: Seven sections.\n---\n\n'
+        '---\ntype: concept\ntitle: Beta\ndescription: Seven sections.\n---\n\n# Beta\n\n'
         'Lead paragraph.[^s1]\n\n'
         f'{seven_secs}\n\n'
         '[^s1]: [Doc](https://example.org/2) (accessed 2026-12-07)\n',
@@ -1266,7 +1266,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
 
     # 2. list_without_intro, prose_list_item & uncited_list; an introduced protocol list is clean.
     (wiki / 'gamma.md').write_text(
-        '---\ntype: concept\ntitle: Gamma\ndescription: Bullet-heavy concept.\n---\n\n'
+        '---\ntype: concept\ntitle: Gamma\ndescription: Bullet-heavy concept.\n---\n\n# Gamma\n\n'
         'Short lead.[Alpha](./alpha.md)\n\n'
         '## Details\n\n'
         '- First uncited bullet item with plenty of words to push the block over threshold.\n'
@@ -1282,7 +1282,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
         encoding='utf-8',
     )
     (wiki / 'delta.md').write_text(
-        '---\ntype: protocol\ntitle: Delta\ndescription: Protocol with steps.\n---\n\n'
+        '---\ntype: protocol\ntitle: Delta\ndescription: Protocol with steps.\n---\n\n# Delta\n\n'
         'Protocol lead.[Alpha](./alpha.md)\n\n'
         '## Procedure\n\n'
         'Run these steps in order:\n\n'
@@ -1298,7 +1298,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
 
     # 3. skipped_heading_level & empty_section.
     (wiki / 'epsilon.md').write_text(
-        '---\ntype: concept\ntitle: Epsilon\ndescription: Heading issues.\n---\n\n'
+        '---\ntype: concept\ntitle: Epsilon\ndescription: Heading issues.\n---\n\n# Epsilon\n\n'
         'Lead.[Alpha](./alpha.md)\n\n'
         '## Parent\n\n'
         '### Valid child\n\n'
@@ -1311,13 +1311,13 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
         encoding='utf-8',
     )
     (wiki / 'zeta.md').write_text(
-        '---\ntype: concept\ntitle: Zeta\ndescription: Starts at H3.\n---\n\n'
+        '---\ntype: concept\ntitle: Zeta\ndescription: Starts at H3.\n---\n\n# Zeta\n\n'
         '### Bad start\n\n'
         'Content.[Alpha](./alpha.md)\n',
         encoding='utf-8',
     )
     (wiki / 'eta.md').write_text(
-        '---\ntype: concept\ntitle: Eta\ndescription: Parent with child subsection.\n---\n\n'
+        '---\ntype: concept\ntitle: Eta\ndescription: Parent with child subsection.\n---\n\n# Eta\n\n'
         'Lead.[Alpha](./alpha.md)\n\n'
         '## Parent\n\n'
         '### Child\n\n'
@@ -1358,7 +1358,7 @@ def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'Claims[^doi] [^oa] [^local] [^arxiv] [^abs] [^gone].\n\n'
         '[^doi]: [DOI](https://doi.org/10.1/a) (p. 1, full-text)\n'
         '[^oa]: [DOI](https://doi.org/10.1/b) · [PDF](https://example.org/b.pdf) (p. 1, full-text)\n'
@@ -1376,7 +1376,7 @@ def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(wiki):
 
 
 def _page(title: str, body: str) -> str:
-    return f'---\ntype: concept\ntitle: {title}\ndescription: {title} page.\n---\n\n{body}\n'
+    return f'---\ntype: concept\ntitle: {title}\ndescription: {title} page.\n---\n\n# {title}\n\n{body}\n'
 
 
 def test_mv_page_rewrites_links_and_moves_index_entry(tmp_path):
@@ -1465,7 +1465,7 @@ def test_check_long_paragraph_and_followup_citation(tmp_path):
         'type: concept\n'
         'title: Alpha\n'
         'description: Readability and follow-up citation checks.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         '# Alpha\n\n'
         f'{long_para}[^s1]\n\n'
         f'{followup_para}\n\n'
@@ -1480,10 +1480,10 @@ def test_check_long_paragraph_and_followup_citation(tmp_path):
     assert rep['ok'] is True
     long_lines = [w['line'] for w in rep['warnings'] if w['code'] == 'long_paragraph']
     uncited_lines = [w['line'] for w in rep['warnings'] if w['code'] == 'uncited_paragraph']
-    assert long_lines == [9]
-    # Paragraph 2 (line 11) is exempted as an immediate follow-up to cited paragraph 1;
-    # paragraph 3 (line 13) and the opening paragraph under ## Next (line 17) are flagged.
-    assert uncited_lines == [13, 17]
+    assert long_lines == [11]
+    # Paragraph 2 (line 13) is exempted as an immediate follow-up to cited paragraph 1;
+    # paragraph 3 (line 15) and the opening paragraph under ## Next (line 19) are flagged.
+    assert uncited_lines == [15, 19]
 
 
 def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
@@ -1498,7 +1498,7 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
         'type: concept\n'
         'title: Alpha\n'
         'description: Parametric limits and ignore_warnings test.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         '# Alpha\n\n'
         f'{para_50}[^s1]\n\n'
         f'{uncited_30}\n\n'
@@ -1574,7 +1574,7 @@ def test_check_warns_on_inline_external_link(tmp_path):
         'type: concept\n'
         'title: Alpha\n'
         'description: Alpha concept.\n'
-        '---\n\n'
+        '---\n\n# Alpha\n\n'
         'See [Example](https://example.com) and footnote.[^src]\n\n'
         '[^src]: Example — [Site](https://example.com) (accessed 2026-12-10)\n',
         encoding='utf-8',
@@ -1585,4 +1585,26 @@ def test_check_warns_on_inline_external_link(tmp_path):
     inline_warns = [w for w in rep['warnings'] if w['code'] == 'inline_external_link']
     assert len(inline_warns) == 1
     assert inline_warns[0]['page'] == 'alpha.md'
-    assert inline_warns[0]['line'] == 7
+    assert inline_warns[0]['line'] == 9
+
+
+def test_check_title_h1(wiki):
+    (wiki / 'alpha.md').write_text(
+        '---\ntype: concept\ntitle: Alpha\ndescription: Missing H1.\n---\n\nAlpha body.[^s1]\n\n'
+        '[^s1]: Smith (2024) — [DOI](https://doi.org/10.1234/alpha) · [PDF](https://arxiv.org/pdf/2401.00001) (p. 2, full-text)\n',
+        encoding='utf-8',
+    )
+    (wiki / 'beta.md').write_text(
+        '---\ntype: concept\ntitle: Beta\ndescription: Wrong and extra H1.\n---\n\n# Other\n\nBeta builds on [Alpha](./alpha.md).\n\n# Again\n\n'
+        '```\n# not a heading\n```\n',
+        encoding='utf-8',
+    )
+    rep = podarcis.check_cmd(wiki)
+    msgs = {(w['page'], w['message']) for w in rep['warnings'] if w['code'] == 'title_h1'}
+    assert msgs == {
+        ('alpha.md', 'Page must open with "# Alpha" right after the frontmatter.'),
+        ('beta.md', 'H1 "Other" does not match frontmatter title "Beta".'),
+        ('beta.md', 'Page has 2 H1 headings; keep only the title H1.'),
+    }
+    rep = podarcis.check_cmd(wiki, ignore_warnings=['title_h1'])
+    assert not [w for w in rep['warnings'] if w['code'] == 'title_h1']

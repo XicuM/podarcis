@@ -809,6 +809,22 @@ def check_cmd(
         meta, has_fm, body_start, lines, body_numbered, headings = parsed[path]
         is_reserved = path.name in RESERVED
 
+        title = str(meta.get('title') or '').strip() if isinstance(meta, dict) else ''
+        if title:
+            h1s = [(ln, m.group(2).strip()) for ln, text in body_numbered
+                   if (m := HEADING_RE.match(text)) and len(m.group(1)) == 1]
+            first = next(((ln, text) for ln, text in body_numbered if text.strip()), None)
+            first_h1 = HEADING_RE.match(first[1]) if first else None
+            if not first_h1 or len(first_h1.group(1)) != 1:
+                warnings.append({'code': 'title_h1', 'page': rel, 'line': first[0] if first else body_start + 1,
+                                 'message': f'Page must open with "# {title}" right after the frontmatter.'})
+            elif first_h1.group(2).strip() != title:
+                warnings.append({'code': 'title_h1', 'page': rel, 'line': first[0],
+                                 'message': f'H1 "{first_h1.group(2).strip()}" does not match frontmatter title "{title}".'})
+            if len(h1s) > 1:
+                warnings.append({'code': 'title_h1', 'page': rel, 'line': h1s[1][0],
+                                 'message': f'Page has {len(h1s)} H1 headings; keep only the title H1.'})
+
         if not is_reserved:
             if not has_fm:
                 errors.append({'code': 'frontmatter_missing', 'page': rel, 'message': 'Missing YAML frontmatter.'})

@@ -4,7 +4,7 @@ Podarcis pages follow Wikipedia's encyclopedic conventions adapted for personal 
 
 ## Section outlines by `type`
 
-Use these as lightweight defaults rather than rigid templates—omit sections that do not apply and split overgrown sections into their own pages using Summary style. Use `##` for sections and `###` for subsections without skipping levels (the frontmatter `title` serves as the implicit H1).
+Use these as lightweight defaults rather than rigid templates—omit sections that do not apply and split overgrown sections into their own pages using Summary style. Use `##` for sections and `###` for subsections without skipping levels (the title H1 right after the frontmatter is the only `#` heading).
 
 - **`concept`:** Lead (1–2 paragraphs) → Mechanism / Architecture → Trade-offs / Limitations → Applications / Comparisons → See also
 - **`decision`:** Lead → Context → Chosen approach → Alternatives considered → Consequences
@@ -21,6 +21,8 @@ title: Gene regulation
 description: Transcriptional and post-transcriptional mechanisms that control when, where, and how much RNA or protein a cell produces.
 status: active
 ---
+
+# Gene regulation
 
 **Gene regulation** comprises the molecular mechanisms that control when, where, and at what rate a cell transcribes DNA into RNA and translates RNA into functional protein.[^alberts_2022] By modulating expression levels without altering the underlying genome sequence, regulatory networks allow genetically identical cells to differentiate into distinct tissues and respond dynamically to environmental signals.[^alberts_2022][^ptashne_2004]
 

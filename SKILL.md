@@ -29,7 +29,7 @@ uv run scripts/podarcis.py setup <path> [--remote <url>] [--read-only]
 - `max_lines` (300), `max_sections` (6), `max_pages_per_dir` (10), `max_paragraph_words` (140), `max_list_item_words` (40): limits that `check` warns about.
 - `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`).
 - `allowed_sources`: when non-empty, a strict allowlist of citation domains (e.g., `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`).
-- `ignore_warnings`: a YAML list of warning codes to suppress; never affects errors.
+- `ignore_warnings`: a YAML list of warning codes to suppress; never affects errors. Add `title_h1` to stop requiring a title H1 (see OKF page format).
 - `error_on_warnings`: a YAML list of warning codes to treat as errors (exit code 1), e.g. to block uncited prose in CI.
 
 The user config alone may also hold `openalex_api_key`, used by `openalex_cli.py` when `OPENALEX_API_KEY` is unset. Never write it to `podarcis.yaml` (it is committed; `check` refuses it), and never print or repeat its value.
@@ -98,6 +98,8 @@ status: active               # optional: active, draft, deprecated
 stale_after: 2027-01-15      # optional YYYY-MM-DD for fast-moving internal docs
 ---
 
+# Gene regulation
+
 Gene regulation controls when, where, and how much RNA or protein a cell produces.[^smith_2024]
 
 Preliminary single-cell assays suggest isoform switching precedes promoter silencing.[^jones_2025] See [Isoform switching](./isoform_switching.md) for details.
@@ -110,6 +112,8 @@ The team standardized on pipeline B for 2026 runs.[^arch_doc]
 [^jones_2025]: Jones & Lee (2025) — [Paper](https://doi.org/10.1234/paywalled) (abstract-only)
 [^arch_doc]: Q3 Pipeline Review — [GitLab](https://gitlab.example.com/group/repo/-/blob/abc123/decisions.md#pipeline-b) (accessed 2026-10-14)
 ```
+
+Every page opens with a single `# <title>` H1 right after the frontmatter, matching `title` (`check` warns `title_h1` otherwise; wikis whose renderer already shows the title can opt out with `ignore_warnings: [title_h1]`), and uses `##` for sections.
 
 Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` at any depth) need no concept frontmatter.
 
