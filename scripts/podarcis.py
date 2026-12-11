@@ -1201,13 +1201,27 @@ def check_cmd(
                     'message': f'Footnote [^{fid}] URL {reason}: {url}',
                 })
 
-    ignored_codes = {s.strip() for s in (ignore_warnings or []) if s.strip()}
-    if ignored_codes:
-        warnings = [w for w in warnings if w.get('code') not in ignored_codes]
-    promoted_codes = {s.strip() for s in (error_on_warnings or []) if s.strip()}
-    if promoted_codes:
-        errors += [w for w in warnings if w.get('code') in promoted_codes]
-        warnings = [w for w in warnings if w.get('code') not in promoted_codes]
+    # Wiki-level codes from podarcis.yaml, plus per-page codes from each page's frontmatter.
+    wiki_codes = {key: {s.strip() for s in (vals or []) if s.strip()}
+                  for key, vals in (('ignore_warnings', ignore_warnings), ('error_on_warnings', error_on_warnings))}
+    page_codes: dict[str, dict[str, set[str]]] = {}
+    for path, (meta, *_rest) in parsed.items():
+        rel = path.relative_to(wiki).as_posix()
+        for key in wiki_codes:
+            vals = meta.get(key) if isinstance(meta, dict) else None
+            if vals is None:
+                continue
+            if not isinstance(vals, list):
+                errors.append({'code': 'frontmatter_invalid', 'page': rel, 'message': f'{key} must be a YAML list of warning codes.'})
+                continue
+            page_codes.setdefault(rel, {})[key] = {str(v).strip() for v in vals if str(v).strip()}
+
+    def codes(w: dict, key: str) -> set[str]:
+        return wiki_codes[key] | page_codes.get(w.get('page'), {}).get(key, set())
+
+    warnings = [w for w in warnings if w.get('code') not in codes(w, 'ignore_warnings')]
+    errors += [w for w in warnings if w.get('code') in codes(w, 'error_on_warnings')]
+    warnings = [w for w in warnings if w.get('code') not in codes(w, 'error_on_warnings')]
 
     return {
         'ok': len(errors) == 0,

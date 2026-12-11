@@ -1608,3 +1608,24 @@ def test_check_title_h1(wiki):
     }
     rep = podarcis.check_cmd(wiki, ignore_warnings=['title_h1'])
     assert not [w for w in rep['warnings'] if w['code'] == 'title_h1']
+
+
+def test_check_page_frontmatter_ignores_or_promotes_warnings(tmp_path):
+    v = tmp_path / 'wiki'
+    v.mkdir()
+    (v / 'index.md').write_text('# Index\n\n- [A](./a.md)\n- [B](./b.md)\n- [C](./c.md)\n', encoding='utf-8')
+    for name, extra in (('a', 'ignore_warnings: [title_h1]\n'),
+                        ('b', 'error_on_warnings: [title_h1]\n'),
+                        ('c', 'ignore_warnings: title_h1\n')):
+        (v / f'{name}.md').write_text(
+            f'---\ntype: concept\ntitle: {name.upper()}\ndescription: Page {name}.\n{extra}---\n\nNo title heading here.\n',
+            encoding='utf-8',
+        )
+    proc = run_cli('check', str(v), '--json')
+    rep = json.loads(proc.stdout)
+    title_warn_pages = {w['page'] for w in rep['warnings'] if w['code'] == 'title_h1'}
+    error_pairs = {(e['page'], e['code']) for e in rep['errors']}
+    assert proc.returncode == 1
+    assert title_warn_pages == {'c.md'}  # a.md silenced, b.md promoted, c.md's bad value has no effect
+    assert ('b.md', 'title_h1') in error_pairs
+    assert ('c.md', 'frontmatter_invalid') in error_pairs
