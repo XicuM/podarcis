@@ -184,7 +184,7 @@ def resolve_wiki(target: str | None, registry_path: Path) -> Path:
         vp = Path(info['path']).expanduser().resolve()
         if cwd == vp or cwd.is_relative_to(vp):
             return vp
-    if (cwd / 'podarcis.yaml').is_file() or (cwd / 'index.md').is_file():
+    if (cwd / 'podarcis.yaml').is_file():
         return cwd
     if len(entries) == 1:
         only = next(iter(entries.values()))
@@ -374,6 +374,11 @@ def setup_cmd(
             f'# {wiki_path.name}\n', encoding='utf-8'
         )
         (wiki_path / '.gitignore').write_text('files/\n', encoding='utf-8')
+        (wiki_path / 'podarcis.yaml').write_text(
+            '# Podarcis wiki: https://github.com/XicuM/podarcis\n'
+            '# Per-wiki settings (see the Configuration section of its README).\n',
+            encoding='utf-8',
+        )
 
     # Every writable wiki is versioned so agent edits can be reviewed and undone.
     # A wiki nested inside an existing repo is already versioned: never nest a repo.

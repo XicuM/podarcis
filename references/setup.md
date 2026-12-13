@@ -25,7 +25,7 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
    | `<path>` | Without `--remote` | With `--remote <url>` |
    |---|---|---|
-   | New or empty | Creates `index.md` and `.gitignore` (`files/`) | Clones `<url>`; an empty remote gets the same scaffold |
+   | New or empty | Creates `index.md`, `.gitignore` (`files/`), and a `podarcis.yaml` marker | Clones `<url>`; an empty remote gets the same scaffold |
    | Existing | Leaves its files as they are | Same, and adds `<url>` as `origin` |
 
    - **Git:** Every writable wiki is versioned, so `setup` runs `git init` unless `<path>` is already inside a Git work tree. A wiki nested in a larger repo uses that repo, and `--remote` refuses it rather than change that repo's remote.

@@ -75,7 +75,7 @@ When the user asks to save a recurring external source (such as a GitLab wiki/re
 
 ```text
 my-wiki/                    # Any path on disk, registered in ~/.config/podarcis/wikis.yaml
-├── podarcis.yaml            # Optional per-wiki overrides (see Configuration)
+├── podarcis.yaml            # Marks the wiki root (created by setup); per-wiki overrides (see Configuration)
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only
 ├── assets/                  # Optional, tracked: SVG/PNG/WebP figures referenced by pages

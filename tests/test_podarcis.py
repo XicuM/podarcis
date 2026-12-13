@@ -264,6 +264,7 @@ def test_setup_create_register_and_clone(tmp_path):
     assert not (new_v / 'wiki').exists()
     assert not (new_v / 'AGENTS.md').exists()
     assert (new_v / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
+    assert (new_v / 'podarcis.yaml').read_text(encoding='utf-8').startswith('# Podarcis wiki')
     assert (new_v / '.git').is_dir()
     assert podarcis.check_cmd(new_v)['ok'] is True
 
@@ -1664,3 +1665,15 @@ def test_check_changed_scopes_warnings_not_errors(wiki):
     report = json.loads(run_cli('check', str(wiki), '--changed', '--json').stdout)
     assert {e['page'] for e in report['errors']} >= {'alpha.md'}
     assert report['warnings'] and {w['page'] for w in report['warnings']} <= {'gamma.md', 'beta.md'}
+
+
+def test_resolve_wiki_needs_registry_or_marker(tmp_path, monkeypatch):
+    reg = tmp_path / 'wikis.yaml'
+    docs = tmp_path / 'docs'
+    docs.mkdir()
+    (docs / 'index.md').write_text('# Docs\n', encoding='utf-8')
+    monkeypatch.chdir(docs)
+    with pytest.raises(ValueError, match='Specify a wiki'):
+        podarcis.resolve_wiki(None, reg)
+    (docs / 'podarcis.yaml').write_text('# Podarcis wiki\n', encoding='utf-8')
+    assert podarcis.resolve_wiki(None, reg) == docs.resolve()
