@@ -1311,7 +1311,7 @@ def _format_issue(level: str, item: dict[str, object]) -> str:
 
 def _print_summary_text(summary: dict[str, object]) -> None:
     status = 'OK' if summary['ok'] else 'FAIL'
-    print(f'{status}: {summary["pages"]} pages, {summary["errors"]} errors, {summary["warnings"]} warnings')
+    print(f'Podarcis check {status}: {summary["pages"]} pages, {summary["errors"]} errors, {summary["warnings"]} warnings')
     if summary['error_codes']:
         codes = ', '.join(f'{k}={v}' for k, v in summary['error_codes'].items())
         print(f'errors: {codes}')
@@ -1418,7 +1418,7 @@ def main() -> None:
             else:
                 label = st['name'] or Path(str(st['path'])).name
                 ro = ' [read-only]' if st['read_only'] else ''
-                print(f'wiki: {label}{ro} ({st["path"]})')
+                print(f'Podarcis {VERSION} · wiki: {label}{ro} ({st["path"]})')
                 g = st['git']
                 if g is None:
                     print('git: none' if st['git_installed'] else 'git: not installed')
