@@ -34,6 +34,7 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
 ## Optional follow-ups
 
+- **Nightly maintenance:** If the wiki has a remote and saved sources in `AGENTS.md`, mention once that an agent can synthesize and garden it unattended every night ([nightly maintenance](nightly.md)). Do not repeat the offer if declined.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so DOI, Drive, and GitLab citations open inside Obsidian.
 
 ## Watch out
