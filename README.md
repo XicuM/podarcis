@@ -8,7 +8,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
-[![Format: OKF Markdown](https://img.shields.io/badge/Format-OKF%20Markdown-34d399.svg)](SKILL.md)
+[![Format: OKF Markdown](https://img.shields.io/badge/Format-OKF%20Markdown-34d399.svg)](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
 
 <br>
 
@@ -23,7 +23,7 @@ Podarcis is an AI agent skill for building and maintaining **[Open Knowledge For
 - **Zero repo bloat:** Papers, slide decks, and internal docs are read ephemerally and discarded after synthesis—only clean Markdown is committed to Git.
 - **Honest, verifiable citations:** Every claim links to a canonical URL or DOI footnote tagged with `(p. 4, full-text)`, `(abstract-only)`, or `(accessed YYYY-MM-DD)` so you always know what was actually read.
 - **Wikipedia-style coherence:** Single-concept pages, focused summaries, and strict separation between cited facts and inferences prevent wiki rot as your knowledge base grows.
-- **Plain Git + Markdown:** Works natively with Obsidian, VS Code, GitHub, and any AI agent. Teammates just `git clone` a wiki and start contributing.
+- **Plain Git + Markdown:** Works natively with Obsidian, VS Code, GitHub, and any agent that supports skills (Claude Code, Codex, OpenCode, …). Teammates just `git clone` a wiki and start contributing.
 
 ## Quick Start
 
@@ -52,6 +52,7 @@ Once installed, just talk to your agent in plain English:
 | **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. |
 | **Garden** | *"Garden my ml wiki: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
 | **Restrict sources** | *"In the lab wiki, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
+| **Maintain it nightly** | *"Set up nightly maintenance for the lab wiki"* | Configures an unattended agent that synthesizes new sources and gardens the wiki each night, opening a merge request for you to review ([guide](references/nightly.md)). |
 
 Your agent never pushes on its own: it commits locally and asks whether to push.
 
@@ -82,7 +83,7 @@ Wikis are plain folders on disk (registered in `~/.config/podarcis/wikis.yaml`) 
 
 ```text
 my-wiki/
-├── podarcis.yaml            # Optional per-wiki rules (page size limits, internet search policy)
+├── podarcis.yaml            # Marks a Podarcis wiki; optional per-wiki rules (page size limits, search policy)
 ├── .gitignore               # Keeps untracked local paywalled PDFs out of Git
 ├── index.md                 # Entry map linking top-level concepts and topic folders
 ├── <concept>.md             # Clean snake_case concept pages with footnote citations
@@ -110,6 +111,14 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.
+
+## Development
+
+Run the tests with all scripts' dependencies:
+
+```bash
+uv run --with pytest --with pyyaml --with httpx --with polite-http --with pymupdf --with pymupdf4llm --with python-docx --with python-pptx --with openpyxl pytest tests
+```
 
 ## License
 
