@@ -30,6 +30,7 @@ KNOWN_CONFIG_KEYS = frozenset({
     'max_list_item_words',
     'search_mode',
     'allowed_sources',
+    'types',
     'ignore_warnings',
     'error_on_warnings',
     'openalex_api_key',
@@ -81,6 +82,7 @@ def load_config(
         'max_list_item_words': 40,
         'search_mode': 'open',
         'allowed_sources': [],
+        'types': [],
         'ignore_warnings': [],
         'error_on_warnings': [],
         'openalex_api_key': None,
@@ -137,7 +139,7 @@ def load_config(
                     f'move it to {config_path} or the OPENALEX_API_KEY environment variable.'
                 )
             cfg['openalex_api_key'] = str(raw['openalex_api_key']).strip() or None
-        for key in ('ignore_warnings', 'error_on_warnings'):
+        for key in ('types', 'ignore_warnings', 'error_on_warnings'):
             if key in raw and raw[key] is not None:
                 if not isinstance(raw[key], list):
                     raise ValueError(f'{key} in {path} must be a YAML list.')
@@ -682,6 +684,7 @@ def status_cmd(wiki: Path, registry_path: Path, config_path: Path) -> dict[str, 
         max_list_item_words=int(cfg['max_list_item_words']),
         ignore_warnings=cfg['ignore_warnings'],
         error_on_warnings=cfg['error_on_warnings'],
+        types=cfg['types'],
     )
     if config_warnings:
         report['warnings'] = config_warnings + report['warnings']
@@ -691,7 +694,7 @@ def status_cmd(wiki: Path, registry_path: Path, config_path: Path) -> dict[str, 
         'read_only': read_only,
         'git_installed': shutil.which('git') is not None,
         'git': _git_info(wiki),
-        'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources']},
+        'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources'], 'types': cfg['types']},
         'health': _summarize_report(report),
     }
 
@@ -749,6 +752,7 @@ def check_cmd(
     max_list_item_words: int = 40,
     ignore_warnings: list[str] | None = None,
     error_on_warnings: list[str] | None = None,
+    types: list[str] | None = None,
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
     if not wiki.is_dir():
@@ -834,6 +838,9 @@ def check_cmd(
                 ptype = meta.get('type')
                 if not isinstance(ptype, str) or not ptype.strip():
                     errors.append({'code': 'missing_type', 'page': rel, 'message': 'OKF frontmatter requires non-empty type.'})
+                elif types and ptype.strip() not in types:
+                    warnings.append({'code': 'unknown_type', 'page': rel,
+                                     'message': f'type {ptype.strip()!r} is not in podarcis.yaml types: {", ".join(types)}.'})
                 if not str(meta.get('title') or '').strip():
                     warnings.append({'code': 'missing_title', 'page': rel, 'message': 'Frontmatter lacks title.'})
                 if not str(meta.get('description') or '').strip():
@@ -1155,6 +1162,17 @@ def check_cmd(
             if len(substantial) >= 2 and any(s1.isdisjoint(s2) for i, s1 in enumerate(substantial) for s2 in substantial[i + 1:]):
                 warnings.append({'code': 'disjoint_citations', 'page': rel, 'message': 'Sections cite disjoint footnote sets; page may cover multiple concepts.'})
 
+    by_title: dict[str, list[str]] = {}
+    for p in concept_paths:
+        meta = parsed[p][0]
+        title = str(meta.get('title') or '').strip() if isinstance(meta, dict) else ''
+        if title:
+            by_title.setdefault(title.casefold(), []).append(p.relative_to(wiki).as_posix())
+    for rels in by_title.values():
+        for rel in rels if len(rels) > 1 else []:
+            others = ', '.join(r for r in rels if r != rel)
+            warnings.append({'code': 'duplicate_title', 'page': rel, 'message': f'Same title as {others}; merge them or retitle one.'})
+
     if len(concept_paths) >= 3:
         for p in concept_paths:
             if not incoming[p]:
@@ -1229,6 +1247,24 @@ def check_cmd(
         'warnings': warnings,
         'stats': {'pages': len(concept_paths), 'abstract_only': abstract_only},
     }
+
+
+def _git_changed(wiki: Path) -> list[str]:
+    """Return wiki-relative paths that Git reports as modified, staged, or untracked."""
+    run = lambda *a: subprocess.run(['git', '-C', str(wiki), *a], capture_output=True, text=True, check=False)
+    prefix = run('rev-parse', '--show-prefix')
+    if prefix.returncode != 0:
+        raise ValueError(f'--changed needs a Git work tree; {wiki} is not one.')
+    entries = run('status', '--porcelain', '-z', '-uall', '--', '.').stdout.split('\0')
+    paths: list[str] = []
+    skip = False
+    for entry in entries:
+        if skip or len(entry) < 4:
+            skip = False
+            continue
+        skip = entry[0] in 'RC'  # rename/copy: the next entry is the old path
+        paths.append(entry[3:].removeprefix(prefix.stdout.strip()))
+    return paths
 
 
 def _filter_report(report: dict[str, object], wiki: Path, paths: list[str]) -> dict[str, object]:
@@ -1323,6 +1359,7 @@ def main() -> None:
     p_check.add_argument('--max-pages-per-dir', type=int, default=None)
     p_check.add_argument('--max-paragraph-words', type=int, default=None)
     p_check.add_argument('--max-list-item-words', type=int, default=None)
+    p_check.add_argument('--changed', action='store_true', help='Show warnings only for files Git reports as changed or untracked (errors stay wiki-wide)')
     p_check.add_argument('--check-urls', action='store_true', help='Probe footnote HTTP/HTTPS URLs and warn on failures')
     p_check.add_argument('--errors-only', action='store_true', help='Hide warnings in text output')
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
@@ -1386,7 +1423,8 @@ def main() -> None:
                     print(f'git: {g["branch"]} ({state}, remote: {remote})')
                 c = st['policy']
                 sources = ', '.join(c['allowed_sources']) if c['allowed_sources'] else 'any'
-                print(f'policy: search_mode={c["search_mode"]} | allowed_sources={sources}')
+                types = ', '.join(c['types']) if c['types'] else 'any'
+                print(f'policy: search_mode={c["search_mode"]} | allowed_sources={sources} | types={types}')
                 h = st['health']
                 err_detail = (
                     ' (' + ', '.join(f'{k}={v}' for k, v in h['error_codes'].items()) + ')'
@@ -1454,10 +1492,16 @@ def main() -> None:
                 max_list_item_words=max_list_item_words,
                 ignore_warnings=cfg['ignore_warnings'],
                 error_on_warnings=cfg['error_on_warnings'],
+                types=cfg['types'],
             )
             if config_warnings:
                 report['warnings'] = config_warnings + report['warnings']
-            report = _filter_report(report, wiki_path, filter_paths)
+            if args.changed:
+                changed = _git_changed(wiki_path)
+                scoped = _filter_report(report, wiki_path, filter_paths + changed) if filter_paths + changed else {'warnings': []}
+                report = {**report, 'warnings': scoped['warnings']}
+            else:
+                report = _filter_report(report, wiki_path, filter_paths)
             if args.json:
                 if args.summary:
                     print(json.dumps(_summarize_report(report), ensure_ascii=False, indent=2))

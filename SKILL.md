@@ -24,11 +24,12 @@ uv run scripts/podarcis.py wikis
 uv run scripts/podarcis.py setup <path> [--remote <url>] [--read-only]
 ```
 
-**Configuration.** User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`); `<wiki>/podarcis.yaml` overrides them per wiki and accepts only these nine keys (never add custom keys such as `sources:`). A key set in `podarcis.yaml` replaces the user value entirely, lists included, so copy any user entries you want to keep. Edit the user config when the user asks for all wikis, and `podarcis.yaml` (committed with the wiki) when they ask for one wiki or a team policy:
+**Configuration.** User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`); `<wiki>/podarcis.yaml` overrides them per wiki and accepts only these ten keys (never add custom keys such as `sources:`). A key set in `podarcis.yaml` replaces the user value entirely, lists included, so copy any user entries you want to keep. Edit the user config when the user asks for all wikis, and `podarcis.yaml` (committed with the wiki) when they ask for one wiki or a team policy:
 
 - `max_lines` (300), `max_sections` (6), `max_pages_per_dir` (10), `max_paragraph_words` (140), `max_list_item_words` (40): limits that `check` warns about.
-- `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`).
-- `allowed_sources`: when non-empty, a strict allowlist of citation domains (e.g., `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`).
+- `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`). It governs how you search; `check` cannot see that, so teams that need enforcement also set `allowed_sources`.
+- `allowed_sources`: when non-empty, a strict allowlist of citation domains (e.g., `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`); `check` warns `disallowed_source` on any other footnote URL.
+- `types`: when non-empty, the allowed frontmatter `type` values (exact match); `check` warns `unknown_type` on others.
 - `ignore_warnings`: a YAML list of warning codes to suppress; never affects errors.
 - `error_on_warnings`: a YAML list of warning codes to treat as errors (exit code 1), e.g. to block uncited prose in CI.
 
@@ -40,28 +41,29 @@ The user config alone may also hold `openalex_api_key`, used by `openalex_cli.py
 
 1. **Orient & sync:**
    - **Pick the wiki:** If the user did not name one, check whether the current working directory is a wiki or run `podarcis.py wikis`; ask if several could apply.
-   - **Status:** Run `uv run scripts/podarcis.py status "<wiki>"` (omitting `"<wiki>"` auto-detects from `cwd` or a single-wiki registry; pass `--json` for structured output). It shows `read_only`, Git branch, clean state and remote, `search_mode`, `allowed_sources`, and health counts in one call.
-   - **Read-only:** For read-only questions, or any wiki with `read_only: true`, stop after syncing (pulling only), mapping, and reading the relevant pages. Never edit, garden, commit, or push a `read_only` wiki; tell the user if they ask to modify it.
+   - **Team rules:** Read `<wiki-path>/AGENTS.md` if present: saved upstream sources, CLI/MCP instructions, and team conventions, which override the defaults in this skill.
+   - **Status:** Run `uv run scripts/podarcis.py status "<wiki>"` (omitting `"<wiki>"` auto-detects from `cwd` or a single-wiki registry; pass `--json` for structured output). It shows `read_only`, Git branch, clean state and remote, `search_mode`, `allowed_sources`, `types`, and health counts in one call.
+   - **Read-only:** For read-only questions, or any wiki with `read_only: true`, stop after syncing (pulling only), mapping, and reading the relevant pages. Answer from those pages, linking each one you rely on; if the wiki does not cover the question, say so and offer to research and add it (within `search_mode`). Never edit, garden, commit, or push a `read_only` wiki; tell the user if they ask to modify it.
    - **No Git:** If status shows `git: not installed`, stop and ask the user to install git. If a writable wiki shows `git: none`, run `uv run scripts/podarcis.py setup "<wiki-path>"` before editing.
    - **Sync:** Never touch uncommitted user changes; ask before pulling if dirty. Otherwise, only when status shows `remote: yes` (not `no` or `not pushed yet`), run `git -C "<wiki-path>" pull --rebase`; if it conflicts, stop and ask the user how to resolve it.
 2. **Map existing knowledge:** Run `uv run scripts/podarcis.py index "<wiki>" [subpath]` (or `rg` inside `<wiki-path>`) before creating or editing any page. For broad queries spanning many folders or multiple wikis, delegate read-only exploration to subagents when available.
-3. **Read sources selectively:** Before searching, respect `search_mode` and `allowed_sources` from `status` (see Configuration) and read `<wiki>/AGENTS.md` if present, for saved upstream sources and team CLI/MCP instructions. Inspect abstracts, headings, and relevant sections only, and view (render) the figures your claims rest on; never cite material you did not read. See [the sources guide](references/sources.md). For ≥2–3 sources or long documents (when subagents are available), delegate per-source fetching, extraction, title/DOI verification, and selective reading to subagents returning compact cited digests (claims, locators, URLs, coverage tag, figures viewed, limitations), keeping cross-source synthesis in the main agent.
+3. **Read sources selectively:** Before searching, respect `search_mode` and `allowed_sources` from `status` (see Configuration). Inspect abstracts, headings, and relevant sections only, and view (render) the figures your claims rest on; never cite material you did not read. See [the sources guide](references/sources.md). For ≥2–3 sources or long documents (when subagents are available), delegate per-source fetching, extraction, title/DOI verification, and selective reading to subagents returning compact cited digests (claims, locators, URLs, coverage tag, figures viewed, limitations), keeping cross-source synthesis in the main agent.
 4. **Integrate cleanly:** Edit pages in `<wiki-path>` following the Wiki contract and Wiki style rules below, and link every new page from its folder's `index.md` so nothing is orphaned.
    - **Moving pages:** Move or rename pages and folders only with `podarcis.py mv` (never plain `mv`/`git mv`); `src`/`dst` are wiki-relative, and a `dst` ending in `/` means *into that folder*:
      ```bash
      uv run scripts/podarcis.py mv [<wiki>] <src> <dst> [--section "<index heading>"]
      ```
      `mv` rewrites every relative link to and from the moved tree (skipping code), moves the entry's existing `index.md` line verbatim into the destination folder's `index.md` (or builds `- [Title](./page.md) — description` from frontmatter), filing it under `## <index heading>` (created if missing) or at the end, and creates missing `index.md` stubs linked from their parent. It touches nothing else in an index, so afterwards only review what it reports: stub titles, entries filed at the end, and any `emptied_folder`.
-5. **Verify:** Run `uv run scripts/podarcis.py check "<wiki>" [paths...]` (pass touched files/folders to filter output, `--errors-only` to hide warnings, or `--summary` for counts) and fix all reported errors before finishing. After large multi-page syntheses or refactors, optionally have a fresh read-only subagent review the `git diff` for style (`WP:LEAD`, `WP:NPOV`, `WP:SYNTH`, `WP:SUMMARY`) and citation accuracy.
+5. **Verify:** Run `uv run scripts/podarcis.py check "<wiki>" --changed` and fix all reported errors before finishing. `--changed` reports errors wiki-wide (a deleted page breaks links elsewhere) but warnings only for files Git reports as changed; alternatively pass `[paths...]` to filter both, `--errors-only` to hide warnings, `--summary` for counts, or `--check-urls` to probe external URLs. Each message names its code and how to fix it. After large multi-page syntheses or refactors, optionally have a fresh read-only subagent review the `git diff` for style (`WP:LEAD`, `WP:NPOV`, `WP:SYNTH`, `WP:SUMMARY`) and citation accuracy.
 6. **Commit and sync follow-up:**
    - **Commit:** Stage only the files you changed and commit with a concise message, even when unrelated uncommitted changes exist in the working tree. Keep the user's Git identity as the author, and end the message with a `Co-Authored-By: <model name and version> <vendor noreply email>` trailer identifying the model that made the change (e.g. `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`), unless your harness already adds one.
    - **Never push automatically.** Finish by asking whether to push; if status showed `remote: no`, offer instead to connect one with `uv run scripts/podarcis.py setup "<wiki-path>" --remote <url>`.
    - **Push on request:** Run `git -C "<wiki-path>" pull --rebase --autostash` first if status showed `remote: yes`, then `git -C "<wiki-path>" push -u origin HEAD`. Never force-push; stop and ask on conflicts.
    - **Leftovers:** Mention any other uncommitted or untracked files in the repo that may need to be committed.
 
-## Sources (ephemeral by default)
+## Saved sources
 
-Read sources via MCP or a temporary directory; keep a local copy in the untracked `files/` folder only for paywalled or unhosted files you need to re-verify later. See [the sources guide](references/sources.md) for commands and selective-reading steps. When the user asks to save a recurring external source (such as a GitLab wiki/repo, Drive folder, or non-Podarcis wiki), record its URL, ephemeral fetch method, and target folder in `<wiki>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` if an allowlist is active.
+When the user asks to save a recurring external source (such as a GitLab wiki/repo, Drive folder, or non-Podarcis wiki), record its URL, ephemeral fetch method, and target folder in `<wiki>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` if an allowlist is active.
 
 ## Wiki contract
 
@@ -115,7 +117,7 @@ The team standardized on pipeline B for 2026 runs.[^arch_doc]
 [^arch_doc]: Q3 Pipeline Review — [GitLab](https://gitlab.example.com/group/repo/-/blob/abc123/decisions.md#pipeline-b) (accessed 2026-10-14)
 ```
 
-Every page opens with a single `# <title>` H1 right after the frontmatter, matching `title` (`check` warns `title_h1` otherwise; wikis whose renderer already shows the title can opt out with `ignore_warnings: [title_h1]`).
+`type` is an open vocabulary (OKF registers no values). Reuse a type the wiki already uses (`index` shows them, `status` shows the `types` allowlist if set) and add a new lowercase one only when none fits; if `types` is set, ask the user before extending it. Every page opens with a single `# <title>` H1 matching `title` (`title_h1`), and no two pages share a title (`duplicate_title`: merge them or retitle one).
 
 Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` at any depth) need no concept frontmatter.
 
@@ -130,14 +132,7 @@ Every factual claim belongs to an inline `[^id]` footnote with a matching `[^id]
 
 ### Diagrams and images
 
-Like Wikipedia (`MOS:IMAGES`), add a figure only when it gives understanding the prose cannot.
-
-- **When to add one:** A page explaining something with shape—a mechanism or pipeline of ≥3 interacting parts, a branching sequence or protocol, a state machine, a hierarchy, or a numeric trend—usually earns one figure, typically in its Mechanism / Architecture section. Skip definitional pages, `decision` pages without an architectural change, two-box diagrams, and diagrams that restate an adjacent list or table. Budget: 0–1 per page, at most one per `##` section.
-- **No original research (`WP:OI`):** Every node, edge, and label must restate a claim already cited in the page's prose; if an arrow needs a source the text lacks, cite it in the text first or drop it.
-- **Caption:** Follow every figure with an italic caption line ending in the footnote(s) its content rests on, e.g. `*Figure: Regulatory layers from DNA to protein (original).*[^alberts_2022]`. `check` warns `figure_uncited` when neither the caption nor the sentence before a figure has a `[^id]`.
-- **Diagrams (`mermaid`):** Prefer inline ` ```mermaid ` fenced blocks for nodes, edges, sequences, or states (plain text, Git-diffable, agent-editable).
-- **Tracked images (`assets/`):** Commit binary or vector figures only when Mermaid cannot carry the information (plots, waveforms, screenshots, photos). Store them in a co-located `assets/` folder (`./assets/<page>_<slug>.svg`). Redraw plots from a cited table's numbers (cite `Table N`) rather than copying the figure.
-- **Image licensing:** Every image's caption, or a footnote it cites, states its terms (`check` warns `figure_missing_license` otherwise): `original` (drawn for the wiki from cited facts, without copying a source figure's layout), `internal` (team docs or screenshots), or a reuse license—`public domain`, `CC0`, `CC BY`, or `CC BY-SA` from Wikimedia Commons or open-access papers (confirm via OpenAlex `best_oa_location.license`, never assume). Cite reused figures with their number and license: `[DOI](...) · [PDF](...) (Fig. 3, CC BY 4.0, adapted)`. Ask the user before reusing `CC BY-NC`/`CC BY-ND` figures. Never reuse figures from paywalled papers, license-less "free to read" papers, or image searches—summarize and cite the figure number instead.
+Add a figure only when it gives understanding the prose cannot (0–1 per page): prefer inline ` ```mermaid `, restate only claims cited in the prose, and follow it with an italic caption citing its sources and stating its terms (`original`, `internal`, or a reuse license). Read [the style guide](references/style.md#diagrams-and-images) before adding one.
 
 ## Wiki style (Wikipedia rules)
 
@@ -152,20 +147,16 @@ Maintain long-term coherence and encyclopedic quality across the wiki (see [the 
 - **No unflagged synthesis (`WP:SYNTH`):** Never combine claims from separate sources to imply a conclusion neither source states. If you record a hypothesis or inference, mark it explicitly as an inference, not a cited fact.
 - **Rewrite and integrate, don't append (`WP:COATRACK`, `WP:UNDUE`):** Each fact has one home. Rewrite existing prose to weave new information in cleanly—adding a dedicated section only when it genuinely improves structure—rather than tacking on paragraphs, subsections, or `## Update` logs. Delete superseded claims, merge overlapping or stub pages, flatten sparse subfolders (1–2 pages), delete obsolete pages (Git keeps history; update incoming links and `index.md`), and keep weight proportional.
 
-## Validator checks (`podarcis.py check`)
-
-`check` prints each problem with a code and message. Errors (exit code 1: frontmatter, broken links/anchors, footnote sync, `abstract_only_citation`) must be fixed; warnings (exit code 0) cover structure, citations, prose, figures, and graph health, with thresholds set in `podarcis.yaml`. External URLs are checked only with `--check-urls`.
-
 ## Garden workflow
 
 When asked to **garden** a wiki:
 
 1. Run `uv run scripts/podarcis.py check "<wiki>"` and `uv run scripts/podarcis.py index "<wiki>"`.
 2. Fix all errors.
-3. Resolve every warning, not just errors, following each message. Non-obvious fixes: split long or multi-concept pages using Summary style; split crowded folders with `podarcis.py mv <page> <subfolder>/ --section "<group>"`; for `prose_list_item`, shorten the item or move its reasoning into prose but keep the list; resolve `figure_missing_license` by stating terms or replacing the image with an original mermaid redraw; for `stale_after_expired`, re-check the upstream source before bumping the date.
+3. Resolve every warning, not just errors, following each message; if one is a deliberate exception, ask the user before suppressing it with page-level `ignore_warnings`. Non-obvious fixes: split long or multi-concept pages using Summary style; split crowded folders with `podarcis.py mv <page> <subfolder>/ --section "<group>"`; for `prose_list_item`, shorten the item or move its reasoning into prose but keep the list; resolve `figure_missing_license` by stating terms or replacing the image with an original mermaid redraw; for `stale_after_expired`, re-check the upstream source before bumping the date.
 4. Audit what the validator cannot see: review the `index.md` tree and pages against Summary style and Rewrite and integrate across the whole wiki, delete per-source dump pages, and reorganize drifted folders with `podarcis.py mv`; then re-run `check`.
 5. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.
 
-To run gardening and synthesis unattended on a schedule, see [nightly maintenance](references/nightly.md).
-
 On large wikis (when subagents are available), fan out read-only subagents per top-level topic folder for step 4's semantic audit and in parallel to re-check `stale_after_expired` upstream sources; parallelize edits only across strictly disjoint local rewrites, keeping merges, renames, cross-linking, `index.md` updates, `podarcis.py check`, and Git in the main agent.
+
+To run gardening and synthesis unattended on a schedule, see [nightly maintenance](references/nightly.md).

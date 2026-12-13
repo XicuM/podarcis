@@ -399,6 +399,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'max_list_item_words': 40,
         'search_mode': 'academic',
         'allowed_sources': ['company.com', 'doi.org'],
+        'types': [],
         'ignore_warnings': [],
         'error_on_warnings': [],
         'openalex_api_key': None,
@@ -779,7 +780,7 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, wiki, monkeypatch)
     assert st_json['read_only'] is True
     assert st_json['git']['dirty'] is True
     assert st_json['health']['errors'] == 2
-    assert st_json['policy'] == {'search_mode': 'academic', 'allowed_sources': ['doi.org']}
+    assert st_json['policy'] == {'search_mode': 'academic', 'allowed_sources': ['doi.org'], 'types': []}
 
     idx_sub = run_cli('index', 'demo', 'clean_dir', '--registry', str(reg))
     assert idx_sub.returncode == 0
@@ -1629,3 +1630,37 @@ def test_check_page_frontmatter_ignores_or_promotes_warnings(tmp_path):
     assert title_warn_pages == {'c.md'}  # a.md silenced, b.md promoted, c.md's bad value has no effect
     assert ('b.md', 'title_h1') in error_pairs
     assert ('c.md', 'frontmatter_invalid') in error_pairs
+
+
+def test_types_allowlist_and_duplicate_title(wiki):
+    (wiki / 'podarcis.yaml').write_text('types: [concept, protocol]\n', encoding='utf-8')
+    beta = wiki / 'beta.md'
+    beta.write_text(beta.read_text(encoding='utf-8').replace('type: concept', 'type: Concept'), encoding='utf-8')
+    (wiki / 'gamma.md').write_text(
+        '---\ntype: protocol\ntitle: alpha\ndescription: Duplicate.\n---\n\n# alpha\n\nSee [Alpha](./alpha.md).\n',
+        encoding='utf-8',
+    )
+    report = json.loads(run_cli('check', str(wiki), '--json').stdout)
+    unknown = [w['page'] for w in report['warnings'] if w['code'] == 'unknown_type']
+    dupes = sorted(w['page'] for w in report['warnings'] if w['code'] == 'duplicate_title')
+    assert unknown == ['beta.md']
+    assert dupes == ['alpha.md', 'gamma.md']
+
+    status = json.loads(run_cli('status', str(wiki), '--json').stdout)
+    assert status['policy']['types'] == ['concept', 'protocol']
+
+
+def test_check_changed_scopes_warnings_not_errors(wiki):
+    subprocess.run(['git', 'init', '-q', str(wiki)], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'add', '.'], check=True)
+    subprocess.run(['git', '-C', str(wiki), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init'], check=True)
+
+    clean = json.loads(run_cli('check', str(wiki), '--changed', '--json').stdout)
+    assert clean['warnings'] == []
+
+    # Break a link in an unchanged page by deleting beta.md, and add an untracked page with warnings.
+    (wiki / 'beta.md').unlink()
+    (wiki / 'gamma.md').write_text('---\ntype: concept\ntitle: Gamma\n---\n\n# Gamma\n\nUncited claim.\n', encoding='utf-8')
+    report = json.loads(run_cli('check', str(wiki), '--changed', '--json').stdout)
+    assert {e['page'] for e in report['errors']} >= {'alpha.md'}
+    assert report['warnings'] and {w['page'] for w in report['warnings']} <= {'gamma.md', 'beta.md'}
