@@ -166,4 +166,6 @@ When asked to **garden** a wiki:
 4. Audit what the validator cannot see: review the `index.md` tree and pages against Summary style and Rewrite and integrate across the whole wiki, delete per-source dump pages, and reorganize drifted folders with `podarcis.py mv`; then re-run `check`.
 5. Report `abstract-only` citations so the user can decide which paywalled papers warrant supplying a local PDF.
 
+To run gardening and synthesis unattended on a schedule, see [nightly maintenance](references/nightly.md).
+
 On large wikis (when subagents are available), fan out read-only subagents per top-level topic folder for step 4's semantic audit and in parallel to re-check `stale_after_expired` upstream sources; parallelize edits only across strictly disjoint local rewrites, keeping merges, renames, cross-linking, `index.md` updates, `podarcis.py check`, and Git in the main agent.
