@@ -128,7 +128,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI). |
 | `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
 | `wikis` | `{}` | Registered wiki names mapped to local paths (and optional `description`, `read_only`); user config only, managed by `podarcis.py setup` and refused in `podarcis.yaml`. |
-| `check_updates` | `true` | Check GitHub releases once every 24h during `status`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
+| `check_updates` | `true` | Check GitHub releases once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.
 
