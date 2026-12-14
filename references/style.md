@@ -1,14 +1,6 @@
 # Wiki style guide
 
-Podarcis pages follow Wikipedia's encyclopedic conventions adapted for personal and team Open Knowledge Format (OKF) wikis. Load this guide when authoring new pages or gardening existing ones.
-
-## Section outlines by `type`
-
-Use these as lightweight defaults rather than rigid templates—omit sections that do not apply and split overgrown sections into their own pages using Summary style. Use `##` for sections and `###` for subsections without skipping levels (the title H1 right after the frontmatter is the only `#` heading).
-
-- **`concept`:** Lead (1–2 paragraphs) → Mechanism / Architecture → Trade-offs / Limitations → Applications / Comparisons → See also
-- **`decision`:** Lead → Context → Chosen approach → Alternatives considered → Consequences
-- **`protocol`:** Lead → Scope / Prerequisites → Procedure → Verification / Failure modes
+Podarcis pages follow Wikipedia's encyclopedic conventions adapted for personal and team Open Knowledge Format (OKF) wikis. Load this guide when adding diagrams or images, or when you want a complete page exemplar (core prose rules and default section outlines live in `SKILL.md`).
 
 ## Diagrams and images
 
@@ -35,15 +27,15 @@ status: active
 
 # Gene regulation
 
-**Gene regulation** comprises the molecular mechanisms that control when, where, and at what rate a cell transcribes DNA into RNA and translates RNA into functional protein.[^alberts_2022] By modulating expression levels without altering the underlying genome sequence, regulatory networks allow genetically identical cells to differentiate into distinct tissues and respond dynamically to environmental signals.[^alberts_2022][^ptashne_2004]
+**Gene regulation** is the set of mechanisms a cell uses to control when, where, and how much RNA or protein it makes.[^alberts_2022] Every cell in an organism carries the same DNA, yet muscle cells and neurons behave differently because these controls turn different genes on or off.[^alberts_2022][^ptashne_2004]
 
-Control operates across multiple stages, primarily through [chromatin accessibility](./chromatin_accessibility.md) and transcription-factor binding at the DNA level, followed by RNA processing, stability, and translation in the cytoplasm.[^alberts_2022] Modern single-cell assays measure these layers simultaneously to reconstruct causal regulatory circuits across development and disease.[^stuart_2019]
+Regulation works in stages. First, the cell controls [chromatin accessibility](./chromatin_accessibility.md) and transcription-factor binding at the DNA level, and then it shapes RNA processing, lifespan, and translation in the cytoplasm.[^alberts_2022] Modern single-cell assays measure these layers together to map regulatory circuits across development and disease.[^stuart_2019]
 
 ## Transcriptional control
 
-Initiation of transcription by RNA polymerase II is gated by cis-regulatory DNA elements—promoters and distal enhancers—bound by sequence-specific transcription factors.[^ptashne_2004] Enhancers loop across tens to hundreds of kilobases to contact target promoters via the Mediator complex, recruiting coactivators that acetylate histones and open local chromatin.[^alberts_2022][^smith_2024]
+To start transcription, specialized proteins called transcription factors bind short DNA switches known as promoters and enhancers.[^ptashne_2004] Enhancers can sit tens of thousands of bases away from their target gene, so the DNA loops through the Mediator protein complex to bring them into contact.[^alberts_2022][^smith_2024] Once connected, they recruit helper enzymes that loosen tightly packed chromatin and let RNA polymerase copy the gene.[^alberts_2022]
 
-Repression is equally structured: Polycomb repressive complexes deposit trimethylation on histone H3 lysine 27 (H3K27me3), compacting chromatin and silencing lineage-inappropriate genes.[^alberts_2022] Smith et al. (2024) observed in single-cell time-series data that promoter silencing follows [isoform switching](./isoform_switching.md) by several hours rather than initiating the transition.[^smith_2024]
+Cells repress genes just as deliberately. Polycomb protein complexes add a chemical tag called H3K27me3 to histone proteins, which packs DNA tightly and silences genes a tissue does not need.[^alberts_2022] Smith et al. (2024) tracked single cells over time and found that promoter silencing follows [isoform switching](./isoform_switching.md) by several hours instead of triggering the change.[^smith_2024]
 
 ```mermaid
 flowchart LR
@@ -61,17 +53,17 @@ flowchart LR
 
 ## Post-transcriptional control
 
-Once pre-mRNA is synthesized, alternative splicing, polyadenylation, and RNA-binding proteins reshape both transcript sequence and half-life.[^alberts_2022] MicroRNAs guide Argonaute complexes to complementary 3′ untranslated regions, accelerating mRNA deadenylation or repressing translation initiation.[^bartel_2018]
+Once a cell copies a gene into precursor messenger RNA, splicing and RNA-binding proteins edit the sequence and control how long the transcript lasts.[^alberts_2022] MicroRNAs guide Argonaute proteins to matching regions near the end of an RNA molecule, either speeding up its breakdown or blocking protein synthesis.[^bartel_2018]
 
 | Regulatory layer | Primary effectors | Typical timescale | Reversibility |
 | --- | --- | --- | --- |
 | Chromatin remodeling | Histone modifiers, SWI/SNF[^alberts_2022] | Minutes to hours | Reversible or heritable[^alberts_2022] |
 | Transcription factor binding | Activators, repressors, Mediator[^ptashne_2004] | Seconds to minutes | Rapidly reversible[^ptashne_2004] |
-| Post-transcriptional decay | MicroRNAs, RBPs[^bartel_2018] | Minutes to hours | Irreversible per transcript[^bartel_2018] |
+| Post-transcriptional decay | MicroRNAs, RNA-binding proteins[^bartel_2018] | Minutes to hours | Irreversible per transcript[^bartel_2018] |
 
 ## Experimental profiling
 
-Bulk RNA sequencing averages expression across millions of cells, masking rare transitional states.[^stuart_2019] Multi-omic single-cell protocols pair chromatin accessibility (scATAC-seq) with transcriptome readouts (scRNA-seq) from the same nucleus to link enhancer activation directly to target gene output.[^stuart_2019][^smith_2024]
+Bulk RNA sequencing averages signals across millions of cells, hiding brief transitional states.[^stuart_2019] Multi-omic single-cell methods pair single-cell chromatin accessibility profiling (scATAC-seq) with single-cell RNA sequencing (scRNA-seq) from the same nucleus, linking active enhancers directly to the genes they drive.[^stuart_2019][^smith_2024]
 
 ## See also
 

@@ -145,16 +145,26 @@ Add a figure only when it gives understanding the prose cannot (0–1 per page):
 
 ## Wiki style (Wikipedia rules)
 
-Maintain long-term coherence and encyclopedic quality across the wiki (see [the style guide](references/style.md) for section outlines by `type` and a complete exemplar):
+Maintain long-term coherence and encyclopedic quality across the wiki (see [the style guide](references/style.md) for diagram/licensing rules and a complete page exemplar):
 
 - **Lead as scope contract (`WP:LEAD`):** Organize by concept, never by source (no per-paper summary pages). Open with 1–2 paragraphs before the first `##` heading that define the concept, establish its scope, and summarize the major sections that follow; if new material doesn't fit that lead, it belongs on a different page.
 - **Prose for reasoning, lists for discrete items (`WP:PROSE`, `MOS:LIST`, `MOS:EMBED`):** Write explanation and argument as connected paragraphs with topic sentences and transitions, zero filler (no *"This page discusses..."* meta-commentary, no verbatim repetition of frontmatter). Use lists (or tables) for discrete, parallel items such as components, options, parameters, benchmarks, or steps, introduced by a sentence that says what they enumerate and kept to short items. Never convert a working list to prose just to clear a warning. Keep every `index.md` a crisp, grouped map with one-line descriptions.
-- **Readable prose:** Aim for one idea per sentence (~15–25 words) and 3–4 sentences per paragraph. Unpack stacked parentheticals into separate sentences instead of semicolon-stuffed clauses, and explain *what* and *why* in plain English before formulas or identifiers. Tightening prose means cutting filler and repetition, never compressing distinct ideas into telegraphic shorthand.
+- **Readable prose:** Write so a listener can follow every sentence when read aloud, while staying direct and encyclopedic (no conversational filler such as *"Now let's look at..."*). Aim for one idea per sentence (~15–25 words) and 3–4 sentences per paragraph. Lead with concrete subjects and active verbs instead of nominalized chains (*"RNA polymerase starts transcription when..."*, not *"Initiation of transcription by RNA polymerase is gated by..."*). Unpack stacked parentheticals into separate sentences, spell out acronyms on first use, avoid slash-compounds and raw identifiers when plain words work, and explain *what* and *why* in plain English before formulas or tables so the prose stands on its own. Tightening prose means cutting filler and repetition, never compressing distinct ideas into telegraphic shorthand.
 - **Neutral, concrete tone (`WP:NPOV`, `WP:WEASEL`):** Avoid promotional adjectives (*"state-of-the-art"*, *"powerful"*) and vague attribution (*"studies show"*); attribute claims to named authors, teams, or benchmarks, and state source disagreements neutrally.
 - **Inline wikilinks at first mention (`WP:BUILD`):** Link related wiki pages naturally in prose the first time they appear; keep `## See also` concise and limited to related pages not already linked in the body. Inline links are for wiki pages only: every external URL goes in a `[^id]:` footnote (`check` warns `inline_external_link`).
 - **Summary style (`WP:SUMMARY`):** Keep canonical detail (explanations, tables, definitions) on one page and replace repeats elsewhere with a 1-sentence link. When a section grows large enough to stand on its own, spin it out into its own page and leave a 2–3 sentence summary plus a relative link.
 - **No unflagged synthesis (`WP:SYNTH`):** Never combine claims from separate sources to imply a conclusion neither source states. If you record a hypothesis or inference, mark it explicitly as an inference, not a cited fact.
 - **Rewrite and integrate, don't append (`WP:COATRACK`, `WP:UNDUE`):** Each fact has one home. Rewrite existing prose to weave new information in cleanly—adding a dedicated section only when it genuinely improves structure—rather than tacking on paragraphs, subsections, or `## Update` logs. Delete superseded claims, merge overlapping or stub pages, flatten sparse subfolders (1–2 pages), delete obsolete pages (Git keeps history; update incoming links and `index.md`), and keep weight proportional.
+
+**Default section outlines by `type`** (use `##` for sections and `###` for subsections without skipping levels; omit sections that do not apply):
+- **`concept`:** Lead (1–2 paragraphs) → Mechanism / Architecture → Trade-offs / Limitations → Applications / Comparisons → See also
+- **`decision`:** Lead → Context → Chosen approach → Alternatives considered → Consequences
+- **`protocol`:** Lead → Scope / Prerequisites → Procedure → Verification / Failure modes
+
+**Voice exemplar** (clear when read aloud, active verbs, plain English before jargon):
+> **Gene regulation** is the set of mechanisms a cell uses to control when, where, and how much RNA or protein it makes.[^alberts_2022] Every cell in an organism carries the same DNA, yet muscle cells and neurons behave differently because these controls turn different genes on or off.[^alberts_2022][^ptashne_2004]
+>
+> To start transcription, specialized proteins called transcription factors bind short DNA switches known as promoters and enhancers.[^ptashne_2004] Enhancers can sit tens of thousands of bases away from their target gene, so the DNA loops through the Mediator protein complex to bring them into contact.[^alberts_2022][^smith_2024] Once connected, they recruit helper enzymes that loosen tightly packed chromatin and let RNA polymerase copy the gene.[^alberts_2022]
 
 ## Garden workflow
 
