@@ -65,8 +65,8 @@ The user config alone may also hold `wikis` (registered wiki paths, managed by `
      Co-Authored-By: <model name and version> <vendor noreply email>
      Made-With: Podarcis
      ```
-   - **Never push automatically.** Finish by asking whether to push; if `open` showed `remote: no`, offer instead to connect one with `uv run scripts/podarcis.py setup "<wiki-path>" --remote <url>`.
-   - **Push on request:** Run `git -C "<wiki-path>" pull --rebase --autostash` first if `open` showed `remote: yes`, then `git -C "<wiki-path>" push -u origin HEAD`. Never force-push; stop and ask on conflicts.
+   - **Ask before pushing (default):** Never push automatically unless `<wiki-path>/AGENTS.md` defines a publish workflow (for example, pushing a branch and opening a pull/merge request; enforce MR-only workflows on the Git host with a protected `main`, not just in `AGENTS.md`). Otherwise, finish by asking whether to push; if `open` showed `remote: no`, offer instead to connect one with `uv run scripts/podarcis.py setup "<wiki-path>" --remote <url>`.
+   - **Push on request:** When pushing directly, run `git -C "<wiki-path>" pull --rebase --autostash` first if `open` showed `remote: yes`, then `git -C "<wiki-path>" push -u origin HEAD`. Never force-push; stop and ask on conflicts.
    - **Leftovers:** Mention any other uncommitted or untracked files in the repo that may need to be committed.
 
 ## Saved sources
