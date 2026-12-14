@@ -44,8 +44,6 @@ LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 LIST_ITEM_RE = re.compile(r'^\s*(?:[-*+]|\d+\.)\s+')
-# Sentence end followed by a capitalized word, ignoring common abbreviations and initials.
-SENTENCE_BREAK_RE = re.compile(r'(?<!\be\.g)(?<!\bi\.e)(?<!\bal)(?<!\betc)(?<!\bvs)(?<!\bcf)(?<!\bFig)(?<!\b[A-Z])[.!?]["\')\]]*\s+[A-Z]')
 SEE_ALSO_RE = re.compile(r'^##\s+see\s+also\s*$', re.I)
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 LANDING_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
@@ -830,7 +828,6 @@ def check_cmd(
 
     sub_index_paths = [p for p in all_md if p.name == 'index.md' and p.parent != wiki]
     incoming: dict[Path, set[Path]] = {p: set() for p in (*concept_paths, *sub_index_paths)}
-    outgoing: dict[Path, set[Path]] = {p: set() for p in concept_paths}
     referenced_assets: set[Path] = set()
     url_occurrences: list[tuple[str, int, str, str]] = []
     today = datetime.date.today()
@@ -906,8 +903,6 @@ def check_cmd(
         # Parse footnotes and relative links across body lines.
         defs: dict[str, tuple[int, str]] = {}
         refs: set[str] = set()
-        section_refs: list[set[str]] = []
-        current_sec_refs: set[str] | None = None
         in_fence = False
         para_buf: list[str] = []
         para_ln = 0
@@ -945,9 +940,9 @@ def check_cmd(
             para_buf.clear()
 
         def _flush_list() -> None:
-            nonlocal list_items
+            nonlocal list_items, prev_para_cited
             if list_buf:
-                if list_items >= 3:
+                if list_items >= 3 and not prev_para_cited:
                     joined = ' '.join(list_buf)
                     if len(joined.split()) >= 25 and not FOOTNOTE_REF_RE.search(joined) and not REL_MD_LINK_RE.search(joined):
                         warnings.append({
@@ -958,6 +953,7 @@ def check_cmd(
                         })
                 list_buf.clear()
                 list_items = 0
+                prev_para_cited = False
 
         for ln, text in body_numbered:
             if not is_reserved:
@@ -1003,12 +999,12 @@ def check_cmd(
                     list_items += 1
                     list_buf.append(s)
                     item = re.sub(r'\]\([^)]*\)', ']', FOOTNOTE_REF_RE.sub('', LIST_ITEM_RE.sub('', text)))
-                    if (max_list_item_words > 0 and len(item.split()) > max_list_item_words) or SENTENCE_BREAK_RE.search(item):
+                    if max_list_item_words > 0 and len(item.split()) > max_list_item_words:
                         warnings.append({
                             'code': 'prose_list_item',
                             'page': rel,
                             'line': ln,
-                            'message': f'List item reads as a paragraph (2+ sentences or >{max_list_item_words} words); shorten or split the item rather than flattening the list into a long paragraph.',
+                            'message': f'List item is {len(item.split())} words (>{max_list_item_words}); shorten or split the item rather than flattening the list into a long paragraph.',
                         })
                 else:
                     _flush_list()
@@ -1020,15 +1016,12 @@ def check_cmd(
                 elif not in_fence:
                     if not s or s.startswith(('#', '>', '|', '-', '*', '---', '!')) or re.match(r'^\d+\.\s', s) or FOOTNOTE_DEF_RE.match(text):
                         _flush_para()
-                        if s:
+                        if s and not LIST_ITEM_RE.match(text):
                             prev_para_cited = False
                     else:
                         if not para_buf:
                             para_ln = ln
                         para_buf.append(s)
-            if not is_reserved and re.match(r'^##\s+', text):
-                current_sec_refs = set()
-                section_refs.append(current_sec_refs)
 
             plain = re.sub(r'`[^`]+`', '', text)
             fdef = FOOTNOTE_DEF_RE.match(text)
@@ -1086,8 +1079,6 @@ def check_cmd(
             else:
                 for fid in FOOTNOTE_REF_RE.findall(plain):
                     refs.add(fid)
-                    if current_sec_refs is not None:
-                        current_sec_refs.add(fid)
 
             for alt, raw_target in IMAGE_RE.findall(plain):
                 if not is_reserved and not alt.strip():
@@ -1143,8 +1134,6 @@ def check_cmd(
                 link_target = (resolved / 'index.md') if (resolved.is_dir() and (resolved / 'index.md') in incoming) else resolved
                 if link_target in incoming and link_target != path:
                     incoming[link_target].add(path)
-                    if path in outgoing:
-                        outgoing[path].add(link_target)
                 if frag and resolved.suffix.lower() == '.md':
                     target_headings = parsed[resolved][5] if resolved in parsed else set()
                     if frag not in target_headings:
@@ -1195,9 +1184,6 @@ def check_cmd(
                         'line': start + 1,
                         'message': 'Image caption and cited footnotes state no terms (original, internal, public domain, CC0, CC BY...).',
                     })
-            substantial = [s for s in section_refs if len(s) >= 2]
-            if len(substantial) >= 2 and any(s1.isdisjoint(s2) for i, s1 in enumerate(substantial) for s2 in substantial[i + 1:]):
-                warnings.append({'code': 'disjoint_citations', 'page': rel, 'message': 'Sections cite disjoint footnote sets; page may cover multiple concepts.'})
 
     by_title: dict[str, list[str]] = {}
     for p in concept_paths:
@@ -1221,10 +1207,6 @@ def check_cmd(
                 'page': p.relative_to(wiki).as_posix(),
                 'message': 'Subfolder index.md has no incoming links from outside its folder.',
             })
-    if len(concept_paths) >= 10:
-        for p in concept_paths:
-            if not outgoing[p]:
-                warnings.append({'code': 'dead_end_page', 'page': p.relative_to(wiki).as_posix(), 'message': 'No outgoing links to other wiki pages.'})
 
     for asset_dir in sorted(wiki.rglob('assets')):
         if not asset_dir.is_dir():

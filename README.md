@@ -111,7 +111,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `max_sections` | `6` | Warn (`too_many_sections`) when a concept page exceeds this many `##` sections (excluding `## See also`) (`--max-sections`). |
 | `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
 | `max_paragraph_words` | `140` | Warn (`long_paragraph`) when a paragraph exceeds this many words (`--max-paragraph-words`). |
-| `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words or has 2+ sentences (`--max-list-item-words`). |
+| `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words (`--max-list-item-words`). |
 | `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
 | `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
 | `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |

@@ -140,7 +140,7 @@ def test_check_warnings_and_graph_health(tmp_path):
     v = tmp_path / 'v'
     v.mkdir(parents=True)
 
-    # 10 pages to trigger both orphan_page (>=3) and dead_end_page (>=10), plus specific warnings.
+    # 10 pages to trigger orphan_page (>=3) plus specific warnings.
     (v / 'p1.md').write_text(
         '---\n'
         'type: concept\n'
@@ -175,12 +175,10 @@ def test_check_warnings_and_graph_health(tmp_path):
         'missing_lead',
         'page_too_long',
         'too_many_sections',
-        'disjoint_citations',
         'footnote_no_link',
         'paper_missing_coverage',
         'stale_after_expired',
         'orphan_page',
-        'dead_end_page',
     }.issubset(wcodes)
 
 
@@ -1282,9 +1280,15 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
         '- Fifth item.\n'
         '- Sixth item.\n\n'
         '## Notes\n\n'
-        'Two caveats apply:\n\n'
-        '- This item is really a paragraph. It argues a point across [two](./alpha.md) sentences.\n'
-        '- Short item, e.g. Alpha.\n',
+        'Two caveats apply:[^s1]\n\n'
+        '- ' + ' '.join(['word'] * 41) + ' [two](./alpha.md).\n'
+        '- Short item. Second short sentence.\n\n'
+        '## Cited intro list\n\n'
+        'Three steps follow from the specification:[^s1]\n\n'
+        '- First item with enough words to exceed the twenty five word list threshold.\n'
+        '- Second item continuing the enumeration from the cited introduction.\n'
+        '- Third item completing the list without repeating the footnote.\n\n'
+        '[^s1]: [Spec](https://example.org/spec) (accessed 2026-12-07)\n',
         encoding='utf-8',
     )
     (wiki / 'delta.md').write_text(
