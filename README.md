@@ -58,6 +58,8 @@ Your agent never pushes on its own: it commits locally and asks whether to push.
 
 ## How It Works
 
+![Podarcis Architecture](docs/assets/architecture.png)
+
 You never need to run Podarcis's internal scripts yourself. Whenever you ask your agent to read, update, or garden a wiki, it automatically:
 
 1. **Syncs & maps the wiki** so new knowledge fits into existing concept pages instead of creating duplicates.
@@ -65,6 +67,12 @@ You never need to run Podarcis's internal scripts yourself. Whenever you ask you
 3. **Runs deterministic health checks** before finishing—catching broken relative links, missing `#anchors`, out-of-sync footnotes, orphan pages, stale docs, and overgrown articles.
 
 ![Podarcis CLI Workflow](docs/assets/cli-workflow.png)
+
+### Nightly Maintenance
+
+You can also run Podarcis unattended on a schedule to synthesize new sources, refresh stale pages, and garden the wiki—opening a merge request for human review ([guide](references/nightly.md)):
+
+![Podarcis Nightly Maintenance](docs/assets/nightly-workflow.png)
 
 ## Sources
 
