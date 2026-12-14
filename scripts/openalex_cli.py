@@ -407,6 +407,27 @@ def _try_download_url(url: str, output_path: str) -> bool:
     return False
 
 
+_BARE_DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
+
+
+def _normalize_work_id(raw: str) -> str:
+  """Normalize an OpenAlex W-number, work URL, or DOI to an API work path segment."""
+  val = raw.strip()
+  if re.fullmatch(r"W[0-9]+", val):
+    return val
+  if val.startswith("https://openalex.org/"):
+    tail = val.rstrip("/").rsplit("/", 1)[-1]
+    if re.fullmatch(r"W[0-9]+", tail):
+      return tail
+  if val.startswith("http://doi.org/10."):
+    return "https://doi.org/" + val[len("http://doi.org/"):]
+  if val.startswith("https://doi.org/10."):
+    return val
+  if _BARE_DOI_RE.match(val):
+    return f"https://doi.org/{val}"
+  raise ValueError("download-pdf requires an OpenAlex W-number, work URL, or DOI.")
+
+
 def handle_download_pdf(args: argparse.Namespace) -> None:
   """Fetches and saves the open-access PDF for a specific work.
 
@@ -417,20 +438,20 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
   (null means no public PDF exists, so keep the file under `files/`).
 
   Args:
-      args: Parsed command-line arguments containing `id` (the OpenAlex work
-        ID), `output` (destination file path), and optional `api_key`.
+      args: Parsed command-line arguments containing `id` (OpenAlex W-number,
+        work URL, or DOI), `output` (destination file path), and optional `api_key`.
   """
-  if not re.fullmatch(r"W[0-9]+", args.id):
-    raise ValueError("download-pdf requires an OpenAlex W-number.")
+  work_ref = _normalize_work_id(args.id)
   if os.path.lexists(Path(args.output).expanduser()):
     raise FileExistsError(f"Destination already exists: {args.output}.")
   work = fetch_with_retry(
-      f"{BASE_URL}/works/{args.id}", {}, api_key=args.api_key,
+      f"{BASE_URL}/works/{work_ref}", {}, api_key=args.api_key,
       exit_on_error=False,
   )
   if work is None:
     logging.error("Failed to fetch work metadata for %s.", args.id)
     sys.exit(1)
+  w_id = str(work.get("id") or "").rstrip("/").rsplit("/", 1)[-1]
   locations = [
       work.get("best_oa_location"),
       work.get("primary_location"),
@@ -440,12 +461,14 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
 
   # Build the authenticated URL in a separate variable so the API key
   # does not leak into log messages.
-  fetch_url = _build_url_with_api_key(
-      f"{PDF_BASE_URL}/works/{args.id}.pdf", args.api_key
+  fetch_url = (
+      _build_url_with_api_key(f"{PDF_BASE_URL}/works/{w_id}.pdf", args.api_key)
+      if args.api_key and re.fullmatch(r"W[0-9]+", w_id)
+      else None
   )
   logging.info("Downloading PDF for %s to %s", args.id, args.output)
   pdf_url = None
-  if args.api_key and _try_download_url(fetch_url, args.output):
+  if fetch_url and _try_download_url(fetch_url, args.output):
     downloaded = True
     pdf_url = best_pdf
   else:
@@ -473,10 +496,19 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
     sys.exit(1)
 
   logging.info("Successfully downloaded PDF to %s", args.output)
+  authors = [
+      name
+      for a in (work.get("authorships") or [])
+      if isinstance(a, dict)
+      and isinstance(a.get("author"), dict)
+      and (name := a["author"].get("display_name"))
+  ]
   print_json({
       "id": work.get("id"),
       "doi": work.get("doi"),
       "title": work.get("display_name"),
+      "publication_year": work.get("publication_year"),
+      "authors": authors,
       "pdf_url": pdf_url,
   })
 
@@ -635,7 +667,10 @@ def main(argv: Sequence[str] | None = None) -> None:
   parser_pdf = subparsers.add_parser(
       "download-pdf", help="Download PDF for a work (costs $0.01 per request)"
   )
-  parser_pdf.add_argument("id", help="The OpenAlex Work ID (e.g., W2741809807)")
+  parser_pdf.add_argument(
+      "id",
+      help="OpenAlex W-number (e.g., W2741809807), work URL, or DOI",
+  )
   parser_pdf.add_argument("output", help="Output file path (e.g., paper.pdf)")
   parser_pdf.set_defaults(func=handle_download_pdf)
 

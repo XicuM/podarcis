@@ -18,15 +18,13 @@ uv run scripts/openalex_cli.py filter works \
 # Inspect a specific work (get works accepts a W-number, OpenAlex URL, or https://doi.org/<doi>):
 uv run scripts/openalex_cli.py get works W2741809807 > "<tmp-dir>/work.json"
 
-# download-pdf strictly requires an OpenAlex W-number (W...); it prints the
-# work's id, doi, title, and the public pdf_url to cite next to the DOI:
-uv run scripts/openalex_cli.py download-pdf W2741809807 "<tmp-dir>/paper.pdf"
+# download-pdf accepts a W-number, OpenAlex URL, or DOI; chain with extract.py --outline
+# to save the full Markdown and print metadata + preview + heading/figure line numbers in one turn:
+uv run scripts/openalex_cli.py download-pdf https://doi.org/10.1234/example "<tmp-dir>/paper.pdf" \
+  && uv run scripts/extract.py "<tmp-dir>/paper.pdf" --out "<tmp-dir>/paper.md" --outline
 
-# Extract paged Markdown for selective reading:
-uv run scripts/extract.py "<tmp-dir>/paper.pdf" --out "<tmp-dir>/paper.md"
-
-# Render a page whose figure you cite, then view the PNG:
-uv run scripts/extract.py "<tmp-dir>/paper.pdf" --render 5 --out "<tmp-dir>/p5.png"
+# Render page(s) whose figures you cite, then view the PNG(s):
+uv run scripts/extract.py "<tmp-dir>/paper.pdf" --render 3,5 --out-dir "<tmp-dir>"
 ```
 
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.

@@ -41,7 +41,7 @@ npx skills add XicuM/podarcis -g
 
 ### Updating
 
-`podarcis.py status` checks for new GitHub releases once every 24 hours (opt out with `check_updates: false` in `~/.config/podarcis/config.yaml` or `PODARCIS_NO_UPDATE_CHECK=1`). To update an existing install:
+`podarcis.py open` checks for new GitHub releases once every 24 hours (opt out with `check_updates: false` in `~/.config/podarcis/config.yaml` or `PODARCIS_NO_UPDATE_CHECK=1`). To update an existing install:
 
 ```bash
 npx skills update          # if installed via npx skills

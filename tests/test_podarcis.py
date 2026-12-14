@@ -82,7 +82,7 @@ def test_index_json_and_text_skips_reserved(wiki, tmp_path):
 
     cfg = tmp_path / 'config.yaml'
     cfg.write_text(f'wikis:\n  sci: {wiki}\n', encoding='utf-8')
-    proc = run_cli('index', 'sci', '--config', str(cfg))
+    proc = run_cli('index', '-w', 'sci', '--config', str(cfg))
     assert proc.returncode == 0
     assert 'alpha.md — [concept] Alpha: First concept in the wiki.' in proc.stdout
 
@@ -97,7 +97,7 @@ def test_check_clean_wiki_and_abstract_only_stats(wiki):
         'abstract_only': [{'page': 'beta.md', 'id': 's2'}],
     }
 
-    proc = run_cli('check', str(wiki), '--json')
+    proc = run_cli('check', '-w', str(wiki), '--json')
     assert proc.returncode == 0
     assert json.loads(proc.stdout)['ok'] is True
 
@@ -131,7 +131,7 @@ def test_check_errors_and_exit_code(wiki):
         'broken_anchor',
     }
 
-    proc = run_cli('check', str(wiki), '--json')
+    proc = run_cli('check', '-w', str(wiki), '--json')
     assert proc.returncode == 1
     assert json.loads(proc.stdout)['ok'] is False
 
@@ -351,7 +351,7 @@ def test_setup_read_only(tmp_path):
 
 
 def test_check_summary_flag(wiki):
-    proc = run_cli('check', str(wiki), '--summary', '--json')
+    proc = run_cli('check', '-w', str(wiki), '--summary', '--json')
     assert proc.returncode == 0
     summary = json.loads(proc.stdout)
     assert summary == {
@@ -365,7 +365,7 @@ def test_check_summary_flag(wiki):
     }
 
     (wiki / 'bad.md').write_text('# No FM\n', encoding='utf-8')
-    proc_fail = run_cli('check', str(wiki), '--summary', '--json')
+    proc_fail = run_cli('check', '-w', str(wiki), '--summary', '--json')
     assert proc_fail.returncode == 1
     summary_fail = json.loads(proc_fail.stdout)
     assert summary_fail['ok'] is False
@@ -423,14 +423,14 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         encoding='utf-8',
     )
 
-    proc = run_cli('check', str(wiki), '--config', str(user_cfg), '--summary', '--json')
+    proc = run_cli('check', '-w', str(wiki), '--config', str(user_cfg), '--summary', '--json')
     assert proc.returncode == 1
     summary = json.loads(proc.stdout)
     assert summary['ok'] is False
     assert summary['error_codes'] == {'abstract_only_citation': 1}
     assert summary['warning_codes'] == {'disallowed_source': 1}
 
-    idx_proc = run_cli('index', str(wiki))
+    idx_proc = run_cli('index', '-w', str(wiki))
     assert idx_proc.returncode == 0
     assert not idx_proc.stdout.startswith('[config]')
     assert 'alpha.md — [concept] Alpha: First concept.' in idx_proc.stdout
@@ -441,7 +441,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         podarcis.load_config(bad_cfg)
 
     # CLI --max-lines overrides wiki podarcis.yaml (500)
-    proc_cli = run_cli('check', str(wiki), '--config', str(user_cfg), '--max-lines', '5', '--summary', '--json')
+    proc_cli = run_cli('check', '-w', str(wiki), '--config', str(user_cfg), '--max-lines', '5', '--summary', '--json')
     assert proc_cli.returncode == 1
     assert json.loads(proc_cli.stdout)['warning_codes']['page_too_long'] == 2
 
@@ -456,7 +456,7 @@ def test_unknown_config_key_warns(tmp_path, wiki):
         encoding='utf-8',
     )
 
-    proc = run_cli('check', str(wiki), '--config', str(user_cfg), '--json')
+    proc = run_cli('check', '-w', str(wiki), '--config', str(user_cfg), '--json')
     assert proc.returncode == 0
     report = json.loads(proc.stdout)
     assert report['ok'] is True
@@ -465,7 +465,7 @@ def test_unknown_config_key_warns(tmp_path, wiki):
     assert any(w['page'] == 'podarcis.yaml' and "'sources'" in w['message'] for w in unknown_warnings)
     assert any(w['page'] == str(user_cfg) and "'bogus_user_key'" in w['message'] for w in unknown_warnings)
 
-    proc_summary = run_cli('check', str(wiki), '--config', str(user_cfg), '--summary', '--json')
+    proc_summary = run_cli('check', '-w', str(wiki), '--config', str(user_cfg), '--summary', '--json')
     assert proc_summary.returncode == 0
     summary = json.loads(proc_summary.stdout)
     assert summary['warning_codes']['unknown_config_key'] == 2
@@ -501,7 +501,7 @@ def test_allowed_sources_prefixes_and_regex(tmp_path, wiki):
         encoding='utf-8',
     )
 
-    proc = run_cli('check', str(wiki), '--json')
+    proc = run_cli('check', '-w', str(wiki), '--json')
     assert proc.returncode == 0
     report = json.loads(proc.stdout)
     assert report['ok'] is True
@@ -643,11 +643,11 @@ def test_check_folder_too_crowded(wiki):
     crowded = [w for w in r_default['warnings'] if w['code'] == 'folder_too_crowded']
     assert [w['page'] for w in crowded] == ['topic/index.md']
 
-    proc_11 = run_cli('check', str(wiki), '--max-pages-per-dir', '11', '--summary', '--json')
+    proc_11 = run_cli('check', '-w', str(wiki), '--max-pages-per-dir', '11', '--summary', '--json')
     assert proc_11.returncode == 0
     assert 'folder_too_crowded' not in json.loads(proc_11.stdout)['warning_codes']
 
-    proc_1 = run_cli('check', str(wiki), '--max-pages-per-dir', '1', '--summary', '--json')
+    proc_1 = run_cli('check', '-w', str(wiki), '--max-pages-per-dir', '1', '--summary', '--json')
     assert proc_1.returncode == 0
     assert json.loads(proc_1.stdout)['warning_codes']['folder_too_crowded'] == 2
 
@@ -774,27 +774,27 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, wiki, monkeypatch)
     assert v_proc.returncode == 0
     assert 'demo' in v_proc.stdout and '[read-only]' in v_proc.stdout and 'Demo wiki' in v_proc.stdout
 
-    st_proc = run_cli('status', 'demo', '--config', str(user_cfg))
+    st_proc = run_cli('open', '-w', 'demo', '--config', str(user_cfg))
     assert st_proc.returncode == 0
     assert 'wiki: demo [read-only]' in st_proc.stdout
     assert 'policy: search_mode=academic | allowed_sources=doi.org' in st_proc.stdout
     assert '2 errors (abstract_only_citation=1, frontmatter_missing=1)' in st_proc.stdout
 
-    st_json = json.loads(run_cli('status', 'demo', '--config', str(user_cfg), '--json').stdout)
+    st_json = json.loads(run_cli('open', '-w', 'demo', '--config', str(user_cfg), '--json').stdout)
     assert st_json['read_only'] is True
     assert st_json['git']['dirty'] is True
     assert st_json['health']['errors'] == 2
     assert st_json['policy'] == {'search_mode': 'academic', 'allowed_sources': ['doi.org'], 'types': []}
 
-    idx_sub = run_cli('index', 'demo', 'clean_dir', '--config', str(user_cfg))
+    idx_sub = run_cli('index', '-w', 'demo', 'clean_dir', '--config', str(user_cfg))
     assert idx_sub.returncode == 0
     assert idx_sub.stdout.splitlines() == ['clean_dir/good.md — [concept] Good: Clean page.']
 
-    chk_clean = run_cli('check', 'demo', 'clean_dir', '--config', str(user_cfg))
+    chk_clean = run_cli('check', '-w', 'demo', 'clean_dir', '--config', str(user_cfg))
     assert chk_clean.returncode == 0
     assert 'OK: 4 pages, 0 errors, 0 warnings' in chk_clean.stdout
 
-    chk_err = run_cli('check', 'demo', '--config', str(user_cfg), '--errors-only')
+    chk_err = run_cli('check', '-w', 'demo', '--config', str(user_cfg), '--errors-only')
     assert chk_err.returncode == 1
     assert 'ERROR broken_dir/bad.md [frontmatter_missing]' in chk_err.stdout
     assert 'WARN ' not in chk_err.stdout
@@ -842,6 +842,55 @@ def test_extract_marks_pictures_and_renders_pages(tmp_path):
     pptx_path = tmp_path / 'deck.pptx'
     prs.save(str(pptx_path))
     assert '[Picture omitted]' in extract.extract_cmd(pptx_path)
+
+
+def test_extract_outline_and_multipage_render(tmp_path):
+    import pymupdf
+
+    doc = pymupdf.open()
+    for n in (1, 2, 3):
+        p = doc.new_page()
+        p.insert_text((72, 72), f'Section {n}\nBody text on page {n}.')
+    pdf_path = tmp_path / 'multi.pdf'
+    doc.save(str(pdf_path))
+
+    md_out = tmp_path / 'multi.md'
+    proc = run_cli(str(pdf_path), '--out', str(md_out), '--outline', script=EXTRACT_SCRIPT)
+    assert proc.returncode == 0, proc.stderr
+    assert md_out.is_file()
+    assert 'Total lines:' in proc.stdout
+    assert '## Preview' in proc.stdout
+    assert '## Headings & Figures' in proc.stdout
+    assert '## Page 1' in proc.stdout
+    assert 'L1:' in proc.stdout
+
+    # --outline without --out prints only outline to stdout
+    proc_only = run_cli(str(pdf_path), '--outline', script=EXTRACT_SCRIPT)
+    assert proc_only.returncode == 0, proc_only.stderr
+    assert proc_only.stdout == proc.stdout
+
+    # Multi-page --render with --out-dir (comma, range, and combinations)
+    out_dir = tmp_path / 'renders'
+    proc_render = run_cli(str(pdf_path), '--render', '1,2-3', '--out-dir', str(out_dir), script=EXTRACT_SCRIPT)
+    assert proc_render.returncode == 0, proc_render.stderr
+    for n in (1, 2, 3):
+        png = out_dir / f'page_{n}.png'
+        assert png.is_file()
+        assert png.read_bytes().startswith(b'\x89PNG')
+        assert str(png) in proc_render.stdout
+
+    for i, spec in enumerate(('1,2', '1-2'), 1):
+        spec_dir = tmp_path / f'renders-{i}'
+        proc_spec = run_cli(str(pdf_path), '--render', spec, '--out-dir', str(spec_dir), script=EXTRACT_SCRIPT)
+        assert proc_spec.returncode == 0, proc_spec.stderr
+        assert sorted(p.name for p in spec_dir.iterdir()) == ['page_1.png', 'page_2.png']
+        for n in (1, 2):
+            assert (spec_dir / f'page_{n}.png').read_bytes().startswith(b'\x89PNG')
+
+    # Multi-page --render with --out fails with a clear message
+    bad_render = run_cli(str(pdf_path), '--render', '1,2', '--out', str(tmp_path / 'x.png'), script=EXTRACT_SCRIPT)
+    assert bad_render.returncode != 0
+    assert '--out-dir' in bad_render.stderr
 
 
 def test_extract_edge_cases_and_errors(tmp_path):
@@ -955,7 +1004,7 @@ def test_check_edge_cases_anchors_stale_and_index_json(wiki):
     assert '#notes-2' in report['errors'][0]['message']
     assert [w['code'] for w in report['warnings']] == ['invalid_stale_after']
 
-    proc = run_cli('index', str(wiki), '--json')
+    proc = run_cli('index', '-w', str(wiki), '--json')
     assert proc.returncode == 0
     items = json.loads(proc.stdout)
     paths = [i['path'] for i in items]
@@ -1068,11 +1117,11 @@ def test_setup_enforces_git_without_nesting(tmp_path):
 
 def test_status_non_git_and_unregistered(tmp_path, wiki):
     empty_cfg = tmp_path / 'empty.yaml'
-    proc = run_cli('status', str(wiki), '--config', str(empty_cfg))
+    proc = run_cli('open', '-w', str(wiki), '--config', str(empty_cfg))
     assert proc.returncode == 0
     assert 'git: none' in proc.stdout
 
-    proc_json = run_cli('status', str(wiki), '--config', str(empty_cfg), '--json')
+    proc_json = run_cli('open', '-w', str(wiki), '--config', str(empty_cfg), '--json')
     assert proc_json.returncode == 0
     data = json.loads(proc_json.stdout)
     assert data['name'] is None
@@ -1083,8 +1132,8 @@ def test_status_non_git_and_unregistered(tmp_path, wiki):
 def test_missing_git_is_reported_not_mistaken_for_no_repo(tmp_path, wiki, monkeypatch):
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
     cfg = tmp_path / 'cfg.yaml'
-    assert 'git: not installed' in run_cli('status', str(wiki), '--config', str(cfg)).stdout
-    assert json.loads(run_cli('status', str(wiki), '--config', str(cfg), '--json').stdout)['git_installed'] is False
+    assert 'git: not installed' in run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
+    assert json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)['git_installed'] is False
     proc = run_cli('setup', str(tmp_path / 'new'), '--config', str(cfg))
     assert proc.returncode == 1
     assert 'git is not installed' in proc.stderr
@@ -1118,7 +1167,7 @@ def test_academic_mode_forbids_abstract_only_citations(tmp_path):
     assert [e['code'] for e in rep_acad['errors']] == ['abstract_only_citation']
 
     (v / 'podarcis.yaml').write_text('search_mode: academic\n', encoding='utf-8')
-    proc = run_cli('check', str(v), '--config', str(tmp_path / 'missing_cfg.yaml'))
+    proc = run_cli('check', '-w', str(v), '--config', str(tmp_path / 'missing_cfg.yaml'))
     assert proc.returncode == 1
     assert 'abstract_only_citation' in proc.stdout
 
@@ -1458,9 +1507,54 @@ def test_mv_refuses_unsafe_moves(wiki, tmp_path):
         podarcis.mv_cmd(wiki, 'missing.md', 'x.md')
     cfg = tmp_path / 'cfg.yaml'
     cfg.write_text(f'wikis:\n  ro:\n    path: {wiki}\n    read_only: true\n', encoding='utf-8')
-    proc = run_cli('mv', 'ro', 'alpha.md', 'gamma.md', '--config', str(cfg))
+    proc = run_cli('mv', '-w', 'ro', 'alpha.md', 'gamma.md', '--config', str(cfg))
     assert proc.returncode == 1 and 'read-only' in proc.stderr
     assert (wiki / 'alpha.md').exists()
+
+
+def test_mv_batch_rewrites_cross_links_and_emptied_folders(tmp_path, monkeypatch):
+    v = tmp_path / 'v'
+    v.mkdir()
+    (v / 'podarcis.yaml').write_text('{}\n', encoding='utf-8')
+    (v / 'index.md').write_text('# Wiki\n\n- [Gamma](./gamma.md)\n- [Topic](./topic/index.md)\n', encoding='utf-8')
+    (v / 'topic').mkdir()
+    (v / 'topic/index.md').write_text('# Topic\n\n- [Alpha](./alpha.md) — First\n- [Beta](./beta.md) — Second\n', encoding='utf-8')
+    (v / 'topic/alpha.md').write_text('---\ntype: concept\ntitle: Alpha\ndescription: First.\n---\n\n# Alpha\n\nSee [Beta](./beta.md) and [Gamma](../gamma.md).\n', encoding='utf-8')
+    (v / 'topic/beta.md').write_text('---\ntype: concept\ntitle: Beta\ndescription: Second.\n---\n\n# Beta\n\nSee [Alpha](./alpha.md).\n', encoding='utf-8')
+    (v / 'gamma.md').write_text('---\ntype: concept\ntitle: Gamma\ndescription: Third.\n---\n\n# Gamma\n\nSee [Alpha](./topic/alpha.md) and [Beta](./topic/beta.md).\n', encoding='utf-8')
+
+    cfg = tmp_path / 'cfg.yaml'
+    cfg.write_text(f'wikis:\n  v: {v}\n', encoding='utf-8')
+
+    # Run inside wiki without [wiki] arg (3 positional args: a b dst/)
+    monkeypatch.chdir(v)
+    proc = run_cli('mv', 'topic/alpha.md', 'topic/beta.md', 'sub/', '--section', 'Core', '--config', str(cfg), '--json')
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout)
+    assert res['moved'] == ['topic/alpha.md -> sub/alpha.md', 'topic/beta.md -> sub/beta.md']
+    assert res['emptied_folders'] == ['topic']
+    assert '[Beta](./beta.md)' in (v / 'sub/alpha.md').read_text(encoding='utf-8')
+    assert '[Gamma](../gamma.md)' in (v / 'sub/alpha.md').read_text(encoding='utf-8')
+    assert '[Alpha](./alpha.md)' in (v / 'sub/beta.md').read_text(encoding='utf-8')
+    assert '[Alpha](./sub/alpha.md)' in (v / 'gamma.md').read_text(encoding='utf-8')
+    assert '[Beta](./sub/beta.md)' in (v / 'gamma.md').read_text(encoding='utf-8')
+    assert '## Core\n\n- [Alpha](./alpha.md) — First\n- [Beta](./beta.md) — Second' in (v / 'sub/index.md').read_text(encoding='utf-8')
+    assert podarcis.check_cmd(v)['ok']
+
+    # Cross-folder batch move with explicit [wiki] arg
+    (v / 'extra.md').write_text('---\ntype: concept\ntitle: Extra\ndescription: Fourth.\n---\n\n# Extra\n\nText.\n', encoding='utf-8')
+    (v / 'index.md').write_text('# Wiki\n\n- [Gamma](./gamma.md)\n- [Extra](./extra.md) — Fourth\n- [Topic](./topic/index.md)\n- [Sub](./sub/index.md)\n', encoding='utf-8')
+    proc2 = run_cli('mv', '--wiki', 'v', 'sub/alpha.md', 'extra.md', 'dest/', '--config', str(cfg))
+    assert proc2.returncode == 0, proc2.stderr
+    assert 'moved: sub/alpha.md -> dest/alpha.md' in proc2.stdout
+    assert 'moved: extra.md -> dest/extra.md' in proc2.stdout
+    assert (v / 'dest/alpha.md').is_file() and (v / 'dest/extra.md').is_file()
+    assert podarcis.check_cmd(v)['ok']
+
+    # Error on non-directory target leaves disk untouched
+    with pytest.raises(ValueError, match='destination folder'):
+        podarcis.mv_cmd(v, ['dest/alpha.md', 'dest/extra.md'], 'not_a_dir.md')
+    assert (v / 'dest/alpha.md').is_file() and (v / 'dest/extra.md').is_file()
 
 
 def test_check_long_paragraph_and_followup_citation(tmp_path):
@@ -1522,13 +1616,13 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
     )
 
     # Lowering thresholds via CLI triggers both long_paragraph and prose_list_item.
-    proc_low = run_cli('check', str(v), '--max-paragraph-words', '40', '--max-list-item-words', '30', '--json')
+    proc_low = run_cli('check', '-w', str(v), '--max-paragraph-words', '40', '--max-list-item-words', '30', '--json')
     assert proc_low.returncode == 1  # broken_link error
     low_codes = {w['code'] for w in json.loads(proc_low.stdout)['warnings']}
     assert {'long_paragraph', 'prose_list_item', 'uncited_paragraph'}.issubset(low_codes)
 
     # Raising thresholds via CLI clears long_paragraph and word-count-only prose_list_item.
-    proc_high = run_cli('check', str(v), '--max-paragraph-words', '100', '--max-list-item-words', '60', '--json')
+    proc_high = run_cli('check', '-w', str(v), '--max-paragraph-words', '100', '--max-list-item-words', '60', '--json')
     high_codes = {w['code'] for w in json.loads(proc_high.stdout)['warnings']}
     assert 'long_paragraph' not in high_codes
     assert 'prose_list_item' not in high_codes
@@ -1543,7 +1637,7 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
         '  - long_paragraph\n',
         encoding='utf-8',
     )
-    proc_cfg = run_cli('check', str(v), '--json')
+    proc_cfg = run_cli('check', '-w', str(v), '--json')
     assert proc_cfg.returncode == 1
     rep_cfg = json.loads(proc_cfg.stdout)
     assert [e['code'] for e in rep_cfg['errors']] == ['broken_link']
@@ -1554,9 +1648,9 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
 
     # error_on_warnings promotes selected warnings to errors (exit code 1).
     (v / 'alpha.md').write_text((v / 'alpha.md').read_text(encoding='utf-8').replace('Broken [missing](./missing.md).\n\n', ''), encoding='utf-8')
-    assert run_cli('check', str(v), '--json').returncode == 0
+    assert run_cli('check', '-w', str(v), '--json').returncode == 0
     (v / 'podarcis.yaml').write_text('error_on_warnings:\n  - uncited_paragraph\n', encoding='utf-8')
-    proc_err = run_cli('check', str(v), '--json')
+    proc_err = run_cli('check', '-w', str(v), '--json')
     assert proc_err.returncode == 1
     rep_err = json.loads(proc_err.stdout)
     assert {e['code'] for e in rep_err['errors']} == {'uncited_paragraph'}
@@ -1590,7 +1684,7 @@ def test_check_warns_on_inline_external_link(tmp_path):
         '[^src]: Example — [Site](https://example.com) (accessed 2026-12-10)\n',
         encoding='utf-8',
     )
-    proc = run_cli('check', str(v), '--json')
+    proc = run_cli('check', '-w', str(v), '--json')
     assert proc.returncode == 0
     rep = json.loads(proc.stdout)
     inline_warns = [w for w in rep['warnings'] if w['code'] == 'inline_external_link']
@@ -1632,7 +1726,7 @@ def test_check_page_frontmatter_ignores_or_promotes_warnings(tmp_path):
             f'---\ntype: concept\ntitle: {name.upper()}\ndescription: Page {name}.\n{extra}---\n\nNo title heading here.\n',
             encoding='utf-8',
         )
-    proc = run_cli('check', str(v), '--json')
+    proc = run_cli('check', '-w', str(v), '--json')
     rep = json.loads(proc.stdout)
     title_warn_pages = {w['page'] for w in rep['warnings'] if w['code'] == 'title_h1'}
     error_pairs = {(e['page'], e['code']) for e in rep['errors']}
@@ -1650,13 +1744,13 @@ def test_types_allowlist_and_duplicate_title(wiki):
         '---\ntype: protocol\ntitle: alpha\ndescription: Duplicate.\n---\n\n# alpha\n\nSee [Alpha](./alpha.md).\n',
         encoding='utf-8',
     )
-    report = json.loads(run_cli('check', str(wiki), '--json').stdout)
+    report = json.loads(run_cli('check', '-w', str(wiki), '--json').stdout)
     unknown = [w['page'] for w in report['warnings'] if w['code'] == 'unknown_type']
     dupes = sorted(w['page'] for w in report['warnings'] if w['code'] == 'duplicate_title')
     assert unknown == ['beta.md']
     assert dupes == ['alpha.md', 'gamma.md']
 
-    status = json.loads(run_cli('status', str(wiki), '--json').stdout)
+    status = json.loads(run_cli('open', '-w', str(wiki), '--json').stdout)
     assert status['policy']['types'] == ['concept', 'protocol']
 
 
@@ -1665,13 +1759,13 @@ def test_check_changed_scopes_warnings_not_errors(wiki):
     subprocess.run(['git', '-C', str(wiki), 'add', '.'], check=True)
     subprocess.run(['git', '-C', str(wiki), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init'], check=True)
 
-    clean = json.loads(run_cli('check', str(wiki), '--changed', '--json').stdout)
+    clean = json.loads(run_cli('check', '-w', str(wiki), '--changed', '--json').stdout)
     assert clean['warnings'] == []
 
     # Break a link in an unchanged page by deleting beta.md, and add an untracked page with warnings.
     (wiki / 'beta.md').unlink()
     (wiki / 'gamma.md').write_text('---\ntype: concept\ntitle: Gamma\n---\n\n# Gamma\n\nUncited claim.\n', encoding='utf-8')
-    report = json.loads(run_cli('check', str(wiki), '--changed', '--json').stdout)
+    report = json.loads(run_cli('check', '-w', str(wiki), '--changed', '--json').stdout)
     assert {e['page'] for e in report['errors']} >= {'alpha.md'}
     assert report['warnings'] and {w['page'] for w in report['warnings']} <= {'gamma.md', 'beta.md'}
 
@@ -1736,7 +1830,7 @@ def test_check_warns_on_unpinned_code_url(wiki):
         '[^issue]: Issue — [GitHub](https://github.com/owner/repo/issues/12) (accessed 2026-12-14)\n',
         encoding='utf-8',
     )
-    proc = run_cli('check', str(wiki), '--json')
+    proc = run_cli('check', '-w', str(wiki), '--json')
     assert proc.returncode == 0
     rep = json.loads(proc.stdout)
     unpinned = [w for w in rep['warnings'] if w['code'] == 'unpinned_code_url']
@@ -1785,10 +1879,10 @@ def test_update_check_detects_newer_release_and_caches(tmp_path, wiki, monkeypat
     res_git = podarcis._check_for_update(cfg, skill_dir=skill_git, now=1000.0 + 3600)
     assert res_git == {'current': podarcis.VERSION, 'latest': '99.0.0', 'command': f'git -C {skill_git} pull'}
 
-    # status_cmd and plain-text status output surface the update
-    st = podarcis.status_cmd(wiki, cfg)
+    # open_cmd and plain-text status output surface the update
+    st = podarcis.open_cmd(wiki, cfg)
     assert st['update']['latest'] == '99.0.0'
-    monkeypatch.setattr(sys, 'argv', ['podarcis.py', 'status', str(wiki), '--config', str(cfg)])
+    monkeypatch.setattr(sys, 'argv', ['podarcis.py', 'open', '-w', str(wiki), '--config', str(cfg)])
     podarcis.main()
     out = capsys.readouterr().out
     assert f'update: {podarcis.VERSION} → 99.0.0 available (run:' in out
@@ -1803,7 +1897,7 @@ def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, mon
     with monkeypatch.context() as m:
         m.setattr(podarcis, '_fetch_latest_version', lambda timeout=1.5: podarcis.VERSION)
         assert podarcis._check_for_update(cfg, now=1000.0) is None
-        m.setattr(sys, 'argv', ['podarcis.py', 'status', str(wiki), '--config', str(cfg)])
+        m.setattr(sys, 'argv', ['podarcis.py', 'open', '-w', str(wiki), '--config', str(cfg)])
         podarcis.main()
         assert 'update:' not in capsys.readouterr().out
 
@@ -1830,10 +1924,176 @@ def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, mon
 
     monkeypatch.delenv('PODARCIS_NO_UPDATE_CHECK', raising=False)
     cfg.write_text('check_updates: false\n', encoding='utf-8')
-    assert podarcis.status_cmd(wiki, cfg)['update'] is None
+    assert podarcis.open_cmd(wiki, cfg)['update'] is None
     assert called is False
 
     # Refused in per-wiki podarcis.yaml
     (wiki / 'podarcis.yaml').write_text('check_updates: false\n', encoding='utf-8')
     with pytest.raises(ValueError, match='check_updates must not be in'):
         podarcis.load_config(cfg, wiki)
+
+
+def _git_run(path: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ['git', '-C', str(path), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', *args],
+        capture_output=True, text=True, check=True,
+    )
+
+
+def _wiki_with_upstream(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Return (config, seed, clone) for a bare remote with two clones tracking it."""
+    cfg = tmp_path / 'config.yaml'
+    remote = tmp_path / 'remote.git'
+    subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
+    seed = tmp_path / 'seed'
+    podarcis.setup_cmd(seed, cfg, remote_url=str(remote))
+    _git_run(seed, 'add', '.')
+    _git_run(seed, 'commit', '-q', '-m', 'init')
+    _git_run(seed, 'push', '-q', '-u', 'origin', 'HEAD')
+    clone = tmp_path / 'clone'
+    podarcis.setup_cmd(clone, cfg, remote_url=str(remote))
+    return cfg, seed, clone
+
+
+def test_status_index_normal_and_empty(tmp_path, wiki):
+    cfg = tmp_path / 'config.yaml'
+    st = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
+    assert st['index_truncated'] is False
+    assert st['index'] == [
+        {'path': 'alpha.md', 'type': 'concept', 'title': 'Alpha', 'description': 'First concept in the wiki.'},
+        {'path': 'beta.md', 'type': 'concept', 'title': 'Beta', 'description': 'Second concept in the wiki.'},
+    ]
+    text = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
+    assert 'index:\n' in text
+    assert 'alpha.md — [concept] Alpha: First concept in the wiki.' in text
+    assert 'index: (empty)' not in text
+
+    empty = tmp_path / 'empty'
+    empty.mkdir()
+    (empty / 'index.md').write_text('# Empty\n', encoding='utf-8')
+    assert 'index: (empty)' in run_cli('open', '-w', str(empty), '--config', str(cfg)).stdout
+
+
+def test_status_index_truncated_per_folder_counts(tmp_path):
+    cfg = tmp_path / 'config.yaml'
+    v = tmp_path / 'big'
+    (v / 'topic').mkdir(parents=True)
+    (v / 'other').mkdir()
+    (v / 'index.md').write_text(
+        '# Big\n\n- [Topic](./topic/index.md)\n- [Other](./other/index.md)\n', encoding='utf-8'
+    )
+    (v / 'root.md').write_text(_page('Root', 'Root page.'), encoding='utf-8')
+    for folder, count in (('topic', 60), ('other', 41)):
+        links = []
+        for i in range(count):
+            (v / folder / f'p{i:03d}.md').write_text(_page(f'{folder.title()} {i}', f'Page {i}.'), encoding='utf-8')
+            links.append(f'- [{folder.title()} {i}](./p{i:03d}.md)')
+        (v / folder / 'index.md').write_text(f'# {folder.title()}\n\n' + '\n'.join(links) + '\n', encoding='utf-8')
+
+    st = json.loads(run_cli('open', '-w', str(v), '--config', str(cfg), '--json').stdout)
+    assert st['index_truncated'] is True
+    assert 'index' not in st
+    assert st['index_folders'] == {'other': 41, '.': 1, 'topic': 60}
+
+    text = run_cli('open', '-w', str(v), '--config', str(cfg)).stdout
+    assert 'index: 102 pages across folders (' in text
+    for part in ('other=41', '.=1', 'topic=60'):
+        assert part in text
+    assert "run 'podarcis.py index -w <wiki> <subfolder>'" in text
+
+
+def test_status_sync_pulls_then_skips_dirty_tree(tmp_path):
+    cfg, seed, clone = _wiki_with_upstream(tmp_path)
+    (seed / 'gamma.md').write_text(_page('Gamma', 'New page from upstream.'), encoding='utf-8')
+    _git_run(seed, 'add', 'gamma.md')
+    _git_run(seed, 'commit', '-q', '-m', 'add gamma')
+    _git_run(seed, 'push', '-q')
+
+    st = json.loads(run_cli('open', '-w', str(clone), '--config', str(cfg), '--json').stdout)
+    assert st['sync']['action'] == 'pulled'
+    assert (clone / 'gamma.md').is_file()
+    assert 'sync: pulled' in run_cli('open', '-w', str(clone), '--config', str(cfg)).stdout
+
+    # A dirty tree is never pulled and its uncommitted change survives untouched.
+    (clone / 'gamma.md').write_text('# local edit\n', encoding='utf-8')
+    st_dirty = json.loads(run_cli('open', '-w', str(clone), '--config', str(cfg), '--json').stdout)
+    assert st_dirty['sync'] == {'action': 'skipped', 'reason': 'dirty'}
+    assert (clone / 'gamma.md').read_text(encoding='utf-8') == '# local edit\n'
+
+
+def test_open_no_sync_skips_pull_on_clean_upstream(tmp_path):
+    cfg, seed, clone = _wiki_with_upstream(tmp_path)
+    (seed / 'delta.md').write_text(_page('Delta', 'Upstream only.'), encoding='utf-8')
+    _git_run(seed, 'add', 'delta.md')
+    _git_run(seed, 'commit', '-q', '-m', 'add delta')
+    _git_run(seed, 'push', '-q')
+
+    st = json.loads(run_cli('open', '-w', str(clone), '--config', str(cfg), '--no-sync', '--json').stdout)
+    assert 'sync' not in st
+    assert not (clone / 'delta.md').exists()
+
+
+def test_status_sync_skips_without_git_remote_or_upstream(tmp_path, wiki):
+    cfg = tmp_path / 'config.yaml'
+    plain = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
+    assert plain['sync'] == {'action': 'skipped', 'reason': 'no_git'}
+
+    _git_run(wiki, 'init', '-q')
+    _git_run(wiki, 'add', '.')
+    _git_run(wiki, 'commit', '-q', '-m', 'init')
+    no_remote = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
+    assert no_remote['sync'] == {'action': 'skipped', 'reason': 'no_remote'}
+
+    bare = tmp_path / 'bare.git'
+    subprocess.run(['git', 'init', '-q', '--bare', str(bare)], check=True)
+    _git_run(wiki, 'remote', 'add', 'origin', str(bare))
+    no_upstream = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
+    assert no_upstream['sync'] == {'action': 'skipped', 'reason': 'no_upstream'}
+
+
+def test_status_sync_conflict_exits_1_without_aborting(tmp_path):
+    cfg, seed, clone = _wiki_with_upstream(tmp_path)
+    (seed / 'index.md').write_text('# Seed Wiki\n', encoding='utf-8')
+    _git_run(seed, 'commit', '-qam', 'seed edit')
+    _git_run(seed, 'push', '-q')
+    (clone / 'index.md').write_text('# Clone Wiki\n', encoding='utf-8')
+    _git_run(clone, 'commit', '-qam', 'clone edit')
+
+    proc = run_cli('open', '-w', str(clone), '--config', str(cfg))
+    assert proc.returncode == 1
+    assert 'sync: conflict' in proc.stdout
+    assert 'health:' in proc.stdout
+    assert any((clone / '.git' / name).exists() for name in ('rebase-merge', 'rebase-apply'))
+
+
+def test_resolve_wiki_multi_wiki_error_lists_registered_names(tmp_path, monkeypatch):
+    cfg = tmp_path / 'config.yaml'
+    first = tmp_path / 'first'
+    second = tmp_path / 'second'
+    for p in (first, second):
+        p.mkdir()
+        (p / 'index.md').write_text(f'# {p.name}\n', encoding='utf-8')
+    cfg.write_text(f'wikis:\n  zebra: {first}\n  alpha: {second}\n', encoding='utf-8')
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    with pytest.raises(ValueError, match='Registered wikis: alpha, zebra\\.'):
+        podarcis.resolve_wiki(None, cfg)
+
+
+def test_open_inlines_short_agents_md_and_truncates_long(tmp_path, wiki):
+    cfg = tmp_path / 'config.yaml'
+    (wiki / 'AGENTS.md').write_text('# Rules\nUse footnotes.\n', encoding='utf-8')
+    st_short = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
+    assert st_short['agents_md_truncated'] is False
+    assert 'Use footnotes.' in st_short['agents_md_content']
+    text_short = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
+    assert '--- AGENTS.md ---\n# Rules\nUse footnotes.\n--- end AGENTS.md ---' in text_short
+
+    long_lines = '\n'.join(f'line {i}' for i in range(podarcis.OPEN_AGENTS_MD_LIMIT + 5)) + '\n'
+    (wiki / 'AGENTS.md').write_text(long_lines, encoding='utf-8')
+    st_long = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
+    assert st_long['agents_md_truncated'] is True
+    assert 'agents_md_content' not in st_long
+    text_long = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
+    assert f'>{podarcis.OPEN_AGENTS_MD_LIMIT} lines; read directly' in text_long

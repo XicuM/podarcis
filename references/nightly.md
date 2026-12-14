@@ -23,7 +23,7 @@ Run an agent unattended once a night to synthesize new sources and keep a wiki c
      check:
        rules: [{ if: '$CI_PIPELINE_SOURCE != "schedule"' }]
        image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
-       script: uv run https://raw.githubusercontent.com/XicuM/podarcis/<tag>/scripts/podarcis.py check --errors-only .
+       script: uv run https://raw.githubusercontent.com/XicuM/podarcis/<tag>/scripts/podarcis.py check --errors-only
      ```
      GitHub `.github/workflows/check.yml`:
      ```yaml
@@ -34,7 +34,7 @@ Run an agent unattended once a night to synthesize new sources and keep a wiki c
          steps:
            - uses: actions/checkout@v4
            - uses: astral-sh/setup-uv@v6
-           - run: uv run https://raw.githubusercontent.com/XicuM/podarcis/<tag>/scripts/podarcis.py check --errors-only .
+           - run: uv run https://raw.githubusercontent.com/XicuM/podarcis/<tag>/scripts/podarcis.py check --errors-only
      ```
 
 ## Example `AGENTS.md` section

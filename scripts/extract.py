@@ -192,28 +192,97 @@ def extract_cmd(file_path: Path) -> str:
     return text
 
 
+def _parse_pages(spec: str) -> list[int]:
+    """Parse a page spec like '5', '3,5,7', or '2-4' into ordered unique page numbers."""
+    pages: list[int] = []
+    seen: set[int] = set()
+    for token in spec.split(','):
+        part = token.strip()
+        if not part:
+            raise ValueError(f'Invalid page specification: {spec!r}.')
+        if '-' in part:
+            bounds = part.split('-', 1)
+            if not bounds[0].isdigit() or not bounds[1].isdigit():
+                raise ValueError(f'Invalid page range: {part!r}.')
+            start, end = int(bounds[0]), int(bounds[1])
+            if start <= 0 or end < start:
+                raise ValueError(f'Invalid page range: {part!r}.')
+            nums = range(start, end + 1)
+        else:
+            if not part.isdigit() or int(part) <= 0:
+                raise ValueError(f'Invalid page number: {part!r}.')
+            nums = [int(part)]
+        for n in nums:
+            if n not in seen:
+                seen.add(n)
+                pages.append(n)
+    return pages
+
+
+def build_outline(text: str, preview_lines: int = 30) -> str:
+    """Return a compact outline with line count, top non-empty preview, headings, and figure markers."""
+    lines = text.splitlines()
+    preview: list[str] = []
+    markers: list[str] = []
+    for idx, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped and len(preview) < preview_lines:
+            preview.append(stripped[:200] + ('...' if len(stripped) > 200 else ''))
+        if re.match(r'^#{1,6}\s+', line) or '[Picture omitted' in line:
+            markers.append(f'L{idx}: {line}')
+    out = [f'Total lines: {len(lines)}', '', f'## Preview (first {len(preview)} non-empty lines)']
+    out.extend(preview or ['(none)'])
+    out.extend(['', '## Headings & Figures'])
+    out.extend(markers or ['(none)'])
+    return '\n'.join(out)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog='extract')
     parser.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
     parser.add_argument('file', type=Path, help='File to extract')
     parser.add_argument(
-        '--out', type=Path, default=None, help='Write extracted Markdown (or the --render PNG) to this file'
+        '--out', type=Path, default=None, help='Write extracted Markdown (or single-page --render PNG) to this file'
     )
     parser.add_argument(
-        '--render', type=int, metavar='PAGE', help='Render this PDF page to the --out PNG instead of extracting text'
+        '--out-dir', type=Path, default=None, help='Directory for multi-page --render PNGs (writes page_<N>.png)'
+    )
+    parser.add_argument(
+        '--render',
+        type=str,
+        metavar='PAGES',
+        help='Render PDF page(s) (e.g. 5, 3,5, or 2-4) to --out (single page) or --out-dir',
+    )
+    parser.add_argument(
+        '--outline',
+        action='store_true',
+        help='Print a compact outline (preview, headings with line numbers, picture markers) to stdout',
     )
     args = parser.parse_args()
     try:
         if args.render is not None:
-            if args.out is None:
-                parser.error('--render requires --out <file.png>')
-            render_page(args.file, args.render, args.out)
-            return
+            pages = _parse_pages(args.render)
+            if args.out_dir is not None:
+                out_dir = args.out_dir.expanduser()
+                out_dir.mkdir(parents=True, exist_ok=True)
+                for p in pages:
+                    dest = out_dir / f'page_{p}.png'
+                    render_page(args.file, p, dest)
+                    print(dest)
+                return
+            if len(pages) == 1 and args.out is not None:
+                render_page(args.file, pages[0], args.out)
+                return
+            if len(pages) == 1:
+                parser.error('--render requires --out <file.png> or --out-dir <dir>')
+            parser.error('multi-page --render requires --out-dir <dir> (single page may use --out <file.png>)')
         text = extract_cmd(args.file) + '\n'
         if args.out:
             args.out.expanduser().write_text(text, encoding='utf-8')
+            if args.outline:
+                sys.stdout.write(build_outline(text) + '\n')
         else:
-            sys.stdout.write(text)
+            sys.stdout.write(build_outline(text) + '\n' if args.outline else text)
     except Exception as error:
         parser.exit(1, f'{type(error).__name__}: {error}\n')
 

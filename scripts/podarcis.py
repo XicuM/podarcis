@@ -25,6 +25,8 @@ VERSION = '0.3.0'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
+OPEN_INDEX_LIMIT = 100
+OPEN_AGENTS_MD_LIMIT = 150
 SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
 RELEASE_TAG_RE = re.compile(r'/releases/tag/v?(\d+\.\d+\.\d+)(?:[/?#]|$)')
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
@@ -209,33 +211,11 @@ def resolve_wiki(target: str | None, config_path: Path) -> Path:
     if len(entries) == 1:
         only = next(iter(entries.values()))
         return Path(only['path']).expanduser().resolve()
+    if len(entries) > 1:
+        raise ValueError(
+            f'Specify a wiki name or path (or run inside a wiki). Registered wikis: {", ".join(sorted(entries))}.'
+        )
     raise ValueError('Specify a wiki name or path (or run inside a wiki).')
-
-
-def _resolve_wiki_and_paths(
-    wiki_arg: str | None,
-    path_args: list[str],
-    config_path: Path,
-) -> tuple[Path, list[str]]:
-    """Resolve wiki and optional relative filter paths, supporting omitted [wiki] inside a wiki."""
-    if wiki_arg is None:
-        return resolve_wiki(None, config_path), path_args
-    entries = load_registry(config_path)
-    if wiki_arg in entries or Path(wiki_arg).expanduser().is_absolute():
-        return resolve_wiki(wiki_arg, config_path), path_args
-    try:
-        auto_wiki = resolve_wiki(None, config_path)
-    except ValueError:
-        auto_wiki = None
-    if (
-        auto_wiki is not None
-        and wiki_arg not in {'.', '..'}
-        and (auto_wiki / wiki_arg).exists()
-        and Path(wiki_arg).resolve() != auto_wiki
-        and not (Path(wiki_arg) / 'podarcis.yaml').is_file()
-    ):
-        return auto_wiki, [wiki_arg, *path_args]
-    return resolve_wiki(wiki_arg, config_path), path_args
 
 
 def read_front_matter(path: Path) -> tuple[dict | None, bool, int]:
@@ -487,32 +467,54 @@ def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
     return items
 
 
-def mv_cmd(wiki: Path, src: str, dst: str, section: str | None = None) -> dict[str, object]:
-    """Move a page or folder, rewrite relative links wiki-wide, and move its index.md entry.
+def mv_cmd(wiki: Path, src: str | list[str], dst: str, section: str | None = None) -> dict[str, object]:
+    """Move one or more pages/folders, rewrite relative links wiki-wide, and move index.md entries.
 
-    Relative src/dst are wiki-relative. Only the moved entry's index line is touched: it keeps
-    its curated text, leaves the old folder's index.md, and lands in the new folder's index.md
-    (under `## <section>` when given, else at the end). Missing index.md files are created.
+    Relative src/dst are wiki-relative. When multiple sources are given, dst must be an existing
+    directory or end with '/'. Only moved entries' index lines are touched: they keep their curated
+    text, leave old index.md files, and land in the destination index.md (under `## <section>`
+    when given, else at the end). Missing index.md files are created.
     """
     wiki = wiki.resolve()
-    src_p = (wiki / src).resolve()
-    dst_p = (wiki / dst).resolve()
-    if src_p == wiki or not src_p.is_relative_to(wiki) or not src_p.exists():
-        raise FileNotFoundError(f'No page or folder {src} in wiki {wiki}.')
-    if src_p.is_file() and (src_p.suffix != '.md' or src_p.name in RESERVED):
-        raise ValueError('mv moves concept pages (.md) or folders; to move an index.md, move its folder.')
-    if dst_p.is_dir() or dst.endswith('/'):
-        dst_p = dst_p / src_p.name
-    if not dst_p.is_relative_to(wiki) or dst_p.is_relative_to(src_p):
-        raise ValueError(f'Destination {dst} must be inside the wiki and outside {src}.')
-    if dst_p.exists():
-        raise FileExistsError(f'Destination already exists: {dst_p.relative_to(wiki).as_posix()}.')
-    if src_p.is_file() and dst_p.suffix != '.md':
-        raise ValueError('A moved page must keep the .md extension.')
+    srcs = [src] if isinstance(src, str) else list(src)
+    if not srcs:
+        raise ValueError('mv requires at least one source.')
+    batch = len(srcs) > 1
+    dst_base = (wiki / dst).resolve()
+    if batch and not (dst_base.is_dir() or dst.endswith('/')):
+        raise ValueError('Moving multiple items requires a destination folder ending in / or an existing directory.')
+
+    moves: list[tuple[Path, Path]] = []
+    seen_srcs: list[Path] = []
+    seen_dsts: set[Path] = set()
+    for s in srcs:
+        src_p = (wiki / s).resolve()
+        if src_p == wiki or not src_p.is_relative_to(wiki) or not src_p.exists():
+            raise FileNotFoundError(f'No page or folder {s} in wiki {wiki}.')
+        if src_p.is_file() and (src_p.suffix != '.md' or src_p.name in RESERVED):
+            raise ValueError('mv moves concept pages (.md) or folders; to move an index.md, move its folder.')
+        if any(src_p == prev or src_p.is_relative_to(prev) or prev.is_relative_to(src_p) for prev in seen_srcs):
+            raise ValueError(f'Duplicate or nested source in batch move: {s}.')
+        seen_srcs.append(src_p)
+        dst_p = dst_base / src_p.name if (batch or dst_base.is_dir() or dst.endswith('/')) else dst_base
+        if not dst_p.is_relative_to(wiki) or dst_p.is_relative_to(src_p):
+            raise ValueError(f'Destination {dst} must be inside the wiki and outside {s}.')
+        if dst_p.exists():
+            raise FileExistsError(f'Destination already exists: {dst_p.relative_to(wiki).as_posix()}.')
+        if dst_p in seen_dsts:
+            raise FileExistsError(f'Destination collision in batch move: {dst_p.relative_to(wiki).as_posix()}.')
+        if src_p.is_file() and dst_p.suffix != '.md':
+            raise ValueError('A moved page must keep the .md extension.')
+        seen_dsts.add(dst_p)
+        moves.append((src_p, dst_p))
+
     rel = lambda p: p.relative_to(wiki).as_posix()
 
     def new_path(p: Path) -> Path:
-        return dst_p / p.relative_to(src_p) if p.is_relative_to(src_p) else p
+        for sp, dp in moves:
+            if p.is_relative_to(sp):
+                return dp / p.relative_to(sp)
+        return p
 
     def rewrite(text: str, old_dir: Path, new_dir: Path) -> tuple[str, int]:
         count = 0
@@ -541,34 +543,39 @@ def mv_cmd(wiki: Path, src: str, dst: str, section: str | None = None) -> dict[s
             parts[i] = re.sub(r'(\]\()([^)\s]+)', sub, parts[i])
         return ''.join(parts), count
 
-    # 1. Take the moved entry's line out of the old folder's index.md (rewritten for its new home).
+    # 1. Take moved entries' lines out of their old folder's index.md (rewritten for their new home).
     index_info: dict[str, object] = {}
-    entry_line = None
-    old_parent, new_parent = src_p.parent, dst_p.parent
-    if new_parent != old_parent:
-        old_index = old_parent / 'index.md'
-        if old_index.is_file():
-            lines = old_index.read_text(encoding='utf-8').splitlines(keepends=True)
-            for i, line in enumerate(lines):
-                targets = {(old_parent / urllib.parse.unquote(t)).resolve() for t in re.findall(r'\]\(([^)\s#]+)', line)}
-                if LIST_ITEM_RE.match(line) and targets & {src_p, src_p / 'index.md'}:
-                    entry_line = rewrite(line, old_parent, new_parent)[0]
-                    del lines[i]
-                    old_index.write_text(''.join(lines), encoding='utf-8')
-                    index_info['removed_from'] = rel(old_index)
-                    break
-        if entry_line is None:
-            if src_p.is_dir():
-                head = next((l[2:].strip() for l in (src_p / 'index.md').read_text(encoding='utf-8').splitlines()
-                             if l.startswith('# ')), None) if (src_p / 'index.md').is_file() else None
-                entry_line = f'- [{head or dst_p.name.replace("_", " ").capitalize()}](./{dst_p.name}/index.md)\n'
-            else:
-                meta = read_front_matter(src_p)[0] or {}
-                desc = str(meta.get('description') or '').strip()
-                title = str(meta.get('title') or '').strip() or dst_p.stem.replace('_', ' ').capitalize()
-                entry_line = f'- [{title}](./{dst_p.name})' + (f' — {desc}' if desc else '') + '\n'
+    removed_from: list[str] = []
+    entries_to_add: list[tuple[Path, str]] = []
+    for src_p, dst_p in moves:
+        entry_line = None
+        old_parent, new_parent = src_p.parent, dst_p.parent
+        if new_parent != old_parent:
+            old_index = old_parent / 'index.md'
+            if old_index.is_file():
+                lines = old_index.read_text(encoding='utf-8').splitlines(keepends=True)
+                for i, line in enumerate(lines):
+                    targets = {(old_parent / urllib.parse.unquote(t)).resolve() for t in re.findall(r'\]\(([^)\s#]+)', line)}
+                    if LIST_ITEM_RE.match(line) and targets & {src_p, src_p / 'index.md'}:
+                        entry_line = rewrite(line, old_parent, new_parent)[0]
+                        del lines[i]
+                        old_index.write_text(''.join(lines), encoding='utf-8')
+                        if rel(old_index) not in removed_from:
+                            removed_from.append(rel(old_index))
+                        break
+            if entry_line is None:
+                if src_p.is_dir():
+                    head = next((l[2:].strip() for l in (src_p / 'index.md').read_text(encoding='utf-8').splitlines()
+                                 if l.startswith('# ')), None) if (src_p / 'index.md').is_file() else None
+                    entry_line = f'- [{head or dst_p.name.replace("_", " ").capitalize()}](./{dst_p.name}/index.md)\n'
+                else:
+                    meta = read_front_matter(src_p)[0] or {}
+                    desc = str(meta.get('description') or '').strip()
+                    title = str(meta.get('title') or '').strip() or dst_p.stem.replace('_', ' ').capitalize()
+                    entry_line = f'- [{title}](./{dst_p.name})' + (f' — {desc}' if desc else '') + '\n'
+            entries_to_add.append((new_parent, entry_line))
 
-    # 2. Rewrite links in every page (links into the moved tree, and links out of it).
+    # 2. Rewrite links in every page (links into moved trees, across moved trees, and out of them).
     links: dict[str, int] = {}
     for f in iter_markdown_files(wiki):
         lines = f.read_text(encoding='utf-8').splitlines(keepends=True)
@@ -581,9 +588,10 @@ def mv_cmd(wiki: Path, src: str, dst: str, section: str | None = None) -> dict[s
             f.write_text(''.join(lines), encoding='utf-8')
             links[rel(new_path(f))] = total
 
-    # 3. Move, then file the entry into the destination index.md (creating index stubs as needed).
-    new_parent.mkdir(parents=True, exist_ok=True)
-    src_p.rename(dst_p)
+    # 3. Move, then file entries into the destination index.md (creating index stubs as needed).
+    for src_p, dst_p in moves:
+        dst_p.parent.mkdir(parents=True, exist_ok=True)
+        src_p.rename(dst_p)
     created: list[str] = []
 
     def insert(idx: Path, line: str, heading: str | None) -> None:
@@ -623,14 +631,44 @@ def mv_cmd(wiki: Path, src: str, dst: str, section: str | None = None) -> dict[s
                 insert(ensure_index(d.parent), f'- [{title}](./{d.name}/index.md)\n', None)
         return idx
 
-    if entry_line is not None:
-        new_index = ensure_index(new_parent)
-        insert(new_index, entry_line, section)
-        index_info.update({'added_to': rel(new_index), 'line': entry_line.strip(), 'section': section})
+    added_lines: list[str] = []
+    added_index: Path | None = None
+    for new_parent, entry_line in entries_to_add:
+        added_index = ensure_index(new_parent)
+        insert(added_index, entry_line, section)
+        added_lines.append(entry_line.strip())
+
     if created:
         index_info['created'] = created
+    if batch:
+        if removed_from:
+            index_info['removed_from'] = removed_from
+        if added_index is not None:
+            index_info.update({'added_to': rel(added_index), 'lines': added_lines, 'section': section})
+        result: dict[str, object] = {
+            'moved': [f'{rel(s)} -> {rel(d)}' for s, d in moves],
+            'links_rewritten': links,
+            'index': index_info,
+        }
+        emptied = []
+        for src_p, _ in moves:
+            old_parent = src_p.parent
+            if old_parent != wiki and old_parent.is_dir() and not any(
+                p.name != 'index.md' for p in old_parent.iterdir() if p.suffix == '.md' or p.is_dir()
+            ):
+                ep = rel(old_parent)
+                if ep not in emptied:
+                    emptied.append(ep)
+        if emptied:
+            result['emptied_folders'] = emptied
+        return result
 
-    result: dict[str, object] = {'moved': f'{rel(src_p)} -> {rel(dst_p)}', 'links_rewritten': links, 'index': index_info}
+    if removed_from:
+        index_info['removed_from'] = removed_from[0]
+    if added_index is not None:
+        index_info.update({'added_to': rel(added_index), 'line': added_lines[0], 'section': section})
+    result = {'moved': f'{rel(moves[0][0])} -> {rel(moves[0][1])}', 'links_rewritten': links, 'index': index_info}
+    old_parent = moves[0][0].parent
     if old_parent != wiki and old_parent.is_dir() and not any(
         p.name != 'index.md' for p in old_parent.iterdir() if p.suffix == '.md' or p.is_dir()
     ):
@@ -681,6 +719,25 @@ def _git_info(wiki: Path) -> dict[str, object] | None:
         'has_remote': bool(remotes),
         'has_upstream': upstream,
     }
+
+
+def _git_pull_rebase(wiki: Path, git_info: dict | None, git_installed: bool) -> dict[str, object]:
+    """Pull with rebase only for a clean work tree with an upstream; never touch uncommitted changes."""
+    if not git_installed or git_info is None:
+        return {'action': 'skipped', 'reason': 'no_git'}
+    if git_info['dirty']:
+        return {'action': 'skipped', 'reason': 'dirty'}
+    if not git_info['has_remote']:
+        return {'action': 'skipped', 'reason': 'no_remote'}
+    if not git_info['has_upstream']:
+        return {'action': 'skipped', 'reason': 'no_upstream'}
+    res = subprocess.run(
+        ['git', '-C', str(wiki), 'pull', '--rebase'],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode == 0:
+        return {'action': 'pulled', 'detail': (res.stdout or res.stderr).strip()}
+    return {'action': 'conflict', 'detail': (res.stderr or res.stdout).strip()}
 
 
 def _summarize_report(report: dict[str, object]) -> dict[str, object]:
@@ -781,8 +838,13 @@ def _check_for_update(
     return {'current': VERSION, 'latest': latest, 'command': _update_command(resolved_dir)}
 
 
-def status_cmd(wiki: Path, config_path: Path) -> dict[str, object]:
-    """Return wiki orientation: registration, git state, search policy, and health summary."""
+def open_cmd(
+    wiki: Path,
+    config_path: Path,
+    *,
+    sync: bool = True,
+) -> dict[str, object]:
+    """Open a wiki session: optionally sync, then return git state, policy, health, and capped index."""
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
     entries = load_registry(config_path)
@@ -795,6 +857,10 @@ def status_cmd(wiki: Path, config_path: Path) -> dict[str, object]:
             break
     config_warnings: list[dict[str, object]] = []
     cfg = load_config(config_path, wiki, warnings=config_warnings)
+    sync_result = (
+        _git_pull_rebase(wiki, _git_info(wiki), shutil.which('git') is not None)
+        if sync else None
+    )
     report = check_cmd(
         wiki,
         int(cfg['max_lines']),
@@ -810,16 +876,37 @@ def status_cmd(wiki: Path, config_path: Path) -> dict[str, object]:
     )
     if config_warnings:
         report['warnings'] = config_warnings + report['warnings']
-    return {
+    agents_path = wiki / 'AGENTS.md'
+    result: dict[str, object] = {
         'name': reg_name,
         'path': str(wiki),
         'read_only': read_only,
+        'agents_md': agents_path.is_file(),
         'git_installed': shutil.which('git') is not None,
         'git': _git_info(wiki),
         'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources'], 'types': cfg['types']},
         'health': _summarize_report(report),
         'update': _check_for_update(config_path) if cfg['check_updates'] else None,
     }
+    if agents_path.is_file():
+        agents_text = agents_path.read_text(encoding='utf-8', errors='replace')
+        if len(agents_text.splitlines()) <= OPEN_AGENTS_MD_LIMIT:
+            result['agents_md_content'] = agents_text
+            result['agents_md_truncated'] = False
+        else:
+            result['agents_md_truncated'] = True
+    if sync:
+        result['sync'] = sync_result
+    items = index_cmd(wiki)
+    if len(items) <= OPEN_INDEX_LIMIT:
+        result['index'] = items
+        result['index_truncated'] = False
+    else:
+        result['index_truncated'] = True
+        result['index_folders'] = dict(Counter(
+            item['path'].split('/')[0] if '/' in item['path'] else '.' for item in items
+        ))
+    return result
 
 
 def _probe_url(url: str, timeout: float = 5.0) -> str | None:
@@ -1454,20 +1541,21 @@ def main() -> None:
     )
     p_setup.add_argument('--json', action='store_true', help='Emit JSON output')
 
-    p_status = commands.add_parser('status', help='Show wiki path, git state, active policy, and health')
-    p_status.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_status.add_argument('--config', type=Path, default=None, help='User config YAML path')
-    p_status.add_argument('--json', action='store_true', help='Emit JSON output')
+    p_open = commands.add_parser('open', help='Open a wiki session: sync (if clean), show git state, policy, health, and page index')
+    p_open.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
+    p_open.add_argument('--no-sync', action='store_true', help='Skip git pull --rebase (pure read-only inspection)')
+    p_open.add_argument('--config', type=Path, default=None, help='User config YAML path')
+    p_open.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_index = commands.add_parser('index', help='List wiki concept pages')
-    p_index.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_index.add_argument('path', nargs='?', default=None, help='Optional relative subfolder or page filter')
+    p_index.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_index.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_index.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_check = commands.add_parser('check', help='Validate OKF format, links, anchors, and footnotes')
-    p_check.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_check.add_argument('paths', nargs='*', help='Optional relative files or folders to filter output')
+    p_check.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_check.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_check.add_argument('--max-lines', type=int, default=None)
     p_check.add_argument('--max-sections', type=int, default=None)
@@ -1480,8 +1568,9 @@ def main() -> None:
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
     p_check.add_argument('--json', action='store_true', help='Emit JSON output')
 
-    p_mv = commands.add_parser('mv', help='Move a page or folder, rewriting links and index.md entries')
-    p_mv.add_argument('args', nargs='+', metavar='[wiki] src dst', help='Wiki-relative (or absolute) source and destination')
+    p_mv = commands.add_parser('mv', help='Move page(s) or folder(s), rewriting links and index.md entries')
+    p_mv.add_argument('paths', nargs='+', metavar='src [src ...] dst', help='Wiki-relative (or absolute) source(s) and destination')
+    p_mv.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_mv.add_argument('--section', default=None, help='Heading in the destination index.md to file the entry under (created if missing)')
     p_mv.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_mv.add_argument('--json', action='store_true', help='Emit JSON output')
@@ -1518,10 +1607,10 @@ def main() -> None:
                 git = ' (git initialized)' if result['git_initialized'] else ''
                 remote = '' if result['has_remote'] or result['read_only'] else ' (no remote)'
                 print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}{git}{remote}')
-        elif args.command == 'status':
+        elif args.command == 'open':
             cfg_path = args.config.expanduser() if args.config else default_config()
             wiki_path = resolve_wiki(args.wiki, cfg_path)
-            st = status_cmd(wiki_path, cfg_path)
+            st = open_cmd(wiki_path, cfg_path, sync=not args.no_sync)
             if args.json:
                 print(json.dumps(st, ensure_ascii=False, indent=2))
             else:
@@ -1535,6 +1624,18 @@ def main() -> None:
                     state = f'dirty ({g["dirty_count"]} files)' if g['dirty'] else 'clean'
                     remote = 'no' if not g['has_remote'] else 'yes' if g['has_upstream'] else 'yes, not pushed yet'
                     print(f'git: {g["branch"]} ({state}, remote: {remote})')
+                if 'sync' in st:
+                    s = st['sync']
+                    detail = s.get('detail') or s.get('reason') or ''
+                    print(f'sync: {s["action"]} ({detail})' if detail else f'sync: {s["action"]}')
+                if st['agents_md']:
+                    if 'agents_md_content' in st:
+                        print(f'agents_md: {st["path"]}/AGENTS.md')
+                        print('--- AGENTS.md ---')
+                        print(st['agents_md_content'].rstrip())
+                        print('--- end AGENTS.md ---')
+                    else:
+                        print(f'agents_md: {st["path"]}/AGENTS.md (>{OPEN_AGENTS_MD_LIMIT} lines; read directly)')
                 c = st['policy']
                 sources = ', '.join(c['allowed_sources']) if c['allowed_sources'] else 'any'
                 types = ', '.join(c['types']) if c['types'] else 'any'
@@ -1545,50 +1646,75 @@ def main() -> None:
                     if h['error_codes'] else ''
                 )
                 print(f'health: {h["pages"]} pages | {h["errors"]} errors{err_detail} | {h["warnings"]} warnings')
+                if 'index' in st:
+                    if st['index']:
+                        print('index:')
+                        for item in st['index']:
+                            print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
+                    else:
+                        print('index: (empty)')
+                if st.get('index_truncated'):
+                    folders = ', '.join(f'{k}={v}' for k, v in st['index_folders'].items())
+                    print(
+                        f'index: {sum(st["index_folders"].values())} pages across folders ({folders}); '
+                        f'run \'podarcis.py index -w <wiki> <subfolder>\''
+                    )
                 if st.get('update'):
                     u = st['update']
                     print(f'update: {u["current"]} → {u["latest"]} available (run: {u["command"]})')
+                if st.get('sync', {}).get('action') == 'conflict':
+                    sys.exit(1)
         elif args.command == 'index':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            subpaths = [args.path] if args.path else []
-            wiki_path, resolved_paths = _resolve_wiki_and_paths(args.wiki, subpaths, cfg_path)
-            subpath = resolved_paths[0] if resolved_paths else None
-            items = index_cmd(wiki_path, subpath=subpath)
+            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            items = index_cmd(wiki_path, subpath=args.path)
             if args.json:
                 print(json.dumps(items, ensure_ascii=False, indent=2))
             else:
                 for item in items:
                     print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
         elif args.command == 'mv':
-            if len(args.args) not in (2, 3):
-                parser.error('mv takes [wiki] src dst')
+            if len(args.paths) < 2:
+                parser.error('mv takes <src>... <dst>')
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.args[0] if len(args.args) == 3 else None, cfg_path)
+            wiki_path = resolve_wiki(args.wiki, cfg_path)
             if any(
                 info['read_only'] and Path(str(info['path'])).expanduser().resolve() == wiki_path
                 for info in load_registry(cfg_path).values()
             ):
                 raise PermissionError(f'Wiki {wiki_path} is read-only.')
-            result = mv_cmd(wiki_path, args.args[-2], args.args[-1], section=args.section)
+            srcs, dst = args.paths[:-1], args.paths[-1]
+            result = mv_cmd(wiki_path, srcs[0] if len(srcs) == 1 else srcs, dst, section=args.section)
             if args.json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
-                print(f'moved: {result["moved"]}')
+                moved = result['moved']
+                for m in ([moved] if isinstance(moved, str) else moved):
+                    print(f'moved: {m}')
                 for f, n in result['links_rewritten'].items():
                     print(f'links: {f} ({n})')
                 ix = result['index']
                 for idx in ix.get('created', []):
                     print(f'index created: {idx} (stub title; add a description line in its parent)')
-                if 'removed_from' in ix:
-                    print(f'index removed: {ix["removed_from"]}')
+                removed = ix.get('removed_from')
+                if isinstance(removed, str):
+                    print(f'index removed: {removed}')
+                elif isinstance(removed, list):
+                    for r in removed:
+                        print(f'index removed: {r}')
                 if 'added_to' in ix:
                     where = f' under "## {ix["section"]}"' if ix['section'] else ' at end'
-                    print(f'index added: {ix["added_to"]}{where}: {ix["line"]}')
+                    lines_added = ix.get('lines') or ([ix['line']] if 'line' in ix else [])
+                    for line in lines_added:
+                        print(f'index added: {ix["added_to"]}{where}: {line}')
                 if 'emptied_folder' in result:
                     print(f'note: {result["emptied_folder"]}/ has no pages left; flatten or delete it')
+                for ef in result.get('emptied_folders', []):
+                    print(f'note: {ef}/ has no pages left; flatten or delete it')
         elif args.command == 'check':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path, filter_paths = _resolve_wiki_and_paths(args.wiki, args.paths, cfg_path)
+            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            filter_paths = args.paths
             config_warnings: list[dict[str, object]] = []
             cfg = load_config(cfg_path, wiki_path, warnings=config_warnings)
             max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])

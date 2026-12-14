@@ -196,6 +196,8 @@ def test_keyless_download_tries_locations_once_and_reports_served_url(
         'id': 'https://openalex.org/W123',
         'doi': 'https://doi.org/10.1/x',
         'title': 'A paper',
+        'publication_year': None,
+        'authors': [],
         'pdf_url': 'https://example.org/working.pdf',
     }
 
@@ -358,10 +360,64 @@ def test_transient_retry_succeeds_and_exhausts(monkeypatch):
     assert len(exhaust_attempts) == 2
 
 
-def test_download_pdf_rejects_non_w_id(tmp_path):
-    with pytest.raises(ValueError, match='W-number'):
+@pytest.mark.parametrize('bad_id', [
+    'A123', 'not-a-doi', 'https://example.com/paper',
+    'https://doi.org/not-a-doi', '10.1234',
+])
+def test_download_pdf_rejects_invalid_id(tmp_path, bad_id):
+    with pytest.raises(ValueError, match='W-number, work URL, or DOI'):
         openalex.handle_download_pdf(argparse.Namespace(
-            id='https://doi.org/10.1234/x',
+            id=bad_id,
             output=str(tmp_path / 'out.pdf'),
             api_key=None,
         ))
+
+
+@pytest.mark.parametrize('work_input,expected_ref', [
+    ('https://doi.org/10.1234/x', 'https://doi.org/10.1234/x'),
+    ('http://doi.org/10.1234/x', 'https://doi.org/10.1234/x'),
+    ('10.1234/x', 'https://doi.org/10.1234/x'),
+    ('https://openalex.org/W123', 'W123'),
+])
+def test_download_pdf_accepts_doi_and_openalex_url(monkeypatch, tmp_path, pdf, capsys, work_input, expected_ref):
+    requested_urls = []
+
+    def fake_fetch(url, params, api_key=None, exit_on_error=True):
+        requested_urls.append(url)
+        return {
+            'id': 'https://openalex.org/W123',
+            'doi': 'https://doi.org/10.1234/x',
+            'display_name': 'Paper',
+            'publication_year': 2024,
+            'authorships': [
+                {'author': {'display_name': 'Ada Lovelace'}},
+                {'author': {'display_name': 'Alan Turing'}},
+            ],
+            'best_oa_location': {'pdf_url': 'https://arxiv.org/pdf/2401.00001.pdf'},
+            'primary_location': None,
+            'locations': [],
+        }
+
+    download_urls = []
+
+    out = tmp_path / 'out.pdf'
+
+    def fake_download(url, output_path):
+        download_urls.append(url)
+        out.write_bytes(pdf.read_bytes())
+        return True
+
+    monkeypatch.setattr(openalex, 'fetch_with_retry', fake_fetch)
+    monkeypatch.setattr(openalex, '_try_download_url', fake_download)
+    openalex.handle_download_pdf(argparse.Namespace(
+        id=work_input,
+        output=str(out),
+        api_key='secret-key',
+    ))
+    assert requested_urls == [f'{openalex.BASE_URL}/works/{expected_ref}']
+    assert download_urls == [f'{openalex.PDF_BASE_URL}/works/W123.pdf?api_key=secret-key']
+    printed = json.loads(capsys.readouterr().out)
+    assert printed['id'] == 'https://openalex.org/W123'
+    assert printed['publication_year'] == 2024
+    assert printed['authors'] == ['Ada Lovelace', 'Alan Turing']
+    assert printed['pdf_url'] == 'https://arxiv.org/pdf/2401.00001.pdf'
