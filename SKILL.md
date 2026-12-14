@@ -35,14 +35,14 @@ uv run scripts/podarcis.py setup <path> [--remote <url>] [--read-only]
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter; those codes apply to that page only, on top of the wiki's.
 
-The user config alone may also hold `wikis` (registered wiki paths, managed by `podarcis.py setup`) and `openalex_api_key`, used by `openalex_cli.py` when `OPENALEX_API_KEY` is unset. Never write either to `podarcis.yaml` (it is committed; `check` refuses them), and never print or repeat `openalex_api_key`.
+The user config alone may also hold `wikis` (registered wiki paths, managed by `podarcis.py setup`), `openalex_api_key` (used by `openalex_cli.py` when `OPENALEX_API_KEY` is unset), and `check_updates` (`true` by default; set `false` or `PODARCIS_NO_UPDATE_CHECK=1` to disable the daily GitHub release check in `status`). Never write any of those to `podarcis.yaml` (it is committed; `check` refuses them), and never print or repeat `openalex_api_key`.
 
 ## Daily workflow
 
 1. **Orient & sync:**
    - **Pick the wiki:** If the user did not name one, check whether the current working directory is a wiki or run `podarcis.py wikis`; ask if several could apply.
    - **Wiki rules:** Read `<wiki-path>/AGENTS.md` if present and not loaded in context: saved upstream sources, CLI/MCP instructions, and wiki-specific conventions, which override the defaults in this skill.
-   - **Status:** Run `uv run scripts/podarcis.py status "<wiki>"` (omitting `"<wiki>"` auto-detects from `cwd` or a single-wiki registry; pass `--json` for structured output). It shows `read_only`, Git branch, clean state and remote, `search_mode`, `allowed_sources`, `types`, and health counts in one call.
+   - **Status:** Run `uv run scripts/podarcis.py status "<wiki>"` (omitting `"<wiki>"` auto-detects from `cwd` or a single-wiki registry; pass `--json` for structured output). It shows `read_only`, Git branch, clean state and remote, `search_mode`, `allowed_sources`, `types`, and health counts in one call. If it reports an available Podarcis update, mention it to the user and offer to run the suggested update command (never update silently).
    - **Read-only:** For read-only questions, or any wiki with `read_only: true`, stop after syncing (pulling only), mapping, and reading the relevant pages. Answer from those pages, linking each one you rely on; if the wiki does not cover the question, say so and offer to research and add it (within `search_mode`). Never edit, garden, commit, or push a `read_only` wiki; tell the user if they ask to modify it.
    - **No Git:** If status shows `git: not installed`, stop and ask the user to install git. If a writable wiki shows `git: none`, run `uv run scripts/podarcis.py setup "<wiki-path>"` before editing.
    - **Sync:** Never touch uncommitted user changes; ask before pulling if dirty. Otherwise, only when status shows `remote: yes` (not `no` or `not pushed yet`), run `git -C "<wiki-path>" pull --rebase`; if it conflicts, stop and ask the user how to resolve it.

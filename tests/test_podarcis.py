@@ -404,6 +404,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'ignore_warnings': [],
         'error_on_warnings': [],
         'openalex_api_key': None,
+        'check_updates': True,
     }
 
     (wiki / 'files').mkdir(exist_ok=True)
@@ -1745,3 +1746,94 @@ def test_check_warns_on_unpinned_code_url(wiki):
         assert f'[^{fid}]' in msgs
     for fid in ('gl_sha', 'gh_sha', 'root', 'issue'):
         assert f'[^{fid}]' not in msgs
+
+
+def test_skill_and_cli_version_match():
+    skill_md = (Path(__file__).resolve().parent.parent / 'SKILL.md').read_text(encoding='utf-8')
+    parts = skill_md.split('---', 2)
+    assert len(parts) >= 3
+    meta = yaml.safe_load(parts[1])
+    assert meta['metadata']['version'] == podarcis.VERSION
+
+
+def test_update_check_detects_newer_release_and_caches(tmp_path, wiki, monkeypatch, capsys):
+    monkeypatch.delenv('PODARCIS_NO_UPDATE_CHECK', raising=False)
+    cfg = tmp_path / 'cfg' / 'config.yaml'
+    calls = 0
+
+    def fake_fetch(timeout=1.5):
+        nonlocal calls
+        calls += 1
+        return '99.0.0'
+
+    monkeypatch.setattr(podarcis, '_fetch_latest_version', fake_fetch)
+
+    skill_snapshot = tmp_path / 'snapshot_skill'
+    skill_snapshot.mkdir()
+    res = podarcis._check_for_update(cfg, skill_dir=skill_snapshot, now=1000.0)
+    assert res == {'current': podarcis.VERSION, 'latest': '99.0.0', 'command': 'npx skills update'}
+    assert calls == 1
+
+    # Fresh cache (<24h) must not hit network again
+    res_cached = podarcis._check_for_update(cfg, skill_dir=skill_snapshot, now=1000.0 + 3600)
+    assert res_cached == res
+    assert calls == 1
+
+    # Git-cloned skill dir suggests git pull
+    skill_git = tmp_path / 'git_skill'
+    (skill_git / '.git').mkdir(parents=True)
+    res_git = podarcis._check_for_update(cfg, skill_dir=skill_git, now=1000.0 + 3600)
+    assert res_git == {'current': podarcis.VERSION, 'latest': '99.0.0', 'command': f'git -C {skill_git} pull'}
+
+    # status_cmd and plain-text status output surface the update
+    st = podarcis.status_cmd(wiki, cfg)
+    assert st['update']['latest'] == '99.0.0'
+    monkeypatch.setattr(sys, 'argv', ['podarcis.py', 'status', str(wiki), '--config', str(cfg)])
+    podarcis.main()
+    out = capsys.readouterr().out
+    assert f'update: {podarcis.VERSION} → 99.0.0 available (run:' in out
+
+
+def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, monkeypatch, capsys):
+    monkeypatch.delenv('PODARCIS_NO_UPDATE_CHECK', raising=False)
+    cfg = tmp_path / 'cfg' / 'config.yaml'
+    cfg.parent.mkdir(parents=True)
+
+    # Same version -> no update
+    with monkeypatch.context() as m:
+        m.setattr(podarcis, '_fetch_latest_version', lambda timeout=1.5: podarcis.VERSION)
+        assert podarcis._check_for_update(cfg, now=1000.0) is None
+        m.setattr(sys, 'argv', ['podarcis.py', 'status', str(wiki), '--config', str(cfg)])
+        podarcis.main()
+        assert 'update:' not in capsys.readouterr().out
+
+    # Network error in _fetch_latest_version via urllib -> returns None cleanly, status exits 0
+    class FailOpener:
+        def open(self, req, timeout=1.5):
+            raise podarcis.urllib.error.URLError('network blocked')
+
+    monkeypatch.setattr(podarcis.urllib.request, 'build_opener', lambda *a, **kw: FailOpener())
+    assert podarcis._fetch_latest_version() is None
+
+    # Opt-out via env var and check_updates: false
+    called = False
+
+    def spy_fetch(timeout=1.5):
+        nonlocal called
+        called = True
+        return '99.0.0'
+
+    monkeypatch.setattr(podarcis, '_fetch_latest_version', spy_fetch)
+    monkeypatch.setenv('PODARCIS_NO_UPDATE_CHECK', '1')
+    assert podarcis._check_for_update(cfg, now=200000.0) is None
+    assert called is False
+
+    monkeypatch.delenv('PODARCIS_NO_UPDATE_CHECK', raising=False)
+    cfg.write_text('check_updates: false\n', encoding='utf-8')
+    assert podarcis.status_cmd(wiki, cfg)['update'] is None
+    assert called is False
+
+    # Refused in per-wiki podarcis.yaml
+    (wiki / 'podarcis.yaml').write_text('check_updates: false\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='check_updates must not be in'):
+        podarcis.load_config(cfg, wiki)

@@ -39,6 +39,15 @@ Podarcis is an AI agent skill for building and maintaining **[Open Knowledge For
 npx skills add XicuM/podarcis -g
 ```
 
+### Updating
+
+`podarcis.py status` checks for new GitHub releases once every 24 hours (opt out with `check_updates: false` in `~/.config/podarcis/config.yaml` or `PODARCIS_NO_UPDATE_CHECK=1`). To update an existing install:
+
+```bash
+npx skills update          # if installed via npx skills
+git -C <skill-dir> pull    # if installed via git clone
+```
+
 Once installed, just talk to your agent in plain English:
 
 | Task | Example prompt | What your agent does |
@@ -119,6 +128,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI). |
 | `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
 | `wikis` | `{}` | Registered wiki names mapped to local paths (and optional `description`, `read_only`); user config only, managed by `podarcis.py setup` and refused in `podarcis.yaml`. |
+| `check_updates` | `true` | Check GitHub releases once every 24h during `status`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.
 

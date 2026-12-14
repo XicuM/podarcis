@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,6 +22,11 @@ from pathlib import Path
 import yaml
 
 VERSION = '0.3.0'
+RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
+UPDATE_CHECK_TTL = 86400
+UPDATE_CHECK_TIMEOUT = 1.5
+SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
+RELEASE_TAG_RE = re.compile(r'/releases/tag/v?(\d+\.\d+\.\d+)(?:[/?#]|$)')
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
 KNOWN_CONFIG_KEYS = frozenset({
     'max_lines',
@@ -35,6 +41,7 @@ KNOWN_CONFIG_KEYS = frozenset({
     'error_on_warnings',
     'openalex_api_key',
     'wikis',
+    'check_updates',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
@@ -83,6 +90,7 @@ def load_config(
         'ignore_warnings': [],
         'error_on_warnings': [],
         'openalex_api_key': None,
+        'check_updates': True,
     }
     paths = [config_path]
     if wiki is not None:
@@ -140,6 +148,12 @@ def load_config(
             raise ValueError(
                 f'wikis must not be in {path}; register wikis in {config_path}.'
             )
+        if 'check_updates' in raw and raw['check_updates'] is not None:
+            if wiki is not None and path == wiki / 'podarcis.yaml':
+                raise ValueError(f'check_updates must not be in {path}; set it in {config_path}.')
+            if not isinstance(raw['check_updates'], bool):
+                raise ValueError(f'check_updates in {path} must be a boolean (true/false).')
+            cfg['check_updates'] = raw['check_updates']
         for key in ('types', 'ignore_warnings', 'error_on_warnings'):
             if key in raw and raw[key] is not None:
                 if not isinstance(raw[key], list):
@@ -684,6 +698,89 @@ def _summarize_report(report: dict[str, object]) -> dict[str, object]:
     }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Stop urllib from following redirects so HEAD reads the Location header only."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        return fp
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def _parse_semver(version: str) -> tuple[int, int, int] | None:
+    m = SEMVER_RE.match(version.strip())
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def _fetch_latest_version(timeout: float = UPDATE_CHECK_TIMEOUT) -> str | None:
+    """Return latest release X.Y.Z from GitHub /releases/latest redirect, or None."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    req = urllib.request.Request(
+        RELEASES_LATEST_URL,
+        method='HEAD',
+        headers={'User-Agent': f'podarcis/{VERSION}'},
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            location = resp.headers.get('Location') or getattr(resp, 'url', '')
+    except (OSError, urllib.error.URLError, ValueError):
+        return None
+    m = RELEASE_TAG_RE.search(location or '')
+    return m.group(1) if m else None
+
+
+def _update_command(skill_dir: Path) -> str:
+    if (skill_dir / '.git').exists():
+        return f'git -C {skill_dir} pull'
+    return 'npx skills update'
+
+
+def _check_for_update(
+    config_path: Path,
+    skill_dir: Path | None = None,
+    now: float | None = None,
+) -> dict[str, str] | None:
+    """Return update info dict if a newer GitHub release is available (24h cache), else None."""
+    if os.environ.get('PODARCIS_NO_UPDATE_CHECK', '').strip().lower() in ('1', 'true', 'yes'):
+        return None
+    cache_path = config_path.parent / 'update_check.json'
+    cached: dict[str, object] = {}
+    try:
+        if cache_path.is_file():
+            raw = json.loads(cache_path.read_text(encoding='utf-8'))
+            if isinstance(raw, dict):
+                cached = raw
+    except (OSError, ValueError):
+        cached = {}
+
+    ts = time.time() if now is None else now
+    checked_at = cached.get('checked_at')
+    latest = cached.get('latest') if isinstance(cached.get('latest'), str) else None
+    if not (isinstance(checked_at, (int, float)) and ts - float(checked_at) < UPDATE_CHECK_TTL):
+        fetched = _fetch_latest_version()
+        if fetched is not None:
+            latest = fetched
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(
+                json.dumps({'checked_at': ts, 'latest': latest}),
+                encoding='utf-8',
+            )
+        except OSError:
+            pass
+
+    if not latest:
+        return None
+    latest_v = _parse_semver(latest)
+    current_v = _parse_semver(VERSION)
+    if latest_v is None or current_v is None or latest_v <= current_v:
+        return None
+    resolved_dir = skill_dir or Path(__file__).resolve().parent.parent
+    return {'current': VERSION, 'latest': latest, 'command': _update_command(resolved_dir)}
+
+
 def status_cmd(wiki: Path, config_path: Path) -> dict[str, object]:
     """Return wiki orientation: registration, git state, search policy, and health summary."""
     if not wiki.is_dir():
@@ -721,6 +818,7 @@ def status_cmd(wiki: Path, config_path: Path) -> dict[str, object]:
         'git': _git_info(wiki),
         'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources'], 'types': cfg['types']},
         'health': _summarize_report(report),
+        'update': _check_for_update(config_path) if cfg['check_updates'] else None,
     }
 
 
@@ -1447,6 +1545,9 @@ def main() -> None:
                     if h['error_codes'] else ''
                 )
                 print(f'health: {h["pages"]} pages | {h["errors"]} errors{err_detail} | {h["warnings"]} warnings')
+                if st.get('update'):
+                    u = st['update']
+                    print(f'update: {u["current"]} → {u["latest"]} available (run: {u["command"]})')
         elif args.command == 'index':
             cfg_path = args.config.expanduser() if args.config else default_config()
             subpaths = [args.path] if args.path else []
