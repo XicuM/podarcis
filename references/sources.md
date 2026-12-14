@@ -46,7 +46,7 @@ uv run scripts/extract.py slides.pptx --out "<tmp-dir>/slides.md"
 
 ## Internal docs (Google Drive, GitLab, etc.)
 
-Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP), citing a commit-pinned permalink for GitLab files. Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings.
+Prefer reading internal docs directly via your configured MCP server or CLI (`glab`, Drive MCP), citing a commit-pinned permalink for GitLab/GitHub files and including the short commit SHA in the visible footnote text, e.g. `(commit `a1b2c3d`)` (no `accessed YYYY-MM-DD` needed for commit-pinned snapshots). Treat meeting notes and slide decks as records of decisions or summaries, not peer-reviewed findings.
 
 ## Read selectively and cite honestly
 

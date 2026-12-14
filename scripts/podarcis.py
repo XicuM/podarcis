@@ -51,6 +51,14 @@ PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:work
 LANDING_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
+CODE_BLOB_URL_RE = re.compile(
+    r'https?://(?:'
+    r'[^/\s]+/[^\s?#]+?/-/(?:blob|tree|raw)/'
+    r'|(?:www\.)?(?:github\.com|gitlab\.com)/[^/\s]+/[^/\s]+/(?:blob|tree|raw)/'
+    r')([^/?#\s]+)',
+    re.I,
+)
+COMMIT_SHA_RE = re.compile(r'^[0-9a-f]{7,64}$', re.I)
 REL_MD_LINK_RE = re.compile(r'\[[^\]]+\]\((?:\./|\.\./|[a-zA-Z0-9_/-]+\.md)')
 FIGURE_TERMS_RE = re.compile(r'\b(?:original|internal|public[ -]domain|CC0|CC[ -]BY)\b', re.I)
 
@@ -1045,6 +1053,16 @@ def check_cmd(
                                 'page': rel,
                                 'line': ln,
                                 'message': f'Footnote [^{fid}] is tagged abstract-only, which is forbidden when search_mode is academic.',
+                            })
+                    for raw_url in HTTP_URL_RE.findall(fbody):
+                        url = raw_url.rstrip('.,;:')
+                        m_code = CODE_BLOB_URL_RE.match(url)
+                        if m_code and not COMMIT_SHA_RE.match(m_code.group(1)):
+                            warnings.append({
+                                'code': 'unpinned_code_url',
+                                'page': rel,
+                                'line': ln,
+                                'message': f'Footnote [^{fid}] code URL {url!r} uses ref {m_code.group(1)!r} instead of a commit SHA.',
                             })
                     if sources:
                         for raw_url in HTTP_URL_RE.findall(fbody):

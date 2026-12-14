@@ -1709,3 +1709,35 @@ def test_no_legacy_registry_fallback(tmp_path):
     (tmp_path / 'wikis.yaml').write_text(f'a: {tmp_path}\n', encoding='utf-8')
     (tmp_path / 'vaults.yaml').write_text(f'b: {tmp_path}\n', encoding='utf-8')
     assert podarcis.wikis_cmd(cfg) == []
+
+
+def test_check_warns_on_unpinned_code_url(wiki):
+    (wiki / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Code URL pinning check.\n'
+        '---\n\n'
+        '# Alpha\n\n'
+        'Kernels run on main,[^gl_branch] develop,[^gl_raw] GitHub main,[^gh_branch] and tag.[^gh_tag] '
+        'Pinned ones use short SHA,[^gl_sha] full SHA,[^gh_sha] repo root,[^root] and issue.[^issue]\n\n'
+        '[^gl_branch]: Kernel — [GitLab](https://git.example.com/group/sub/repo/-/blob/main/src/kernel.c#L10) (accessed 2026-12-14)\n'
+        '[^gl_raw]: Raw — [GitLab](https://gitlab.com/org/repo/-/raw/develop/data.csv) (accessed 2026-12-14)\n'
+        '[^gh_branch]: Doc — [GitHub](https://github.com/owner/repo/blob/main/README.md) (accessed 2026-12-14)\n'
+        '[^gh_tag]: Tree — [GitHub](https://github.com/owner/repo/tree/v1.2.3/src) (accessed 2026-12-14)\n'
+        '[^gl_sha]: Kernel — [GitLab](https://git.example.com/group/repo/-/blob/a1b2c3d/src/kernel.c) (commit `a1b2c3d`)\n'
+        '[^gh_sha]: Doc — [GitHub](https://github.com/owner/repo/blob/0123456789abcdef0123456789abcdef01234567/README.md) (commit `0123456`)\n'
+        '[^root]: Repo — [GitLab](https://git.example.com/group/repo) (accessed 2026-12-14)\n'
+        '[^issue]: Issue — [GitHub](https://github.com/owner/repo/issues/12) (accessed 2026-12-14)\n',
+        encoding='utf-8',
+    )
+    proc = run_cli('check', str(wiki), '--json')
+    assert proc.returncode == 0
+    rep = json.loads(proc.stdout)
+    unpinned = [w for w in rep['warnings'] if w['code'] == 'unpinned_code_url']
+    assert len(unpinned) == 4
+    msgs = '\n'.join(w['message'] for w in unpinned)
+    for fid in ('gl_branch', 'gl_raw', 'gh_branch', 'gh_tag'):
+        assert f'[^{fid}]' in msgs
+    for fid in ('gl_sha', 'gh_sha', 'root', 'issue'):
+        assert f'[^{fid}]' not in msgs

@@ -118,7 +118,7 @@ The team standardized on pipeline B for 2026 runs.[^arch_doc]
 
 [^smith_2024]: Smith et al. (2024) — [DOI](https://doi.org/10.1234/example) · [PDF](https://arxiv.org/pdf/2401.00001.pdf) (p. 4, full-text)
 [^jones_2025]: Jones & Lee (2025) — [Paper](https://doi.org/10.1234/paywalled) (abstract-only)
-[^arch_doc]: Q3 Pipeline Review — [GitLab](https://gitlab.example.com/group/repo/-/blob/abc123/decisions.md#pipeline-b) (accessed 2026-10-14)
+[^arch_doc]: Q3 Pipeline Review — [GitLab](https://gitlab.example.com/group/repo/-/blob/a1b2c3d/decisions.md#pipeline-b) (commit `a1b2c3d`)
 ```
 
 `type` is an open vocabulary (OKF registers no values). Reuse a type the wiki already uses (`index` shows them, `status` shows the `types` allowlist if set) and add a new lowercase one only when none fits; if `types` is set, ask the user before extending it. Every page opens with a single `# <title>` H1 matching `title` (`title_h1`), and no two pages share a title (`duplicate_title`: merge them or retitle one).
@@ -131,7 +131,7 @@ Every factual claim belongs to an inline `[^id]` footnote with a matching `[^id]
 
 - **Papers (`doi.org`, `openalex.org/W...`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Tag each footnote `full-text` (with a locator like `p. 4` or section name) or `abstract-only`. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts; when `search_mode: academic` is active, `abstract-only` citations fail validation (`abstract_only_citation`). Pair every `full-text` DOI/OpenAlex/PubMed citation with the PDF you read: the online open-access PDF (`pdf_url` from `openalex_cli.py download-pdf`, arXiv, PMC) when one exists, otherwise the local paywalled copy: `[DOI](https://doi.org/...) · [PDF](https://... or ./files/...) (p. 4, full-text)`.
 - **Bibliographic metadata (`openalex.org/A...`, `I...`):** When citing OpenAlex author or institution records solely for authorship or affiliation facts, tag `(metadata-only, accessed YYYY-MM-DD)` rather than `full-text` or `abstract-only`.
-- **Internal docs (Google Drive, GitLab, Confluence):** Cite a canonical or commit-pinned URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations).
+- **Internal docs and code (Google Drive, GitLab, GitHub, Confluence):** For mutable docs (Google Drive, Confluence, etc.), cite a canonical URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations). For repository files (GitLab/GitHub), pin the URL to a commit SHA (`check` warns `unpinned_code_url` on branch/tag refs) and include the short commit SHA in the visible footnote text without `accessed YYYY-MM-DD`, e.g. `(commit `a1b2c3d`)` or `(L10–L42, commit `a1b2c3d`)`.
 - **Local unhosted/paywalled files:** Link relative to the page, e.g. `[PDF](./files/smith_2024.pdf) (p. 4, full-text)`.
 
 ### Diagrams and images
