@@ -387,6 +387,12 @@ def setup_cmd(
             '# Per-wiki settings (see the Configuration section of its README).\n',
             encoding='utf-8',
         )
+        (wiki_path / 'AGENTS.md').write_text(
+            'This is a [Podarcis](https://github.com/XicuM/podarcis) wiki. '
+            'Always load and follow the `podarcis` skill before reading, editing, or checking pages.\n\n'
+            '<!-- Add saved upstream sources, wiki-specific conventions, or nightly maintenance rules below. -->\n',
+            encoding='utf-8',
+        )
 
     # Every writable wiki is versioned so agent edits can be reviewed and undone.
     # A wiki nested inside an existing repo is already versioned: never nest a repo.

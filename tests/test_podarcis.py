@@ -264,7 +264,7 @@ def test_setup_create_register_and_clone(tmp_path):
     assert res['config'] == str(cfg)
     assert (new_v / 'index.md').is_file()
     assert not (new_v / 'wiki').exists()
-    assert not (new_v / 'AGENTS.md').exists()
+    assert 'podarcis' in (new_v / 'AGENTS.md').read_text(encoding='utf-8').lower()
     assert (new_v / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
     assert (new_v / 'podarcis.yaml').read_text(encoding='utf-8').startswith('# Podarcis wiki')
     assert (new_v / '.git').is_dir()

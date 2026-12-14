@@ -92,6 +92,7 @@ Wikis are plain folders on disk (registered in `~/.config/podarcis/config.yaml`)
 ```text
 my-wiki/
 ├── podarcis.yaml            # Marks a Podarcis wiki; optional per-wiki rules (page size limits, search policy)
+├── AGENTS.md                # Tells agents to load the podarcis skill; holds saved sources & wiki-specific rules
 ├── .gitignore               # Keeps untracked local paywalled PDFs out of Git
 ├── index.md                 # Entry map linking top-level concepts and topic folders
 ├── <concept>.md             # Clean snake_case concept pages with footnote citations

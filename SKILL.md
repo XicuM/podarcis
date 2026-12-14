@@ -41,7 +41,7 @@ The user config alone may also hold `wikis` (registered wiki paths, managed by `
 
 1. **Orient & sync:**
    - **Pick the wiki:** If the user did not name one, check whether the current working directory is a wiki or run `podarcis.py wikis`; ask if several could apply.
-   - **Team rules:** Read `<wiki-path>/AGENTS.md` if present: saved upstream sources, CLI/MCP instructions, and team conventions, which override the defaults in this skill.
+   - **Wiki rules:** Read `<wiki-path>/AGENTS.md` if present and not loaded in context: saved upstream sources, CLI/MCP instructions, and wiki-specific conventions, which override the defaults in this skill.
    - **Status:** Run `uv run scripts/podarcis.py status "<wiki>"` (omitting `"<wiki>"` auto-detects from `cwd` or a single-wiki registry; pass `--json` for structured output). It shows `read_only`, Git branch, clean state and remote, `search_mode`, `allowed_sources`, `types`, and health counts in one call.
    - **Read-only:** For read-only questions, or any wiki with `read_only: true`, stop after syncing (pulling only), mapping, and reading the relevant pages. Answer from those pages, linking each one you rely on; if the wiki does not cover the question, say so and offer to research and add it (within `search_mode`). Never edit, garden, commit, or push a `read_only` wiki; tell the user if they ask to modify it.
    - **No Git:** If status shows `git: not installed`, stop and ask the user to install git. If a writable wiki shows `git: none`, run `uv run scripts/podarcis.py setup "<wiki-path>"` before editing.
@@ -54,7 +54,7 @@ The user config alone may also hold `wikis` (registered wiki paths, managed by `
      uv run scripts/podarcis.py mv [<wiki>] <src> <dst> [--section "<index heading>"]
      ```
      `mv` rewrites every relative link to and from the moved tree (skipping code), moves the entry's existing `index.md` line verbatim into the destination folder's `index.md` (or builds `- [Title](./page.md) — description` from frontmatter), filing it under `## <index heading>` (created if missing) or at the end, and creates missing `index.md` stubs linked from their parent. It touches nothing else in an index, so afterwards only review what it reports: stub titles, entries filed at the end, and any `emptied_folder`.
-5. **Verify:** Run `uv run scripts/podarcis.py check "<wiki>" --changed` and fix all reported errors before finishing. `--changed` reports errors wiki-wide (a deleted page breaks links elsewhere) but warnings only for files Git reports as changed; alternatively pass `[paths...]` to filter both, `--errors-only` to hide warnings, `--summary` for counts, or `--check-urls` to probe external URLs. Each message names its code and how to fix it. After large multi-page syntheses or refactors, optionally have a fresh read-only subagent review the `git diff` for style (`WP:LEAD`, `WP:NPOV`, `WP:SYNTH`, `WP:SUMMARY`) and citation accuracy.
+5. **Verify:** Run `uv run scripts/podarcis.py check "<wiki>" --changed` and fix all reported errors and warnings on changed files before finishing. `--changed` reports errors wiki-wide (a deleted page breaks links elsewhere) but warnings only for files Git reports as changed; alternatively pass `[paths...]` to filter both, `--errors-only` to hide warnings, `--summary` for counts, or `--check-urls` to probe external URLs. Each message names its code and how to fix it. After large multi-page syntheses or refactors, optionally have a fresh read-only subagent review the `git diff` for style (`WP:LEAD`, `WP:NPOV`, `WP:SYNTH`, `WP:SUMMARY`) and citation accuracy.
 6. **Commit and sync follow-up:**
    - **Commit:** Stage only the files you changed and commit with a concise message, even when unrelated uncommitted changes exist in the working tree. Keep the user's Git identity as the author, and end the message with these two trailer lines (skip the first if your harness already adds one):
      ```text
@@ -76,6 +76,7 @@ When the user asks to save a recurring external source (such as a GitLab wiki/re
 ```text
 my-wiki/                    # Any path on disk, registered in ~/.config/podarcis/config.yaml
 ├── podarcis.yaml            # Marks the wiki root (created by setup); per-wiki overrides (see Configuration)
+├── AGENTS.md                # Loads the podarcis skill; saved sources, wiki-specific rules, nightly tasks
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only
 ├── assets/                  # Optional, tracked: SVG/PNG/WebP figures referenced by pages
