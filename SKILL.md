@@ -17,7 +17,7 @@ In commands below, `scripts/...` paths are relative to the directory containing 
 
 ## Wikis and setup
 
-Wikis can live anywhere on disk and are mapped by name in `~/.config/podarcis/wikis.yaml` (override with `PODARCIS_WIKIS`). List or set up wikis in one command (see [the setup recipe](references/setup.md)):
+Wikis can live anywhere on disk and are mapped by name under `wikis:` in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). List or set up wikis in one command (see [the setup recipe](references/setup.md)):
 
 ```bash
 uv run scripts/podarcis.py wikis
@@ -35,7 +35,7 @@ uv run scripts/podarcis.py setup <path> [--remote <url>] [--read-only]
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter; those codes apply to that page only, on top of the wiki's.
 
-The user config alone may also hold `openalex_api_key`, used by `openalex_cli.py` when `OPENALEX_API_KEY` is unset. Never write it to `podarcis.yaml` (it is committed; `check` refuses it), and never print or repeat its value.
+The user config alone may also hold `wikis` (registered wiki paths, managed by `podarcis.py setup`) and `openalex_api_key`, used by `openalex_cli.py` when `OPENALEX_API_KEY` is unset. Never write either to `podarcis.yaml` (it is committed; `check` refuses them), and never print or repeat `openalex_api_key`.
 
 ## Daily workflow
 
@@ -74,7 +74,7 @@ When the user asks to save a recurring external source (such as a GitLab wiki/re
 ### Directory layout
 
 ```text
-my-wiki/                    # Any path on disk, registered in ~/.config/podarcis/wikis.yaml
+my-wiki/                    # Any path on disk, registered in ~/.config/podarcis/config.yaml
 ├── podarcis.yaml            # Marks the wiki root (created by setup); per-wiki overrides (see Configuration)
 ├── .gitignore               # Ignores files/ if local paywalled PDFs are kept
 ├── files/                   # Optional, untracked: paywalled or unhosted PDFs only

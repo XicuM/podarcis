@@ -21,7 +21,7 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
    ```bash
    uv run scripts/podarcis.py setup <path> [--remote <url>] [--name <slug>] [--description "<desc>"] [--read-only]
    ```
-   It registers the wiki in `~/.config/podarcis/wikis.yaml` and picks what to do from `<path>` and `--remote`:
+   It registers the wiki in `~/.config/podarcis/config.yaml` and picks what to do from `<path>` and `--remote`:
 
    | `<path>` | Without `--remote` | With `--remote <url>` |
    |---|---|---|

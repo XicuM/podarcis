@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 def isolate_user_config(monkeypatch, tmp_path):
     """Keep the developer's ~/.config/podarcis files out of every test (and CLI subprocess)."""
     monkeypatch.setenv('PODARCIS_CONFIG', str(tmp_path / 'user-config.yaml'))
-    monkeypatch.setenv('PODARCIS_WIKIS', str(tmp_path / 'user-wikis.yaml'))
 
 
 @pytest.fixture

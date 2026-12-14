@@ -34,6 +34,7 @@ KNOWN_CONFIG_KEYS = frozenset({
     'ignore_warnings',
     'error_on_warnings',
     'openalex_api_key',
+    'wikis',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
@@ -52,16 +53,6 @@ URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
 REL_MD_LINK_RE = re.compile(r'\[[^\]]+\]\((?:\./|\.\./|[a-zA-Z0-9_/-]+\.md)')
 FIGURE_TERMS_RE = re.compile(r'\b(?:original|internal|public[ -]domain|CC0|CC[ -]BY)\b', re.I)
-
-
-def default_registry() -> Path:
-    # TODO(0.4): drop the pre-0.3 PODARCIS_VAULTS / vaults.yaml fallback.
-    env = os.environ.get('PODARCIS_WIKIS') or os.environ.get('PODARCIS_VAULTS')
-    if env:
-        return Path(env).expanduser()
-    path = Path('~/.config/podarcis/wikis.yaml').expanduser()
-    legacy = path.with_name('vaults.yaml')
-    return legacy if not path.exists() and legacy.exists() else path
 
 
 def default_config() -> Path:
@@ -139,6 +130,10 @@ def load_config(
                     f'move it to {config_path} or the OPENALEX_API_KEY environment variable.'
                 )
             cfg['openalex_api_key'] = str(raw['openalex_api_key']).strip() or None
+        if raw.get('wikis') is not None and wiki is not None and path == wiki / 'podarcis.yaml':
+            raise ValueError(
+                f'wikis must not be in {path}; register wikis in {config_path}.'
+            )
         for key in ('types', 'ignore_warnings', 'error_on_warnings'):
             if key in raw and raw[key] is not None:
                 if not isinstance(raw[key], list):
@@ -147,17 +142,22 @@ def load_config(
     return cfg
 
 
-def load_registry(registry_path: Path) -> dict[str, dict[str, object]]:
-    """Load wiki registry YAML into {name: {'path': ..., 'description': ..., 'read_only': ...}}."""
-    if not registry_path.is_file():
+def load_registry(config_path: Path) -> dict[str, dict[str, object]]:
+    """Load wikis mapping from config.yaml into {name: {'path': ..., 'description': ..., 'read_only': ...}}."""
+    if not config_path.is_file():
         return {}
-    raw = yaml.safe_load(registry_path.read_text(encoding='utf-8'))
+    raw = yaml.safe_load(config_path.read_text(encoding='utf-8'))
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ValueError(f'Registry at {registry_path} must be a YAML mapping.')
+        raise ValueError(f'Config at {config_path} must be a YAML mapping.')
+    wikis_raw = raw.get('wikis')
+    if wikis_raw is None:
+        return {}
+    if not isinstance(wikis_raw, dict):
+        raise ValueError(f'wikis in {config_path} must be a YAML mapping.')
     entries: dict[str, dict[str, object]] = {}
-    for name, val in raw.items():
+    for name, val in wikis_raw.items():
         if isinstance(val, str):
             entries[str(name)] = {'path': val, 'description': '', 'read_only': False}
         elif isinstance(val, dict) and isinstance(val.get('path'), str):
@@ -171,9 +171,9 @@ def load_registry(registry_path: Path) -> dict[str, dict[str, object]]:
     return entries
 
 
-def resolve_wiki(target: str | None, registry_path: Path) -> Path:
+def resolve_wiki(target: str | None, config_path: Path) -> Path:
     """Resolve a registered wiki name, path, or auto-detect from cwd / single-wiki registry."""
-    entries = load_registry(registry_path)
+    entries = load_registry(config_path)
     if target is not None:
         if target in entries:
             return Path(entries[target]['path']).expanduser().resolve()
@@ -195,16 +195,16 @@ def resolve_wiki(target: str | None, registry_path: Path) -> Path:
 def _resolve_wiki_and_paths(
     wiki_arg: str | None,
     path_args: list[str],
-    registry_path: Path,
+    config_path: Path,
 ) -> tuple[Path, list[str]]:
     """Resolve wiki and optional relative filter paths, supporting omitted [wiki] inside a wiki."""
     if wiki_arg is None:
-        return resolve_wiki(None, registry_path), path_args
-    entries = load_registry(registry_path)
+        return resolve_wiki(None, config_path), path_args
+    entries = load_registry(config_path)
     if wiki_arg in entries or Path(wiki_arg).expanduser().is_absolute():
-        return resolve_wiki(wiki_arg, registry_path), path_args
+        return resolve_wiki(wiki_arg, config_path), path_args
     try:
-        auto_wiki = resolve_wiki(None, registry_path)
+        auto_wiki = resolve_wiki(None, config_path)
     except ValueError:
         auto_wiki = None
     if (
@@ -215,7 +215,7 @@ def _resolve_wiki_and_paths(
         and not (Path(wiki_arg) / 'podarcis.yaml').is_file()
     ):
         return auto_wiki, [wiki_arg, *path_args]
-    return resolve_wiki(wiki_arg, registry_path), path_args
+    return resolve_wiki(wiki_arg, config_path), path_args
 
 
 def read_front_matter(path: Path) -> tuple[dict | None, bool, int]:
@@ -300,9 +300,9 @@ def extract_headings(body_lines: list[tuple[int, str]]) -> set[str]:
     return slugs
 
 
-def wikis_cmd(registry_path: Path) -> list[dict[str, object]]:
+def wikis_cmd(config_path: Path) -> list[dict[str, object]]:
     """List registered wikis and their local existence."""
-    entries = load_registry(registry_path)
+    entries = load_registry(config_path)
     result = []
     for name, info in entries.items():
         path = Path(info['path']).expanduser()
@@ -318,13 +318,13 @@ def wikis_cmd(registry_path: Path) -> list[dict[str, object]]:
 
 def setup_cmd(
     path: Path,
-    registry_path: Path,
+    config_path: Path,
     name: str | None = None,
     description: str | None = None,
     read_only: bool = False,
     remote_url: str | None = None,
 ) -> dict[str, object]:
-    """Create, clone, or register a Podarcis wiki and update wikis.yaml."""
+    """Create, clone, or register a Podarcis wiki and update config.yaml."""
     if shutil.which('git') is None:
         raise RuntimeError('git is not installed; ask the user to install it (https://git-scm.com/downloads), then re-run setup.')
     wiki_path = path.expanduser().resolve()
@@ -351,7 +351,7 @@ def setup_cmd(
         or re.sub(r'[^a-z0-9]+', '-', wiki_path.name.lower()).strip('-')
         or 'wiki'
     )
-    entries = load_registry(registry_path)
+    entries = load_registry(config_path)
     if slug in entries and Path(entries[slug]['path']).expanduser().resolve() != wiki_path:
         raise ValueError(
             f'Wiki name {slug!r} is already registered to {entries[slug]["path"]}; pass --name to choose another.'
@@ -404,9 +404,17 @@ def setup_cmd(
         )
         for k, v in entries.items()
     }
-    registry_path.parent.mkdir(parents=True, exist_ok=True)
-    registry_path.write_text(
-        yaml.safe_dump(serialized, sort_keys=False, allow_unicode=True),
+    existing_cfg: dict[str, object] = {}
+    if config_path.is_file():
+        loaded = yaml.safe_load(config_path.read_text(encoding='utf-8'))
+        if loaded is not None:
+            if not isinstance(loaded, dict):
+                raise ValueError(f'Config at {config_path} must be a YAML mapping.')
+            existing_cfg = loaded
+    existing_cfg['wikis'] = serialized
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(
+        yaml.safe_dump(existing_cfg, sort_keys=False, allow_unicode=True),
         encoding='utf-8',
     )
     return {
@@ -417,7 +425,7 @@ def setup_cmd(
         'mode': mode,
         'git_initialized': git_initialized,
         'has_remote': bool(git and git['has_remote']),
-        'registry': str(registry_path),
+        'config': str(config_path),
     }
 
 
@@ -664,11 +672,11 @@ def _summarize_report(report: dict[str, object]) -> dict[str, object]:
     }
 
 
-def status_cmd(wiki: Path, registry_path: Path, config_path: Path) -> dict[str, object]:
+def status_cmd(wiki: Path, config_path: Path) -> dict[str, object]:
     """Return wiki orientation: registration, git state, search policy, and health summary."""
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
-    entries = load_registry(registry_path)
+    entries = load_registry(config_path)
     reg_name: str | None = None
     read_only = False
     for name, info in entries.items():
@@ -1326,7 +1334,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest='command', required=True)
 
     p_wikis = commands.add_parser('wikis', help='List registered wikis')
-    p_wikis.add_argument('--registry', type=Path, default=None, help='Wikis registry YAML path')
+    p_wikis.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_wikis.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_setup = commands.add_parser('setup', help='Create, clone, or register a wiki in one step')
@@ -1334,7 +1342,7 @@ def main() -> None:
     p_setup.add_argument('--name', default=None, help='Short wiki slug (defaults to slugified folder name)')
     p_setup.add_argument('--description', default=None, help='One-line wiki description')
     p_setup.add_argument('--remote', dest='remote_url', default=None, help='Git URL of the wiki remote: cloned into a new or empty path, added as origin to an existing one')
-    p_setup.add_argument('--registry', type=Path, default=None, help='Wikis registry YAML path')
+    p_setup.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_setup.add_argument(
         '--read-only',
         action='store_true',
@@ -1344,20 +1352,18 @@ def main() -> None:
 
     p_status = commands.add_parser('status', help='Show wiki path, git state, active policy, and health')
     p_status.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_status.add_argument('--registry', type=Path, default=None)
     p_status.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_status.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_index = commands.add_parser('index', help='List wiki concept pages')
     p_index.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_index.add_argument('path', nargs='?', default=None, help='Optional relative subfolder or page filter')
-    p_index.add_argument('--registry', type=Path, default=None)
+    p_index.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_index.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_check = commands.add_parser('check', help='Validate OKF format, links, anchors, and footnotes')
     p_check.add_argument('wiki', nargs='?', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_check.add_argument('paths', nargs='*', help='Optional relative files or folders to filter output')
-    p_check.add_argument('--registry', type=Path, default=None)
     p_check.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_check.add_argument('--max-lines', type=int, default=None)
     p_check.add_argument('--max-sections', type=int, default=None)
@@ -1373,14 +1379,14 @@ def main() -> None:
     p_mv = commands.add_parser('mv', help='Move a page or folder, rewriting links and index.md entries')
     p_mv.add_argument('args', nargs='+', metavar='[wiki] src dst', help='Wiki-relative (or absolute) source and destination')
     p_mv.add_argument('--section', default=None, help='Heading in the destination index.md to file the entry under (created if missing)')
-    p_mv.add_argument('--registry', type=Path, default=None)
+    p_mv.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_mv.add_argument('--json', action='store_true', help='Emit JSON output')
 
     args = parser.parse_args()
     try:
         if args.command == 'wikis':
-            reg = args.registry.expanduser() if args.registry else default_registry()
-            entries = wikis_cmd(reg)
+            cfg_path = args.config.expanduser() if args.config else default_config()
+            entries = wikis_cmd(cfg_path)
             if args.json:
                 print(json.dumps(entries, ensure_ascii=False, indent=2))
             elif not entries:
@@ -1392,10 +1398,10 @@ def main() -> None:
                     desc = f'  — {v["description"]}' if v['description'] else ''
                     print(f'{v["name"]}  {v["path"]}{ro}{missing}{desc}')
         elif args.command == 'setup':
-            reg = args.registry.expanduser() if args.registry else default_registry()
+            cfg_path = args.config.expanduser() if args.config else default_config()
             result = setup_cmd(
                 args.path,
-                reg,
+                cfg_path,
                 name=args.name,
                 description=args.description,
                 read_only=args.read_only,
@@ -1409,10 +1415,9 @@ def main() -> None:
                 remote = '' if result['has_remote'] or result['read_only'] else ' (no remote)'
                 print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}{git}{remote}')
         elif args.command == 'status':
-            reg = args.registry.expanduser() if args.registry else default_registry()
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki, reg)
-            st = status_cmd(wiki_path, reg, cfg_path)
+            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            st = status_cmd(wiki_path, cfg_path)
             if args.json:
                 print(json.dumps(st, ensure_ascii=False, indent=2))
             else:
@@ -1437,9 +1442,9 @@ def main() -> None:
                 )
                 print(f'health: {h["pages"]} pages | {h["errors"]} errors{err_detail} | {h["warnings"]} warnings')
         elif args.command == 'index':
-            reg = args.registry.expanduser() if args.registry else default_registry()
+            cfg_path = args.config.expanduser() if args.config else default_config()
             subpaths = [args.path] if args.path else []
-            wiki_path, resolved_paths = _resolve_wiki_and_paths(args.wiki, subpaths, reg)
+            wiki_path, resolved_paths = _resolve_wiki_and_paths(args.wiki, subpaths, cfg_path)
             subpath = resolved_paths[0] if resolved_paths else None
             items = index_cmd(wiki_path, subpath=subpath)
             if args.json:
@@ -1450,11 +1455,11 @@ def main() -> None:
         elif args.command == 'mv':
             if len(args.args) not in (2, 3):
                 parser.error('mv takes [wiki] src dst')
-            reg = args.registry.expanduser() if args.registry else default_registry()
-            wiki_path = resolve_wiki(args.args[0] if len(args.args) == 3 else None, reg)
+            cfg_path = args.config.expanduser() if args.config else default_config()
+            wiki_path = resolve_wiki(args.args[0] if len(args.args) == 3 else None, cfg_path)
             if any(
                 info['read_only'] and Path(str(info['path'])).expanduser().resolve() == wiki_path
-                for info in load_registry(reg).values()
+                for info in load_registry(cfg_path).values()
             ):
                 raise PermissionError(f'Wiki {wiki_path} is read-only.')
             result = mv_cmd(wiki_path, args.args[-2], args.args[-1], section=args.section)
@@ -1475,9 +1480,8 @@ def main() -> None:
                 if 'emptied_folder' in result:
                     print(f'note: {result["emptied_folder"]}/ has no pages left; flatten or delete it')
         elif args.command == 'check':
-            reg = args.registry.expanduser() if args.registry else default_registry()
-            wiki_path, filter_paths = _resolve_wiki_and_paths(args.wiki, args.paths, reg)
             cfg_path = args.config.expanduser() if args.config else default_config()
+            wiki_path, filter_paths = _resolve_wiki_and_paths(args.wiki, args.paths, cfg_path)
             config_warnings: list[dict[str, object]] = []
             cfg = load_config(cfg_path, wiki_path, warnings=config_warnings)
             max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])
