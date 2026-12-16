@@ -45,6 +45,5 @@ Prefer reading internal docs directly via your configured MCP server or CLI (`gl
 
 ## Read selectively and cite honestly
 
-- Use the outline (or `rg -n 'keyword' "<text>"` for specific terms) to pick the relevant line ranges, then read only those (`sed -n '40,120p' "<text>"`).
 - Include methods and limitations when they affect a claim.
 - **Figures and tables:** Key results often live only in figures, and the surrounding text summarizes them loosely. Before writing a claim that rests on a figure (or on a table that extraction garbled), render its page with `extract.py --render <page>` and view the PNG; never rely on the caption or the authors' paraphrase alone. Cite the figure number (`Fig. 3, p. 5, full-text`), and give values read off a plot as approximate ("about 40%"). If you cannot view images, attribute the claim to the authors' description ("the authors report…, Fig. 3") or leave it out. Render only the pages you cite; read everything else as text.
