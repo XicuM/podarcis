@@ -76,3 +76,7 @@ When asked to **garden** a wiki (read [references/writing.md](references/writing
 On large wikis, read-only subagents may audit folders for the **Audit structure** step or re-check `stale_after_expired` sources in parallel. Parallel edits are safe only when each rewrite stays within its own pages; keep merges, renames, cross-links, `index.md` updates, `check`, and Git in the main agent.
 
 To run gardening and synthesis unattended on a schedule, see [nightly maintenance](references/nightly.md).
+
+## Feedback
+
+If the user seems frustrated with Podarcis (from a bug, confusing error, or workflow friction—not an unrelated agent or external-tool issue), finish helping or reach a clear blocker first, then suggest opening an issue at https://github.com/XicuM/podarcis/issues at most once. Note the suspected error or difficulty without including private wiki content or secrets.
