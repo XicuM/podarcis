@@ -63,6 +63,55 @@ npx skills update          # if installed via npx skills
 git -C <skill-dir> pull    # if installed via git clone
 ```
 
+## Sources
+
+Podarcis reads some sources itself and uses your agent's own tools for the rest:
+
+| Source | How it is read | Setup |
+| --- | --- | --- |
+| Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. Optional [OpenAlex](https://openalex.org) API key: add `openalex_api_key: <key>` to `~/.config/podarcis/config.yaml`. |
+| Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures and scanned pages are rendered to PNG on demand, so agents that read images can check them visually. There is no OCR. |
+| Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
+| Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the wiki's `AGENTS.md` so teammates' agents use it too. |
+
+## Your Wikis
+
+A wiki is a plain folder, registered in `~/.config/podarcis/config.yaml`. Open it directly in Obsidian (every wiki is a valid vault), VS Code, or GitHub:
+
+```text
+my-wiki/
+├── podarcis.yaml            # Marks a Podarcis wiki; optional per-wiki rules (page size limits, search policy)
+├── AGENTS.md                # Tells agents to load the podarcis skill; holds saved sources & wiki-specific rules
+├── index.md                 # Entry map linking top-level concepts and topic folders
+├── <concept>.md             # Clean snake_case concept pages with footnote citations
+└── <topic>/index.md         # Recursive subfolder maps for nested concept pages
+```
+
+For Obsidian users, enabling **Core plugins → Web viewer → Open external links in Web viewer** lets you inspect DOI, Google Drive, and GitLab citations right inside the app.
+
+## Configuration
+
+Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`) and can be overridden per wiki in `<wiki>/podarcis.yaml` (or via CLI flags where noted):
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `max_lines` | `300` | Warn (`page_too_long`) when a concept page exceeds this many lines (`--max-lines`). |
+| `max_sections` | `6` | Warn (`too_many_sections`) when a concept page exceeds this many `##` sections (excluding `## See also`) (`--max-sections`). |
+| `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
+| `max_paragraph_words` | `140` | Warn (`long_paragraph`) when a paragraph exceeds this many words (`--max-paragraph-words`). |
+| `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words (`--max-list-item-words`). |
+| `coldread_min_words` | `40` | Words of new prose a page needs before `podarcis.py review` lists it for a cold read; `0` cold-reads every page with any new prose. |
+| `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
+| `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
+| `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |
+| `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`, or `[title_h1]` to stop requiring a `# <title>` H1 after the frontmatter); never suppresses errors. |
+| `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI). |
+| `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
+| `wikis` | `{}` | Registered wiki names mapped to local paths (and optional `description`, `read_only`); user config only, managed by `podarcis.py setup` and refused in `podarcis.yaml`. |
+| `check_updates` | `true` | Check GitHub releases once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
+
+A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.
+
 ## How It Works
 
 ![Podarcis Architecture](docs/assets/architecture.png)
@@ -118,55 +167,6 @@ flowchart TD
 ```
 
 The report lists the errors `check` still finds and the issues the last cold reads and fact checks still flag. The agent can only push its own branch, and nothing merges without a passing CI `check` job and a human review.
-
-## Sources
-
-Podarcis reads some sources itself and uses your agent's own tools for the rest:
-
-| Source | How it is read | Setup |
-| --- | --- | --- |
-| Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. Optional [OpenAlex](https://openalex.org) API key: add `openalex_api_key: <key>` to `~/.config/podarcis/config.yaml`. |
-| Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures and scanned pages are rendered to PNG on demand, so agents that read images can check them visually. There is no OCR. |
-| Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
-| Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the wiki's `AGENTS.md` so teammates' agents use it too. |
-
-## Your Wikis
-
-A wiki is a plain folder, registered in `~/.config/podarcis/config.yaml`. Open it directly in Obsidian (every wiki is a valid vault), VS Code, or GitHub:
-
-```text
-my-wiki/
-├── podarcis.yaml            # Marks a Podarcis wiki; optional per-wiki rules (page size limits, search policy)
-├── AGENTS.md                # Tells agents to load the podarcis skill; holds saved sources & wiki-specific rules
-├── index.md                 # Entry map linking top-level concepts and topic folders
-├── <concept>.md             # Clean snake_case concept pages with footnote citations
-└── <topic>/index.md         # Recursive subfolder maps for nested concept pages
-```
-
-For Obsidian users, enabling **Core plugins → Web viewer → Open external links in Web viewer** lets you inspect DOI, Google Drive, and GitLab citations right inside the app.
-
-## Configuration
-
-Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFIG`) and can be overridden per wiki in `<wiki>/podarcis.yaml` (or via CLI flags where noted):
-
-| Key | Default | Description |
-| --- | --- | --- |
-| `max_lines` | `300` | Warn (`page_too_long`) when a concept page exceeds this many lines (`--max-lines`). |
-| `max_sections` | `6` | Warn (`too_many_sections`) when a concept page exceeds this many `##` sections (excluding `## See also`) (`--max-sections`). |
-| `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
-| `max_paragraph_words` | `140` | Warn (`long_paragraph`) when a paragraph exceeds this many words (`--max-paragraph-words`). |
-| `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words (`--max-list-item-words`). |
-| `coldread_min_words` | `40` | Words of new prose a page needs before `podarcis.py review` lists it for a cold read; `0` cold-reads every page with any new prose. |
-| `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
-| `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
-| `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |
-| `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`, or `[title_h1]` to stop requiring a `# <title>` H1 after the frontmatter); never suppresses errors. |
-| `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI). |
-| `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
-| `wikis` | `{}` | Registered wiki names mapped to local paths (and optional `description`, `read_only`); user config only, managed by `podarcis.py setup` and refused in `podarcis.yaml`. |
-| `check_updates` | `true` | Check GitHub releases once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
-
-A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.
 
 ## Development
 
