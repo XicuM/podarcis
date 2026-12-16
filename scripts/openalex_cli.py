@@ -26,7 +26,6 @@ pagination handling, rate limit backoffs, and error checking.
 # requires-python = ">=3.11"
 # dependencies = [
 #   "polite-http",
-#   "httpx",
 #   "pyyaml>=6.0",
 #   "pymupdf>=2.0",
 #   "pymupdf4llm>=2.0",
@@ -45,14 +44,14 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Sequence
+from http.client import HTTPException
+import urllib.error
 import urllib.parse
+import urllib.request
 
-import httpx
 from polite_http import http_client
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-# HTTPX INFO logs include authenticated content URLs.
-logging.getLogger("httpx").setLevel(logging.WARNING)
 
 BASE_URL = "https://api.openalex.org"
 PDF_BASE_URL = "https://content.openalex.org"
@@ -380,15 +379,13 @@ def _try_download_url(url: str, output_path: str) -> bool:
       raise ValueError("PDF downloads require HTTPS.")
     output.parent.mkdir(parents=True, exist_ok=True)
     with (
-        httpx.Client(timeout=PDF_TIMEOUT_SECS, follow_redirects=True) as client,
-        client.stream("GET", url) as response,
+        urllib.request.urlopen(url, timeout=PDF_TIMEOUT_SECS) as response,
         tempfile.NamedTemporaryFile(prefix=".download_", dir=output.parent) as f,
     ):
-      response.raise_for_status()
-      if response.url.scheme != "https":
+      if urllib.parse.urlsplit(response.geturl()).scheme != "https":
         raise ValueError("The PDF redirected to a non-HTTPS URL.")
       size = 0
-      for chunk in response.iter_bytes():
+      while chunk := response.read(65536):
         size += len(chunk)
         if size > 50 * 1024 * 1024:
           raise ValueError("PDF exceeds the 50 MiB download limit.")
@@ -399,10 +396,10 @@ def _try_download_url(url: str, output_path: str) -> bool:
         raise ValueError("The server did not return a PDF.")
       os.link(f.name, output)
     return True
-  except httpx.HTTPStatusError as e:
-    logging.warning("PDF download failed: HTTP %s.", e.response.status_code)
+  except urllib.error.HTTPError as e:
+    logging.warning("PDF download failed: HTTP %s.", e.code)
     return False
-  except httpx.RequestError:
+  except (urllib.error.URLError, OSError, HTTPException):
     logging.warning("PDF download failed: network or TLS error.")
     return False
   except ValueError as e:

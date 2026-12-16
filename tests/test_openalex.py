@@ -3,11 +3,11 @@
 import argparse
 import json
 import logging
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
 import pytest
 
 import openalex_cli as openalex
@@ -89,19 +89,47 @@ def test_api_error_is_nonzero_and_does_not_expose_key(monkeypatch, caplog):
     assert 'secret-test-key' not in caplog.text
 
 
+class _FakeResponse:
+    def __init__(self, url, chunks):
+        self._url = url
+        self._chunks = iter(chunks)
+        self._buf = bytearray()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def geturl(self):
+        return self._url
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            for chunk in self._chunks:
+                self._buf.extend(chunk)
+            data = bytes(self._buf)
+            self._buf.clear()
+            return data
+        while not self._buf:
+            chunk = next(self._chunks, None)
+            if chunk is None:
+                return b''
+            self._buf.extend(chunk)
+        data = bytes(self._buf[:size])
+        del self._buf[:size]
+        return data
+
+
 def test_pdf_download_is_atomic_and_never_overwrites(monkeypatch, tmp_path, pdf):
     requests = []
-    client = httpx.Client
 
-    def respond(request):
-        requests.append(request)
-        return httpx.Response(200, content=pdf.read_bytes())
+    def fake_urlopen(url, **kwargs):
+        assert kwargs.get('context') is None
+        requests.append(url)
+        return _FakeResponse(url, [pdf.read_bytes()])
 
-    def connection(**kwargs):
-        assert kwargs.get('verify', True) is True
-        return client(transport=httpx.MockTransport(respond), **kwargs)
-
-    monkeypatch.setattr(openalex.httpx, 'Client', connection)
+    monkeypatch.setattr(openalex.urllib.request, 'urlopen', fake_urlopen)
     output = tmp_path / 'download.pdf'
     assert openalex._try_download_url('https://example.org/paper', str(output))
     assert output.read_bytes() == pdf.read_bytes()
@@ -115,26 +143,21 @@ def test_pdf_download_is_atomic_and_never_overwrites(monkeypatch, tmp_path, pdf)
 def test_failed_download_leaves_no_partial_file(
     monkeypatch, tmp_path, response_type, caplog
 ):
-    class Stream(httpx.SyncByteStream):
-        def __iter__(self):
-            yield b'%PDF-'
-            if response_type == 'interrupted':
-                raise httpx.ReadError('Interrupted')
-            for _ in range(51):
-                yield b'x' * (1024 * 1024)
+    def chunks():
+        yield b'%PDF-'
+        if response_type == 'interrupted':
+            raise OSError('Interrupted')
+        for _ in range(51):
+            yield b'x' * (1024 * 1024)
 
-    def respond(request):
+    def fake_urlopen(url, **kwargs):
         if response_type == 'http':
-            return httpx.Response(403)
+            raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
         if response_type == 'html':
-            return httpx.Response(200, text='<html>Not a PDF</html>')
-        return httpx.Response(200, stream=Stream())
+            return _FakeResponse(url, [b'<html>Not a PDF</html>'])
+        return _FakeResponse(url, chunks())
 
-    client = httpx.Client
-    monkeypatch.setattr(
-        openalex.httpx, 'Client',
-        lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs),
-    )
+    monkeypatch.setattr(openalex.urllib.request, 'urlopen', fake_urlopen)
     output = tmp_path / 'download.pdf'
     assert not openalex._try_download_url('https://example.org/paper', str(output))
     assert list(tmp_path.iterdir()) == []
@@ -142,17 +165,10 @@ def test_failed_download_leaves_no_partial_file(
 
 
 def test_https_and_redirect_boundaries(monkeypatch, tmp_path):
-    client = httpx.Client
+    def fake_urlopen(url, **kwargs):
+        return _FakeResponse('http://example.org/pdf', [b'%PDF-fixture'])
 
-    def respond(request):
-        if request.url.scheme == 'https':
-            return httpx.Response(302, headers={'Location': 'http://example.org/pdf'})
-        return httpx.Response(200, content=b'%PDF-fixture')
-
-    monkeypatch.setattr(
-        openalex.httpx, 'Client',
-        lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs),
-    )
+    monkeypatch.setattr(openalex.urllib.request, 'urlopen', fake_urlopen)
     output = tmp_path / 'paper.pdf'
     assert not openalex._try_download_url('http://example.org/pdf', str(output))
     assert not openalex._try_download_url('https://example.org/pdf', str(output))
@@ -259,12 +275,9 @@ def test_download_failure_is_nonzero_and_lists_landing_pages(
 
 
 def test_authenticated_download_does_not_log_key(monkeypatch, caplog):
-    client = httpx.Client
     monkeypatch.setattr(
-        openalex.httpx, 'Client',
-        lambda **kwargs: client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, content=b'%PDF-fixture')
-        ), **kwargs),
+        openalex.urllib.request, 'urlopen',
+        lambda url, **kwargs: _FakeResponse(url, [b'%PDF-fixture']),
     )
     monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: WORK)
     caplog.set_level(logging.INFO)

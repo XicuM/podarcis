@@ -173,7 +173,7 @@ A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmat
 Run the tests with all scripts' dependencies:
 
 ```bash
-uv run --with pytest --with pyyaml --with httpx --with polite-http --with pymupdf --with pymupdf4llm --with python-docx --with python-pptx --with openpyxl pytest tests
+uv run --with pytest --with pyyaml --with polite-http --with pymupdf --with pymupdf4llm --with python-docx --with python-pptx --with openpyxl pytest tests
 ```
 
 ## License
