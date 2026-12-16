@@ -38,7 +38,7 @@ Gene regulation controls when, where, and how much RNA or protein a cell produce
 Every factual claim needs an inline `[^id]` footnote with a matching `[^id]:` definition. Place each marker right after the claim or figure it supports rather than as a catch-all at the end of a paragraph. On core concept pages, synthesize at least two independent sources when available. Never cite a primary URL you did not read; when summarizing a fact already sourced on another wiki page, link to that page instead.
 
 - **Papers (`doi.org`, `openalex.org/W...`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):**
-  - Tag each footnote `full-text` (with a locator such as `p. 4` or a section name) or `abstract-only`.
+  - Tag each footnote `full-text` (with a locator such as `p. 4` or a section name) or `abstract-only`. When one source backs claims from different parts of it, give each group its own footnote and locator rather than one broad range such as `Sections 2–4`, so a checker can find each claim where the footnote says.
   - Never present quantitative or methodological claims from an `abstract-only` paper as verified facts. Under `search_mode: academic`, `abstract-only` citations fail validation.
   - Pair every `full-text` DOI, OpenAlex, or PubMed citation with an open-access PDF when one exists (`pdf_url` from `openalex_cli.py download-pdf`, arXiv, or PMC): `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
   - For a paywalled paper supplied locally by the user, run `openalex_cli.py download-pdf <DOI> --file <pdf>` so fact-checkers read the same copy. Cite the DOI with `(p. 4, full-text)`, leave the `paper_missing_pdf` warning, and note it in your report.

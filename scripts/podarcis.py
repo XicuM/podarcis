@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.5.1'
+VERSION = '0.5.2'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
@@ -37,9 +37,8 @@ KNOWN_CONFIG_KEYS = frozenset({
     'max_lines',
     'max_sections',
     'max_pages_per_dir',
-    'max_paragraph_words',
     'max_list_item_words',
-    'coldread_min_words',
+    'subagents',
     'search_mode',
     'allowed_sources',
     'types',
@@ -93,11 +92,10 @@ def load_config(
         'max_lines': 300,
         'max_sections': 6,
         'max_pages_per_dir': 10,
-        'max_paragraph_words': 140,
         'max_list_item_words': 40,
-        # Two sentences at the style guide's 15-25 words: below this, an edit is a sentence fix, and what a cold
-        # reader flags on the whole page mostly predates it (gardening's job).
-        'coldread_min_words': 40,
+        # Reviewer subagents that `review` asks for: a cold read of each new page, a fact check of each page with new
+        # claims or new uncited sentences. Weak models gain little from them; switch them off per user or per wiki.
+        'subagents': {'coldread': True, 'factcheck': True},
         'search_mode': 'open',
         'allowed_sources': [],
         'types': [],
@@ -126,7 +124,7 @@ def load_config(
                         'page': label,
                         'message': f'Unknown config key {key!r} in {label}.',
                     })
-        for key in ('max_lines', 'max_sections', 'max_pages_per_dir', 'max_paragraph_words', 'max_list_item_words', 'coldread_min_words'):
+        for key in ('max_lines', 'max_sections', 'max_pages_per_dir', 'max_list_item_words'):
             if key in raw and raw[key] is not None:
                 cfg[key] = int(raw[key])
         if 'search_mode' in raw and raw['search_mode'] is not None:
@@ -168,6 +166,11 @@ def load_config(
             if not isinstance(raw['check_updates'], bool):
                 raise ValueError(f'check_updates in {path} must be a boolean (true/false).')
             cfg['check_updates'] = raw['check_updates']
+        if raw.get('subagents') is not None:  # merged key by key, so a wiki can override one switch
+            sub = raw['subagents']
+            if not isinstance(sub, dict) or not set(sub) <= {'coldread', 'factcheck'} or not all(isinstance(v, bool) for v in sub.values()):
+                raise ValueError(f'subagents in {path} must map coldread and/or factcheck to true or false.')
+            cfg['subagents'] = {**cfg['subagents'], **sub}
         for key in ('types', 'ignore_warnings', 'error_on_warnings'):
             if key in raw and raw[key] is not None:
                 if not isinstance(raw[key], list):
@@ -637,16 +640,20 @@ def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
     parts = [instructions.strip(), '--- LINKED PAGES ---', '\n'.join(linked_lines) or 'None.']
     if glossary_texts:
         parts += ['--- GLOSSARY ---', '\n\n'.join(glossary_texts)]
-    parts += [f'--- PAGE: {rel} ---', page_text, '--- END ---']
     try:
-        claims = _review_changes(wiki).get(rel, {}).get('claims', []) if factcheck else []
+        change = _review_changes(wiki).get(rel, {})
     except ValueError:  # not a Git work tree: no last commit to find new claims against
-        claims = []
-    if any(any(s['key'] for s in c['sources']) for c in claims):
+        change = {}
+    parts += [f'--- PAGE: {rel} ---', page_text]
+    if change.get('new') and not change.get('is_new'):  # on an edited page the writer owns only its new text
+        parts += ['--- NEW OR CHANGED TEXT ---', '\n'.join(f'- {s["text"]}' for s in change['new'])]
+    parts.append('--- END ---')
+    claims = change.get('claims', []) if factcheck else []
+    if any(any(s['key'] for s in c['sources']) for c in claims) or (factcheck and change.get('uncited')):
         parts.append(
-            'Next: this page also has claims to fact-check. Write your two sections first. Only after that, run '
+            'Next: this page also has claims to fact-check. Write your cold-read sections first. Only after that, run '
             f'`uv run "{Path(__file__).resolve()}" factcheck -w "{wiki}" "{rel}"` and follow its output. '
-            'Your final message is your two sections exactly as you first wrote them, then the fact check\'s '
+            'Your final message is your cold-read sections exactly as you first wrote them, then the fact check\'s '
             'Verdicts and Uncited sections.'
         )
     return '\n\n'.join(parts) + '\n'
@@ -711,7 +718,8 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
     """Compare every non-reserved page with the last commit, sentence by sentence and wiki-wide, so moved text is not new.
 
     Returns per page the words in sentences absent from the last commit, the cited sentences (claims) whose text
-    or footnote definitions are new, and the new sentences that cite nothing (uncited). Each claim source carries its key: the footnote's first link target or bare URL,
+    or footnote definitions are new, the new sentences (new), and those of them that cite nothing (uncited). A page is
+    new when its path is not in the last commit and most of its prose is new, so a moved page is not. Each claim source carries its key: the footnote's first link target or bare URL,
     or None when it has neither (a fact-checker could not open it).
     """
     git = lambda *a, **kw: subprocess.run(['git', '-C', str(wiki), *a], capture_output=True, check=False, **kw)
@@ -749,8 +757,12 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
                 claims.append({**s, 'sources': [
                     {'ref': r, 'text': d, 'key': k and k.group(k.lastindex or 0)} for r, d, k in zip(s['refs'], sources, keys)
                 ]})
-        changes[path.relative_to(wiki).as_posix()] = {
-            'new_words': sum(len(t.split()) for t in {s['text'] for s in sentences} - base_text),
+        rel = path.relative_to(wiki).as_posix()
+        new_words = sum(len(t.split()) for t in {s['text'] for s in sentences} - base_text)
+        changes[rel] = {
+            'is_new': rel not in names and new_words * 2 > sum(len(s['text'].split()) for s in sentences),
+            'new_words': new_words,
+            'new': [s for s in sentences if s['text'] not in base_text],
             'claims': claims,
             'uncited': [s for s in sentences if not s['refs'] and s['text'] not in base_text],
             'glossary': read_glossary(path) is not None,
@@ -760,37 +772,44 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
 
 REVIEW_STEPS = """\
 Next:
-1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per task above, all in parallel, each given only its message, on a small, fast model if you can choose one: the page must survive a weaker reader. Never run those commands yourself: their output holds the reviewers' rubrics, which must stay out of the writer's context.
-2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, remove or re-source a `contradicted` or `not_found` one, cite or remove a `needs_source` sentence, and narrow an `overreach` one to what the evidence supports, marked as an inference, or remove it. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims for your report.
-3. Re-run `check --changed && review`. Cold-read a fixed page again only if its teach-back misstated the point or you rewrote or reordered whole paragraphs, adding `--no-factcheck` to its command unless you cited new sources; if you only fixed fact-check verdicts without needing another cold read, re-run `factcheck` directly on that page instead of skipping both; stop after two rounds of fixes.
-4. In your final report, list what the last reads still flag and any claims not fact-checked.
+1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per page above, never a separate one for a fact check that page's message already hands on, all in parallel, each given only its message (the quoted line) verbatim, on a small, fast model if you can choose one: the page must survive a weaker reader. Never run those commands yourself, and ask each reviewer for its results only, never for the command's output: that output holds the reviewers' rubrics, which must stay out of the writer's context.
+2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, remove or re-source a `contradicted` or `not_found` one, cite or remove a `needs_source` sentence, and narrow an `overreach` one to what the evidence supports, marked as an inference, or remove it. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims and any `Outside this edit` notes for your report.
+3. Re-run `check` on the pages you fixed. One round of fixes is enough, unless you cited a new source or rewrote a flagged claim beyond what its verdict asked: then spawn one more fresh reviewer for that page with the message "Run `uv run <this script> factcheck -w <wiki> <page>` and follow its output."
+4. In your final report, list what the last reads still flag, any claims not fact-checked, and any pages not reviewed.
 """
 
 
-def review_cmd(wiki: Path, coldread_min_words: int = 40, paths: list[str] | None = None) -> list[dict[str, object]]:
+def review_cmd(
+    wiki: Path, paths: list[str] | None = None, coldread: bool = True, factcheck: bool = True,
+) -> list[dict[str, object]]:
     """List the cold reads and fact checks that uncommitted edits need, each with the message to send its subagent.
 
-    A page is cold-read when it has coldread_min_words words of new prose (never a reserved page or a glossary), and
-    fact-checked when it has a new or re-cited claim with a linked footnote: by the same subagent after its cold read,
-    or alone. Claims whose footnotes have no link cannot be opened, so they are listed as unchecked instead; pages
-    with smaller changes are listed as skipped. With paths, only pages at or under them are listed, so uncommitted
-    edits that are not yours stay out of the review.
+    Any page with new prose (never a reserved page or a glossary) is cold-read, on an edited page only for its new
+    text; any page with a new or re-cited claim that links its
+    source, or a new uncited sentence outside a glossary, is fact-checked: by the same subagent after its cold read, or alone. Claims
+    whose footnotes have no link cannot be opened, so they are listed as unchecked. coldread and factcheck switch the
+    two reads off (config `subagents`); pages left unreviewed that way are listed as disabled. With paths, only pages
+    at or under them are listed, so uncommitted edits that are not yours stay out of the review.
     """
     wiki = wiki.resolve()
     script = Path(__file__).resolve()
     tasks: list[dict[str, object]] = []
     for page, change in _review_changes(wiki).items():
-        words, claims = change['new_words'], change['claims']
-        if not words and not claims:
+        claims = change['claims']
+        if not change['new_words'] and not claims:
             continue
-        run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
         checkable = sum(any(s['key'] for s in c['sources']) for c in claims)
-        if words >= coldread_min_words and not change['glossary']:  # the cold-read brief hands on the fact check
-            tasks.append({'page': page, 'task': 'coldread', 'new_words': words, 'claims': checkable, 'message': run('coldread')})
-        elif checkable:
-            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'message': run('factcheck')})
-        else:
-            tasks.append({'page': page, 'task': 'skip', 'new_words': words})
+        wants_cold = bool(change['new_words']) and not change['glossary']
+        wants_fact = bool(checkable or (change['uncited'] and not change['glossary']))  # glossary definitions cite nothing by design
+        cold, fact = wants_cold and coldread, wants_fact and factcheck
+        run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
+        if cold:  # the cold-read brief hands on the fact check unless it is switched off
+            tasks.append({'page': page, 'task': 'coldread', 'is_new': change['is_new'], 'new_words': change['new_words'], 'claims': checkable if fact else 0,
+                          'uncited': len(change['uncited']) if fact else 0, 'message': run('coldread' if fact else 'coldread --no-factcheck')})
+        elif fact:
+            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'uncited': len(change['uncited']), 'message': run('factcheck')})
+        if (wants_cold and not coldread) or (wants_fact and not factcheck):
+            tasks.append({'page': page, 'task': 'disabled', 'reads': [r for r, w, on in (('cold read', wants_cold, coldread), ('fact check', wants_fact, factcheck)) if w and not on]})
         if len(claims) > checkable:
             tasks.append({'page': page, 'task': 'unchecked', 'claims': len(claims) - checkable})
     if paths:
@@ -838,8 +857,8 @@ def factcheck_cmd(wiki: Path, page: str) -> str:
     rel = path.relative_to(wiki).as_posix()
     change = _review_changes(wiki).get(rel, {})
     claims = [c for c in change.get('claims', []) if any(s['key'] for s in c['sources'])]
-    if not claims:
-        raise ValueError(f'{rel} has no new or re-cited claims with a linked source since the last commit.')
+    if not claims and not change.get('uncited'):
+        raise ValueError(f'{rel} has no new claims with a linked source or new uncited sentences since the last commit.')
 
     items: list[str] = []
     for n, claim in enumerate(claims, 1):
@@ -1280,7 +1299,6 @@ def open_cmd(
         cfg['allowed_sources'],
         max_pages_per_dir=int(cfg['max_pages_per_dir']),
         search_mode=str(cfg['search_mode']),
-        max_paragraph_words=int(cfg['max_paragraph_words']),
         max_list_item_words=int(cfg['max_list_item_words']),
         ignore_warnings=cfg['ignore_warnings'],
         error_on_warnings=cfg['error_on_warnings'],
@@ -1389,7 +1407,6 @@ def check_cmd(
     check_urls: bool = False,
     max_pages_per_dir: int = 10,
     search_mode: str = 'open',
-    max_paragraph_words: int = 140,
     max_list_item_words: int = 40,
     ignore_warnings: list[str] | None = None,
     error_on_warnings: list[str] | None = None,
@@ -1539,13 +1556,6 @@ def check_cmd(
             para = ' '.join(para_buf)
             words = len(para.split())
             has_ref = bool(FOOTNOTE_REF_RE.search(para) or REL_MD_LINK_RE.search(para))
-            if max_paragraph_words > 0 and words > max_paragraph_words:
-                warnings.append({
-                    'code': 'long_paragraph',
-                    'page': rel,
-                    'line': para_ln,
-                    'message': f'Paragraph is {words} words (>{max_paragraph_words}); split it into shorter paragraphs or a list of discrete items.',
-                })
             if words >= 25 and not para.endswith(':') and not has_ref and not prev_para_cited:
                 warnings.append({
                     'code': 'uncited_paragraph',
@@ -2002,9 +2012,8 @@ def main() -> None:
     p_check.add_argument('--max-lines', type=int, default=None)
     p_check.add_argument('--max-sections', type=int, default=None)
     p_check.add_argument('--max-pages-per-dir', type=int, default=None)
-    p_check.add_argument('--max-paragraph-words', type=int, default=None)
     p_check.add_argument('--max-list-item-words', type=int, default=None)
-    p_check.add_argument('--changed', action='store_true', help='Show warnings only for files Git reports as changed or untracked (errors stay wiki-wide)')
+    p_check.add_argument('--changed', action='store_true', help='Show warnings only for files Git reports as changed or untracked, and with paths only those under them (errors stay wiki-wide)')
     p_check.add_argument('--check-urls', action='store_true', help='Probe footnote HTTP/HTTPS URLs and warn on failures')
     p_check.add_argument('--errors-only', action='store_true', help='Hide warnings in text output')
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
@@ -2154,23 +2163,26 @@ def main() -> None:
         elif args.command == 'review':
             cfg_path = args.config.expanduser() if args.config else default_config()
             wiki_path = resolve_wiki(args.wiki, cfg_path)
-            min_words = int(load_config(cfg_path, wiki_path)['coldread_min_words'])
-            tasks = review_cmd(wiki_path, min_words, args.paths)
+            sub = load_config(cfg_path, wiki_path)['subagents']
+            tasks = review_cmd(wiki_path, args.paths, coldread=sub['coldread'], factcheck=sub['factcheck'])
+            n = lambda k, w: f'{k} {w}{"s" if k != 1 else ""}'
             for t in tasks:
+                checks = ' and '.join(x for x in (t['claims'] and n(t['claims'], 'claim'), t['uncited'] and n(t['uncited'], 'uncited sentence')) if x) if t['task'] in ('coldread', 'factcheck') else ''
                 if t['task'] == 'coldread':
-                    then = f' then fact check ({t["claims"]} claim{"s" if t["claims"] != 1 else ""})' if t['claims'] else ''
-                    print(f'{t["page"]} — cold read ({t["new_words"]} new words){then}: {t["message"]}')
+                    then = f', then fact check of {checks}' if checks else ''
+                    what = 'this new page' if t['is_new'] else f'{n(t["new_words"], "new word")}'
+                    print(f'{t["page"]} — one reviewer: cold read of {what}{then}. Its whole message:\n> {t["message"]}')
                 elif t['task'] == 'factcheck':
-                    print(f'{t["page"]} — fact check ({t["claims"]} claim{"s" if t["claims"] != 1 else ""}): {t["message"]}')
-            skipped = [f'{t["page"]} ({t["new_words"]} new words)' for t in tasks if t['task'] == 'skip']
-            if skipped:
-                print(f'skipped (under {min_words} new words, no new claims, or a glossary): {", ".join(skipped)}')
+                    print(f'{t["page"]} — one reviewer: fact check of {checks}. Its whole message:\n> {t["message"]}')
+            disabled = [f'{t["page"]} ({", ".join(t["reads"])})' for t in tasks if t['task'] == 'disabled']
+            if disabled:
+                print(f'not reviewed (switched off in config subagents; report these as unreviewed): {", ".join(disabled)}')
             unchecked = [f'{t["page"]} ({t["claims"]})' for t in tasks if t['task'] == 'unchecked']
             if unchecked:
                 print(f'claims not fact-checked (footnote has no link): {", ".join(unchecked)}')
             if any(t['task'] in ('coldread', 'factcheck') for t in tasks):
                 print(REVIEW_STEPS, end='')
-            else:
+            elif not disabled:
                 print('Nothing to review.')
         elif args.command == 'receipt':
             cfg_path = args.config.expanduser() if args.config else default_config()
@@ -2225,7 +2237,6 @@ def main() -> None:
             max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])
             max_sections = args.max_sections if args.max_sections is not None else int(cfg['max_sections'])
             max_pages_per_dir = args.max_pages_per_dir if args.max_pages_per_dir is not None else int(cfg['max_pages_per_dir'])
-            max_paragraph_words = args.max_paragraph_words if args.max_paragraph_words is not None else int(cfg['max_paragraph_words'])
             max_list_item_words = args.max_list_item_words if args.max_list_item_words is not None else int(cfg['max_list_item_words'])
             report = check_cmd(
                 wiki_path,
@@ -2235,7 +2246,6 @@ def main() -> None:
                 check_urls=args.check_urls,
                 max_pages_per_dir=max_pages_per_dir,
                 search_mode=str(cfg['search_mode']),
-                max_paragraph_words=max_paragraph_words,
                 max_list_item_words=max_list_item_words,
                 ignore_warnings=cfg['ignore_warnings'],
                 error_on_warnings=cfg['error_on_warnings'],
@@ -2245,7 +2255,8 @@ def main() -> None:
                 report['warnings'] = config_warnings + report['warnings']
             if args.changed:
                 changed = _git_changed(wiki_path)
-                scoped = _filter_report(report, wiki_path, filter_paths + changed) if filter_paths + changed else {'warnings': []}
+                # Paths narrow --changed rather than adding to it, so others' uncommitted edits stay out.
+                scoped = _filter_report(_filter_report(report, wiki_path, changed), wiki_path, filter_paths) if changed else {'warnings': []}
                 report = {**report, 'warnings': scoped['warnings']}
             else:
                 report = _filter_report(report, wiki_path, filter_paths)

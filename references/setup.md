@@ -41,8 +41,8 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
 User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). `<wiki-path>/podarcis.yaml` overrides them per wiki and accepts only the keys below (no custom keys such as `sources:`). Setting a key in `podarcis.yaml` replaces the user value wholesale, lists included, so copy any user entries you want to keep. Edit the user config for all wikis, and `podarcis.yaml` (committed with the wiki) for one wiki or a team policy:
 
-- `max_lines` (300), `max_sections` (6), `max_pages_per_dir` (10), `max_paragraph_words` (140), `max_list_item_words` (40): structural warning thresholds for `check`.
-- `coldread_min_words` (40): minimum new prose words on a page before `review` requests a cold read (`0` cold-reads every page with any new prose).
+- `max_lines` (300), `max_sections` (6), `max_pages_per_dir` (10), `max_list_item_words` (40): structural warning thresholds for `check`.
+- `subagents` (`coldread: true`, `factcheck: true`): which reviewer subagents `review` asks for. The cold read covers the new text on every edited page; the fact check covers any page with new claims or new uncited sentences. Set either to `false` (for example when the agent runs on a weak model, where reviews cost much and catch little); `review` then lists the affected pages as unreviewed. Merged key by key, so a wiki's `podarcis.yaml` can override one switch.
 - `search_mode`: `none`, `academic`, or `open` (default). Because `check` cannot observe web searches, teams that need enforcement also set `allowed_sources`.
 - `allowed_sources`: allowlist of citation domains (`git.example.com`), URL prefixes (`git.example.com/team/docs`), or regexes (`re:...` / `^...`).
 - `types`: allowed frontmatter `type` values (exact match).

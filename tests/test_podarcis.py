@@ -141,7 +141,7 @@ NEW_PROSE = (
 )
 
 
-def test_review_selects_pages_by_new_prose_and_claims(wiki):
+def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     with pytest.raises(ValueError, match='needs a Git work tree'):
         podarcis.review_cmd(wiki)
     (wiki / 'glossary.md').write_text(GLOSSARY, encoding='utf-8')
@@ -158,16 +158,25 @@ def test_review_selects_pages_by_new_prose_and_claims(wiki):
         GLOSSARY.replace('A term no page uses.', 'A term no page uses, ' + 'kept here for later pages and ' * 8 + 'tests.'),
         encoding='utf-8')
     tasks = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki)}
-    assert sorted(tasks) == [('beta.md', 'skip'), ('gamma.md', 'coldread'), ('glossary.md', 'skip')]
-    assert tasks[('beta.md', 'skip')]['new_words'] == 3
-    assert tasks[('gamma.md', 'coldread')]['new_words'] == 44
+    # Every page with new prose gets one reviewer (cold read, then fact check); a glossary definition gets neither.
+    assert sorted(tasks) == [('beta.md', 'coldread'), ('gamma.md', 'coldread')]
+    assert (tasks[('beta.md', 'coldread')]['claims'], tasks[('beta.md', 'coldread')]['uncited']) == (0, 1)
+    new = podarcis.coldread_cmd(wiki, 'beta.md').split('--- NEW OR CHANGED TEXT ---')[1].split('--- END ---')[0]
+    assert new.strip() == '- Beta extends Alpha.'  # on an edited page only the new text is the writer's to fix
+    assert '--- NEW OR CHANGED TEXT ---' not in podarcis.coldread_cmd(wiki, 'gamma.md')  # a new page is all new
+    assert 'U1. "Beta extends Alpha."' in podarcis.factcheck_cmd(wiki, 'beta.md')
     assert tasks[('gamma.md', 'coldread')]['claims'] == 1  # one subagent: the cold-read brief hands on the fact check
     brief = podarcis.coldread_cmd(wiki, 'gamma.md')
     assert brief.split('--- END ---')[1].strip().startswith('Next: this page also has claims to fact-check.')
     assert f'factcheck -w "{wiki.resolve()}" "gamma.md"`' in brief
     assert 'Next:' not in podarcis.coldread_cmd(wiki, 'gamma.md', factcheck=False)
     assert 'Next:' not in run_cli('coldread', '--no-factcheck', '-w', str(wiki), 'gamma.md').stdout
-    assert {(t['page'], t['task']) for t in podarcis.review_cmd(wiki, coldread_min_words=3)} >= {('beta.md', 'coldread')}
+    off = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki, coldread=False)}  # config subagents.coldread
+    assert sorted(off) == [('beta.md', 'disabled'), ('beta.md', 'factcheck'), ('gamma.md', 'disabled'), ('gamma.md', 'factcheck')]
+    assert off[('gamma.md', 'disabled')]['reads'] == ['cold read']
+    off = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki, factcheck=False)}
+    assert sorted(off) == [('beta.md', 'coldread'), ('beta.md', 'disabled'), ('gamma.md', 'coldread'), ('gamma.md', 'disabled')]
+    assert off[('gamma.md', 'coldread')]['message'].endswith('coldread --no-factcheck -w "' + str(wiki.resolve()) + '" "gamma.md"` and follow its output.')
     assert [t['page'] for t in podarcis.review_cmd(wiki, paths=['gamma.md'])] == ['gamma.md']  # others' edits stay out
     assert tasks[('gamma.md', 'coldread')]['message'].endswith(f'coldread -w "{wiki.resolve()}" "gamma.md"` and follow its output.')
 
@@ -179,13 +188,20 @@ def test_review_selects_pages_by_new_prose_and_claims(wiki):
     assert tasks[('topic/delta.md', 'unchecked')]['claims'] == 1 and ('topic/delta.md', 'factcheck') not in tasks
     out = run_cli('review', '-w', str(wiki)).stdout
     assert 'claims not fact-checked (footnote has no link): topic/delta.md (1)' in out and 'Next:' in out
+    assert 'beta.md — one reviewer: cold read of 3 new words, then fact check of 1 uncited sentence. Its whole message:' in out
+    assert 'gamma.md — one reviewer: cold read of this new page, then fact check of 1 claim and 2 uncited sentences. Its whole message:\n> Run `uv run' in out
+    (wiki / 'podarcis.yaml').write_text('subagents:\n  coldread: false\n  factcheck: false\n', encoding='utf-8')
+    out = run_cli('review', '-w', str(wiki)).stdout
+    assert 'not reviewed (switched off in config subagents; report these as unreviewed): beta.md (cold read, fact check), gamma.md (cold read, fact check)' in out
+    assert 'Next:' not in out and 'Nothing to review.' not in out
+    (wiki / 'podarcis.yaml').unlink()
     assert 'receipt' not in out
     receipt = f'> 🦎 Podarcis {podarcis.VERSION} | **{wiki.resolve().name}**'
     out = run_cli('receipt', '-w', str(wiki), 'gamma.md', 'topic/delta.md').stdout  # delta's footnote has no link
     assert out.startswith(receipt + ' · 2 pages, 1 source · ') and out.endswith(' uncommitted files\n')
     assert podarcis.receipt_cmd(wiki, 'w', []).startswith('> 🦎 Podarcis') and ' page' not in podarcis.receipt_cmd(wiki, 'w', [])
 
-    # Changing a cited number or a footnote's locator makes the claim new again, even below the cold-read threshold.
+    # Changing only a footnote's locator makes the claim new again, with no new prose to cold-read.
     (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')
     assert {(t['page'], t['task']) for t in podarcis.review_cmd(wiki)} >= {('beta.md', 'factcheck')}
     assert ('beta.md', 'coldread') not in {(t['page'], t['task']) for t in podarcis.review_cmd(wiki)}
@@ -214,7 +230,7 @@ def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
         '   Preceded by: "Gamma adds a second stage that filters noisy inputs before they reach the model."\n\n'
         '--- END ---\n'
     )
-    with pytest.raises(ValueError, match='alpha.md has no new or re-cited claims'):
+    with pytest.raises(ValueError, match='alpha.md has no new claims with a linked source or new uncited sentences'):
         podarcis.factcheck_cmd(wiki, 'alpha.md')
 
 
@@ -570,12 +586,15 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'max_lines: 5\n'
         'max_sections: 3\n'
         'search_mode: academic\n'
+        'subagents:\n'
+        '  coldread: false\n'
         'allowed_sources:\n'
         '  - doi.org\n',
         encoding='utf-8',
     )
     (wiki / 'podarcis.yaml').write_text(
         'max_lines: 500\n'
+        'subagents: {factcheck: false}\n'
         'allowed_sources:\n'
         '  - company.com\n'
         '  - doi.org\n',
@@ -587,9 +606,8 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'max_lines': 500,
         'max_sections': 3,
         'max_pages_per_dir': 10,
-        'max_paragraph_words': 140,
         'max_list_item_words': 40,
-        'coldread_min_words': 40,
+        'subagents': {'coldread': False, 'factcheck': False},  # merged key by key across user and wiki
         'search_mode': 'academic',
         'allowed_sources': ['company.com', 'doi.org'],
         'types': [],
@@ -628,6 +646,10 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
     bad_cfg.write_text('search_mode: invalid\n', encoding='utf-8')
     with pytest.raises(ValueError, match='search_mode'):
         podarcis.load_config(bad_cfg)
+    for bad in ('subagents: false\n', 'subagents: {coldread: 0}\n', 'subagents: {review: false}\n'):
+        bad_cfg.write_text(bad, encoding='utf-8')
+        with pytest.raises(ValueError, match='subagents'):
+            podarcis.load_config(bad_cfg)
 
     # CLI --max-lines overrides wiki podarcis.yaml (500)
     proc_cli = run_cli('check', '-w', str(wiki), '--config', str(user_cfg), '--max-lines', '5', '--summary', '--json')
@@ -1741,7 +1763,7 @@ def test_mv_batch_rewrites_cross_links_and_emptied_folders(tmp_path, monkeypatch
     assert (v / 'dest/alpha.md').is_file() and (v / 'dest/extra.md').is_file()
 
 
-def test_check_long_paragraph_and_followup_citation(tmp_path):
+def test_check_followup_citation_and_no_paragraph_length_rule(tmp_path):
     v = tmp_path / 'v'
     v.mkdir()
     (v / 'index.md').write_text('# Wiki\n\n- [Alpha](./alpha.md)\n', encoding='utf-8')
@@ -1767,9 +1789,8 @@ def test_check_long_paragraph_and_followup_citation(tmp_path):
 
     rep = podarcis.check_cmd(v)
     assert rep['ok'] is True
-    long_lines = [w['line'] for w in rep['warnings'] if w['code'] == 'long_paragraph']
     uncited_lines = [w['line'] for w in rep['warnings'] if w['code'] == 'uncited_paragraph']
-    assert long_lines == [11]
+    assert not [w for w in rep['warnings'] if w['code'] == 'long_paragraph']  # paragraph length is not linted
     # Paragraph 2 (line 13) is exempted as an immediate follow-up to cited paragraph 1;
     # paragraph 3 (line 15) and the opening paragraph under ## Next (line 19) are flagged.
     assert uncited_lines == [15, 19]
@@ -1799,26 +1820,23 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
         encoding='utf-8',
     )
 
-    # Lowering thresholds via CLI triggers both long_paragraph and prose_list_item.
-    proc_low = run_cli('check', '-w', str(v), '--max-paragraph-words', '40', '--max-list-item-words', '30', '--json')
+    # Lowering the list-item threshold via CLI triggers prose_list_item.
+    proc_low = run_cli('check', '-w', str(v), '--max-list-item-words', '30', '--json')
     assert proc_low.returncode == 1  # broken_link error
     low_codes = {w['code'] for w in json.loads(proc_low.stdout)['warnings']}
-    assert {'long_paragraph', 'prose_list_item', 'uncited_paragraph'}.issubset(low_codes)
+    assert {'prose_list_item', 'uncited_paragraph'}.issubset(low_codes)
 
-    # Raising thresholds via CLI clears long_paragraph and word-count-only prose_list_item.
-    proc_high = run_cli('check', '-w', str(v), '--max-paragraph-words', '100', '--max-list-item-words', '60', '--json')
+    # Raising it clears word-count-only prose_list_item.
+    proc_high = run_cli('check', '-w', str(v), '--max-list-item-words', '60', '--json')
     high_codes = {w['code'] for w in json.loads(proc_high.stdout)['warnings']}
-    assert 'long_paragraph' not in high_codes
     assert 'prose_list_item' not in high_codes
     assert 'uncited_paragraph' in high_codes
 
     # Per-wiki podarcis.yaml can raise limits and ignore selected warnings without hiding errors.
     (v / 'podarcis.yaml').write_text(
-        'max_paragraph_words: 40\n'
         'max_list_item_words: 60\n'
         'ignore_warnings:\n'
-        '  - uncited_paragraph\n'
-        '  - long_paragraph\n',
+        '  - uncited_paragraph\n',
         encoding='utf-8',
     )
     proc_cfg = run_cli('check', '-w', str(v), '--json')
@@ -1827,7 +1845,6 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
     assert [e['code'] for e in rep_cfg['errors']] == ['broken_link']
     cfg_codes = {w['code'] for w in rep_cfg['warnings']}
     assert 'uncited_paragraph' not in cfg_codes
-    assert 'long_paragraph' not in cfg_codes
     assert 'prose_list_item' not in cfg_codes
 
     # error_on_warnings promotes selected warnings to errors (exit code 1).
@@ -1952,6 +1969,10 @@ def test_check_changed_scopes_warnings_not_errors(wiki):
     report = json.loads(run_cli('check', '-w', str(wiki), '--changed', '--json').stdout)
     assert {e['page'] for e in report['errors']} >= {'alpha.md'}
     assert report['warnings'] and {w['page'] for w in report['warnings']} <= {'gamma.md', 'beta.md'}
+    # Paths narrow --changed instead of adding to it: an unchanged page shows no warnings, a changed one only its own.
+    assert json.loads(run_cli('check', '-w', str(wiki), '--changed', 'alpha.md', '--json').stdout)['warnings'] == []
+    scoped = json.loads(run_cli('check', '-w', str(wiki), '--changed', 'gamma.md', '--json').stdout)['warnings']
+    assert scoped and {w['page'] for w in scoped} == {'gamma.md'}
 
 
 def test_resolve_wiki_needs_registry_or_marker(tmp_path, monkeypatch):
@@ -2340,31 +2361,6 @@ def test_resolve_wiki_multi_wiki_error_includes_descriptions(tmp_path, monkeypat
     monkeypatch.chdir(elsewhere)
     with pytest.raises(ValueError, match=r'Registered wikis: bio \(Biology notes\), ml \(Machine learning\)\.'):
         podarcis.resolve_wiki(None, cfg)
-
-
-def test_check_does_not_merge_paragraphs_across_fenced_code_block(tmp_path):
-    v = tmp_path / 'wiki'
-    v.mkdir()
-    (v / 'index.md').write_text('# Wiki\n\n- [Alpha](./alpha.md)\n', encoding='utf-8')
-    p1 = ' '.join(['alpha'] * 80)
-    p2 = ' '.join(['beta'] * 80)
-    (v / 'alpha.md').write_text(
-        '---\n'
-        'type: concept\n'
-        'title: Alpha\n'
-        'description: Fenced code block separates paragraphs.\n'
-        '---\n\n'
-        '# Alpha\n\n'
-        f'{p1}[^s1]\n'
-        '```python\n'
-        'x = 1\n'
-        '```\n'
-        f'{p2}[^s1]\n\n'
-        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-09)\n',
-        encoding='utf-8',
-    )
-    rep = podarcis.check_cmd(v)
-    assert [w for w in rep['warnings'] if w['code'] == 'long_paragraph'] == []
 
 
 def test_open_read_only_agents_md_banner(tmp_path, wiki):

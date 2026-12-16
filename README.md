@@ -98,9 +98,8 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `max_lines` | `300` | Warn (`page_too_long`) when a concept page exceeds this many lines (`--max-lines`). |
 | `max_sections` | `6` | Warn (`too_many_sections`) when a concept page exceeds this many `##` sections (excluding `## See also`) (`--max-sections`). |
 | `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
-| `max_paragraph_words` | `140` | Warn (`long_paragraph`) when a paragraph exceeds this many words (`--max-paragraph-words`). |
 | `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words (`--max-list-item-words`). |
-| `coldread_min_words` | `40` | Words of new prose a page needs before `podarcis.py review` lists it for a cold read; `0` cold-reads every page with any new prose. |
+| `subagents` | `{coldread: true, factcheck: true}` | Reviewer subagents `podarcis.py review` asks for: a cold read of the new text on each page, and a fact check of each page with new claims or new uncited sentences. Set either to `false`, for example when the agent runs on a weak model; `review` then lists those pages as unreviewed. A wiki can override one switch and inherit the other. |
 | `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
 | `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
 | `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |
@@ -141,7 +140,7 @@ flowchart TD
 2. **Map:** finds the pages that already cover the topic, so new knowledge extends them instead of duplicating them. A question stops here: the agent answers from the wiki and links the pages it used.
 3. **Read sources:** reads only the relevant sections and figures, from temporary copies that are never committed.
 4. **Integrate:** rewrites or creates pages, citing every claim in a footnote.
-5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then a fresh subagent, which has none of the writer's context, **cold-reads** each edited page. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost. Only then is each new citation **fact-checked** against its source. The agent fixes what the reads report, for at most two rounds.
+5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then a fresh subagent, which has none of the writer's context, **cold-reads** each page with new text. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost in the new text; problems in older text are left for gardening. Then each new citation on any edited page is **fact-checked** against its source, along with each new uncited sentence, so a conclusion stronger than the sources allow cannot slip through without a footnote. The agent fixes what the reads report in one round, and gets a second fact check only when the fix cites a new source.
 6. **Commit:** commits only the files it changed, then asks before pushing.
 
 ### Nightly Maintenance
