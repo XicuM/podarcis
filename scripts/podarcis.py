@@ -800,6 +800,7 @@ def review_cmd(wiki: Path, coldread_min_words: int = 40, paths: list[str] | None
 def receipt_cmd(wiki: Path, name: str, pages: list[str]) -> str:
     """Build the line that ends a report: version, wiki, the given pages and the distinct sources they cite, and git state."""
     wiki = wiki.resolve()
+    pages = [p for p in pages if Path(p).name not in RESERVED]
     sources = set()
     for page in pages:
         path = Path(page).expanduser()

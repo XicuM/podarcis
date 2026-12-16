@@ -2,7 +2,7 @@
 
 Install Podarcis globally (if needed) and create, clone, or register a wiki in one command.
 
-**Prerequisites:** Requires `uv` ([install](https://docs.astral.sh/uv/getting-started/installation/)) and `git` ([install](https://git-scm.com/downloads)). Never `pip install` dependencies or run scripts without `uv`. The first `uv run` caches dependencies for offline reuse; if either tool is missing, or the first run fails due to network or sandbox restrictions, stop and ask the user instead of retrying.
+**Prerequisites:** `uv` ([install](https://docs.astral.sh/uv/getting-started/installation/)) and `git` ([install](https://git-scm.com/downloads)). The first `uv run` caches dependencies for offline reuse.
 
 ## Protocol
 
@@ -39,7 +39,7 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
 ## Configuration
 
-User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). `<wiki-path>/podarcis.yaml` overrides them per wiki and accepts only the keys below (never add custom keys such as `sources:`). Setting a key in `podarcis.yaml` replaces the user value wholesale, lists included, so copy any user entries you want to keep. Edit the user config for all wikis, and `podarcis.yaml` (committed with the wiki) for one wiki or a team policy:
+User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). `<wiki-path>/podarcis.yaml` overrides them per wiki and accepts only the keys below (no custom keys such as `sources:`). Setting a key in `podarcis.yaml` replaces the user value wholesale, lists included, so copy any user entries you want to keep. Edit the user config for all wikis, and `podarcis.yaml` (committed with the wiki) for one wiki or a team policy:
 
 - `max_lines` (300), `max_sections` (6), `max_pages_per_dir` (10), `max_paragraph_words` (140), `max_list_item_words` (40): structural warning thresholds for `check`.
 - `coldread_min_words` (40): minimum new prose words on a page before `review` requests a cold read (`0` cold-reads every page with any new prose).
@@ -48,4 +48,4 @@ User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_
 - `types`: allowed frontmatter `type` values (exact match).
 - `ignore_warnings` / `error_on_warnings`: YAML lists of warning codes to suppress or promote to errors (also supported per page in frontmatter, additive to wiki settings).
 
-User-config-only keys (never write to `podarcis.yaml`, which is committed): `wikis` (managed by `setup`), `openalex_api_key` (fallback when `OPENALEX_API_KEY` is unset; never print or repeat it), and `check_updates` (`true` by default; disable with `false` or `PODARCIS_NO_UPDATE_CHECK=1`).
+User-config-only keys (keep them out of `podarcis.yaml`, which is committed): `wikis` (managed by `setup`), `openalex_api_key` (fallback when `OPENALEX_API_KEY` is unset; never print or repeat it), and `check_updates` (`true` by default; disable with `false` or `PODARCIS_NO_UPDATE_CHECK=1`).

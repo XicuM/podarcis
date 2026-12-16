@@ -4,7 +4,7 @@ Podarcis treats sources as **ephemeral validation inputs**, not permanent files 
 
 ## Academic papers (OpenAlex + PDF extraction)
 
-Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). `download-pdf` caches each paper's PDF and paged Markdown text (`## Page N`) in a DOI-keyed folder under the system temp directory, so later calls and fact-checkers reuse the same files. Put other temporary files, such as rendered pages, in a fresh directory from `mktemp -d` and pass its path explicitly across shell calls (shell variables do not persist between tool calls):
+Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). `download-pdf` caches each paper's PDF and paged Markdown text (`## Page N`) in a DOI-keyed folder under the system temp directory, so later calls and fact-checkers reuse the same files. Put other temporary files, such as rendered pages, in a fresh directory from `mktemp -d`:
 
 ```bash
 uv run scripts/openalex_cli.py filter works --search 'research question' --per-page 5 \
