@@ -19,6 +19,8 @@ uv run scripts/openalex_cli.py get works W2741809807
 # Download and extract (accepts a W-number, OpenAlex URL, or DOI); prints metadata, the pdf and text paths,
 # and an outline with a preview and heading/figure line numbers:
 uv run scripts/openalex_cli.py download-pdf https://doi.org/10.1234/example
+# A paywalled paper the user supplied: store their copy under the work's name instead of downloading.
+uv run scripts/openalex_cli.py download-pdf https://doi.org/10.1234/example --file "<their.pdf>"
 
 # Render page(s) whose figures you cite, then view the PNG(s):
 mktemp -d  # -> <tmp-dir>
@@ -26,7 +28,7 @@ uv run scripts/extract.py "<pdf>" --render 3,5 --out-dir "<tmp-dir>"
 ```
 
 - Always verify the extracted PDF's title/DOI against the OpenAlex record—OA links sometimes point to preprints or wrong editions.
-- An API key (`OPENALEX_API_KEY`, or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access fallback `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request); surface rate limits or paywalls rather than retrying blindly.
+- An API key (`OPENALEX_API_KEY`, or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request). With a key set, `download-pdf` tries that paid server first for every paper not yet downloaded, even when a free PDF exists. Surface rate limits or paywalls rather than retrying blindly.
 
 ## Office docs, spreadsheets, and local files
 

@@ -188,7 +188,7 @@ WORK = {
 }
 
 
-def _download(monkeypatch, pdf, api_key, ok):
+def _download(monkeypatch, pdf, api_key, ok, work_id='W123'):
     attempted = []
     monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: WORK)
 
@@ -200,7 +200,7 @@ def _download(monkeypatch, pdf, api_key, ok):
         return False
 
     monkeypatch.setattr(openalex, '_try_download_url', fake_download)
-    openalex.handle_download_pdf(argparse.Namespace(id='W123', api_key=api_key))
+    openalex.handle_download_pdf(argparse.Namespace(id=work_id, api_key=api_key))
     return attempted
 
 
@@ -244,6 +244,15 @@ def test_download_reuses_the_shared_copy(monkeypatch, pdf, capsys):
     assert _printed(capsys.readouterr().out) == first
     assert _download(monkeypatch, pdf, None, lambda url: True) == []
     assert _printed(capsys.readouterr().out) == first
+
+
+def test_download_uses_a_supplied_local_pdf(monkeypatch, pdf, capsys):
+    monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: WORK)
+    monkeypatch.setattr(openalex, '_try_download_url', lambda *a: pytest.fail('unexpected download'))
+    openalex.handle_download_pdf(argparse.Namespace(id='W123', api_key='key', file=str(pdf)))
+    printed = _printed(capsys.readouterr().out)
+    assert Path(printed['pdf']).read_bytes() == pdf.read_bytes()
+    assert Path(printed['pdf']).parent == podarcis.sources_dir()  # where fact-checkers look
 
 
 def test_download_links_files_under_other_names_of_the_work(monkeypatch, pdf, capsys):
@@ -490,3 +499,63 @@ def test_download_pdf_handles_null_locations_and_concurrent_file_exists(monkeypa
     printed = _printed(capsys.readouterr().out)
     assert printed['doi'] == 'https://doi.org/10.1234/null-loc'
     assert printed['pdf_url'] == 'https://arxiv.org/pdf/2501.00001.pdf'
+
+
+def test_try_download_url_propagates_os_link_file_exists_error(monkeypatch, tmp_path, pdf):
+    output = tmp_path / 'race.pdf'
+    monkeypatch.setattr(
+        openalex.urllib.request, 'urlopen',
+        lambda url, **kwargs: _FakeResponse(url, [pdf.read_bytes()]),
+    )
+    real_link = openalex.os.link
+
+    def racing_link(src, dst):
+        Path(dst).write_bytes(pdf.read_bytes())
+        real_link(src, dst)
+
+    monkeypatch.setattr(openalex.os, 'link', racing_link)
+    with pytest.raises(FileExistsError):
+        openalex._try_download_url('https://example.org/paper.pdf', str(output))
+
+
+def test_download_pdf_preserves_existing_pdf_without_json_and_links_wid_alias(monkeypatch, pdf, capsys):
+    folder = podarcis.sources_dir()
+    key = podarcis.source_key('10.1234/existing')
+    existing_pdf = folder / f'{key}.pdf'
+    existing_pdf.write_bytes(pdf.read_bytes())
+
+    work = {
+        'id': 'https://openalex.org/W789',
+        'doi': 'https://doi.org/10.1234/existing',
+        'display_name': 'Existing PDF Paper',
+        'publication_year': 2025,
+        'authorships': [],
+        'best_oa_location': {'pdf_url': 'https://example.org/existing.pdf'},
+        'primary_location': None,
+        'locations': [],
+    }
+    monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: work)
+    monkeypatch.setattr(
+        openalex, '_try_download_url',
+        lambda *a, **kw: pytest.fail('should not re-download when PDF already exists'),
+    )
+    openalex.handle_download_pdf(argparse.Namespace(id='10.1234/existing', api_key=None))
+    printed = _printed(capsys.readouterr().out)
+    assert printed['pdf_url'] == 'https://example.org/existing.pdf'
+    assert (folder / f'{key}.json').is_file()
+    assert (folder / f'{key}.md').is_file()
+    assert (folder / 'w789.pdf').is_file()
+    assert (folder / 'w789.md').is_file()
+    assert (folder / 'w789.json').is_file()
+
+
+def test_download_by_doi_hard_links_files_under_the_openalex_id(monkeypatch, pdf, capsys):
+    _download(monkeypatch, pdf, None, lambda url: url.endswith('working.pdf'), work_id='10.1234/x')
+    folder = podarcis.sources_dir()
+    printed = _printed(capsys.readouterr().out)
+    assert printed['pdf'] == str(folder / '10.1234_x.pdf')  # still reported under its DOI name
+    for ext in ('pdf', 'md', 'json'):
+        main, alias = folder / f'10.1234_x.{ext}', folder / f'w123.{ext}'
+        assert alias.is_file()
+        assert alias.stat().st_ino == main.stat().st_ino  # hard-linked, not copied
+        assert alias.stat().st_nlink >= 2

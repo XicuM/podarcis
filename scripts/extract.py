@@ -15,7 +15,7 @@ import re
 import sys
 from pathlib import Path
 
-VERSION = '0.4.1'
+VERSION = '0.5.0'
 TABLE_ROWS = 200
 
 

@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.4.1'
+VERSION = '0.5.0'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
@@ -504,7 +504,13 @@ def read_glossary(path: Path) -> tuple[list[dict[str, object]], list[tuple[int, 
     entries: list[dict[str, object]] = []
     issues: list[tuple[int, str]] = []
     entry: dict[str, object] | None = None
-    for ln, line in enumerate(lines[body_start:], body_start + 1):
+    prose = {i for i, _ in strip_fences(lines[body_start:])}
+    for i, line in enumerate(lines[body_start:], 1):
+        ln = body_start + i
+        if i not in prose:
+            if entry is not None:
+                entry['lines'].append(line)
+            continue
         stripped = line.strip()
         if stripped == '%%END%%':
             break
@@ -550,7 +556,7 @@ def sources_dir() -> Path:
 
 def source_key(ref: str) -> str | None:
     """Name a paper's files in sources_dir() after its DOI (arXiv ids map to arXiv's DOI) or OpenAlex work id."""
-    ref = ref.strip().lower()
+    ref = ref.strip().lower().rstrip('.,;:/')
     if m := re.search(r'arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})', ref):
         key = f'10.48550/arxiv.{m.group(1)}'
     elif m := re.search(r'(?:^|doi\.org/)(10\.\d{4,9}/[^\s?#]+)', ref):
@@ -753,20 +759,21 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
 
 REVIEW_STEPS = """\
 Next:
-1. Spawn one fresh read-only subagent (not a fork of you) per task above, all in parallel, each given only its message. Never run those commands yourself, and never read references/cold_read.md or references/fact_check.md: they hold the reviewers' rubrics, which must stay out of the writer's context.
+1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per task above, all in parallel, each given only its message. Never run those commands yourself, and never read references/cold_read.md or references/fact_check.md: they hold the reviewers' rubrics, which must stay out of the writer's context.
 2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, and remove or re-source a `contradicted` or `not_found` one. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims for your report.
-3. Re-run `check --changed && review`. Cold-read a fixed page again only if its teach-back misstated the point or you rewrote or reordered whole paragraphs, adding `--no-factcheck` to its command unless you cited new sources; stop after two rounds of fixes.
+3. Re-run `check --changed && review`. Cold-read a fixed page again only if its teach-back misstated the point or you rewrote or reordered whole paragraphs, adding `--no-factcheck` to its command unless you cited new sources; if you only fixed fact-check verdicts without needing another cold read, re-run `factcheck` directly on that page instead of skipping both; stop after two rounds of fixes.
 4. In your final report, list what the last reads still flag and any claims not fact-checked.
 """
 
 
-def review_cmd(wiki: Path, coldread_min_words: int = 40) -> list[dict[str, object]]:
+def review_cmd(wiki: Path, coldread_min_words: int = 40, paths: list[str] | None = None) -> list[dict[str, object]]:
     """List the cold reads and fact checks that uncommitted edits need, each with the message to send its subagent.
 
     A page is cold-read when it has coldread_min_words words of new prose (never a reserved page or a glossary), and
     fact-checked when it has a new or re-cited claim with a linked footnote: by the same subagent after its cold read,
     or alone. Claims whose footnotes have no link cannot be opened, so they are listed as unchecked instead; pages
-    with smaller changes are listed as skipped.
+    with smaller changes are listed as skipped. With paths, only pages at or under them are listed, so uncommitted
+    edits that are not yours stay out of the review.
     """
     wiki = wiki.resolve()
     script = Path(__file__).resolve()
@@ -790,6 +797,8 @@ def review_cmd(wiki: Path, coldread_min_words: int = 40) -> list[dict[str, objec
             tasks.append({'page': page, 'task': 'skip', 'new_words': words})
         if len(claims) > checkable:
             tasks.append({'page': page, 'task': 'unchecked', 'claims': len(claims) - checkable})
+    if paths:
+        tasks = _filter_report({'errors': [], 'warnings': tasks, 'stats': {}}, wiki, paths)['warnings']
     return tasks
 
 
@@ -811,13 +820,19 @@ def factcheck_cmd(wiki: Path, page: str) -> str:
         if claim['before']:
             lines.append(f'   Preceded by: "{claim["before"]}"')
         for s in claim['sources']:
-            text = s['text'].replace('](/', f']({wiki}/')  # local files: wiki-root links to absolute paths
+            text = re.sub(
+                r'\]\((/[^)\s]+)\)',
+                lambda m: m.group(0) if Path(m.group(1)).exists() else f']({wiki}{m.group(1)})',
+                s['text'],
+            )  # local files: wiki-root links to absolute paths, preserving existing filesystem paths
             lines.append(f'   [^{s["ref"]}]: {text or "(missing definition)"}')
             urls = re.findall(r'\]\(([^)\s]+)\)', s['text']) + HTTP_URL_RE.findall(s['text'])
             keys = dict.fromkeys(k for k in map(source_key, urls) if k)
-            local = [f for k in keys for f in (sources_dir() / f'{k}.md', sources_dir() / f'{k}.pdf') if f.is_file()]
-            if local:
-                lines.append(f'   Local copy: {local[0]}')
+            for k in keys:
+                found = [str(f) for f in (sources_dir() / f'{k}.md', sources_dir() / f'{k}.pdf') if f.is_file()]
+                if found:
+                    lines.append(f'   Local copy: {", ".join(found)}')
+                    break
         items.append('\n'.join(lines))
 
     scripts = Path(__file__).resolve().parent
@@ -1619,7 +1634,7 @@ def check_cmd(
                                 'code': 'abstract_only_citation',
                                 'page': rel,
                                 'line': ln,
-                                'message': f'Footnote [^{fid}] is tagged abstract-only, which is forbidden when search_mode is academic.',
+                                'message': f'Footnote [^{fid}] is tagged abstract-only, which search_mode: academic does not accept: read the full text (a local PDF works) or remove the claim.',
                             })
                     for raw_url in HTTP_URL_RE.findall(fbody):
                         url = raw_url.rstrip('.,;:')
@@ -1969,6 +1984,7 @@ def main() -> None:
     p_cold.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
     p_review = commands.add_parser('review', help='List the cold reads and fact checks uncommitted edits need')
+    p_review.add_argument('paths', nargs='*', help='Optional relative files or folders: review only these pages')
     p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_review.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
@@ -1977,8 +1993,11 @@ def main() -> None:
     p_fact.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_fact.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
-    p_mv = commands.add_parser('mv', help='Move page(s) or folder(s), rewriting links and index.md entries')
-    p_mv.add_argument('paths', nargs='+', metavar='src [src ...] dst', help='Wiki-relative (or absolute) source(s) and destination')
+    p_mv = commands.add_parser(
+        'mv', help='Move page(s) or folder(s), rewriting links and index.md entries',
+        usage='%(prog)s [-h] [-w WIKI] [--section SECTION] [--config CONFIG] [--json] src [src ...] dst')
+    p_mv.add_argument('paths', nargs='+', metavar='src... dst',
+                      help='Wiki-relative (or absolute) sources, then one destination (a folder ending in / for several sources)')
     p_mv.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_mv.add_argument('--section', default=None, help='Heading in the destination index.md to file the entry under (created if missing)')
     p_mv.add_argument('--config', type=Path, default=None, help='User config YAML path')
@@ -2098,7 +2117,7 @@ def main() -> None:
             cfg_path = args.config.expanduser() if args.config else default_config()
             wiki_path = resolve_wiki(args.wiki, cfg_path)
             min_words = int(load_config(cfg_path, wiki_path)['coldread_min_words'])
-            tasks = review_cmd(wiki_path, min_words)
+            tasks = review_cmd(wiki_path, min_words, args.paths)
             for t in tasks:
                 if t['task'] == 'coldread':
                     then = f' then fact check ({t["claims"]} claim{"s" if t["claims"] != 1 else ""})' if t['claims'] else ''
@@ -2117,11 +2136,11 @@ def main() -> None:
                 print('Nothing to review.')
             if tasks:
                 pages = len({t['page'] for t in tasks})
-                cited = {k: v for t in tasks for k, v in t.get('sources', {}).items()}
-                counts = [f'{n} {kind}' for kind in ('full-text', 'abstract-only', 'other')
-                          if (n := sum(v == kind for v in cited.values()))]
-                print(f'receipt: 🦎 Podarcis {VERSION} · {pages} page{"s" if pages != 1 else ""} changed'
-                      + (f' · sources cited: {", ".join(counts)}' if counts else ''))
+                sources = len({k for t in tasks for k in t.get('sources', {})})
+                name = next((n for n, i in load_registry(cfg_path).items()
+                             if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
+                print(f'receipt: 🦎 Podarcis {VERSION} | **{name}** · {pages} page{"s" if pages != 1 else ""}'
+                      + (f', {sources} source{"s" if sources != 1 else ""}' if sources else ''))
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')

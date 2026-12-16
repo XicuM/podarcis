@@ -399,6 +399,8 @@ def _try_download_url(url: str, output_path: str) -> bool:
   except urllib.error.HTTPError as e:
     logging.warning("PDF download failed: HTTP %s.", e.code)
     return False
+  except FileExistsError:
+    raise
   except (urllib.error.URLError, OSError, HTTPException):
     logging.warning("PDF download failed: network or TLS error.")
     return False
@@ -426,6 +428,22 @@ def _normalize_work_id(raw: str) -> str:
   if _BARE_DOI_RE.match(val):
     return f"https://doi.org/{val}"
   raise ValueError("download-pdf requires an OpenAlex W-number, work URL, or DOI.")
+
+
+def _write_atomic(path: Path, content: str) -> None:
+  """Write text atomically via a temporary file in the same directory."""
+  tmp = None
+  try:
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=f".{path.name}.", delete=False, mode="w", encoding="utf-8"
+    ) as f:
+      tmp = Path(f.name)
+      f.write(content)
+    os.replace(tmp, path)
+  except BaseException:
+    if tmp is not None:
+      tmp.unlink(missing_ok=True)
+    raise
 
 
 def handle_download_pdf(args: argparse.Namespace) -> None:
@@ -461,15 +479,14 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
     if not key:
       raise ValueError(f"OpenAlex returned neither a DOI nor a W-number for {args.id}.")
     pdf_path = folder / f"{key}.pdf"
-    if not (folder / f"{key}.json").is_file():
-      pdf_path.unlink(missing_ok=True)  # a PDF without its metadata is left from an interrupted call
+    best_pdf = (work.get("best_oa_location") or {}).get("pdf_url")
+    pdf_url = best_pdf
     if not pdf_path.is_file():
       locations = [
           work.get("best_oa_location"),
           work.get("primary_location"),
           *(work.get("locations") or []),
       ]
-      best_pdf = (work.get("best_oa_location") or {}).get("pdf_url")
       # Build the authenticated URL in a separate variable so the API key
       # does not leak into log messages.
       fetch_url = (
@@ -480,7 +497,13 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
       logging.info("Downloading PDF for %s to %s", args.id, pdf_path)
       downloaded = False
       pdf_url = None
-      if fetch_url:
+      if getattr(args, "file", None):  # a copy the user supplied, e.g. of a paywalled paper
+        src = Path(args.file).expanduser()
+        if not src.is_file():
+          raise FileNotFoundError(f"--file not found: {src}")
+        pdf_path.write_bytes(src.read_bytes())
+        downloaded, pdf_url = True, best_pdf
+      if fetch_url and not downloaded:
         try:
           if _try_download_url(fetch_url, str(pdf_path)):
             downloaded, pdf_url = True, best_pdf
@@ -514,6 +537,7 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
         sys.exit(1)
 
       logging.info("Successfully downloaded PDF to %s", pdf_path)
+    if not (folder / f"{key}.json").is_file():
       authors = [
           name
           for a in (work.get("authorships") or [])
@@ -521,25 +545,29 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
           and isinstance(a.get("author"), dict)
           and (name := a["author"].get("display_name"))
       ]
-      (folder / f"{key}.json").write_text(json.dumps({
+      _write_atomic(folder / f"{key}.json", json.dumps({
           "id": work.get("id"),
           "doi": work.get("doi"),
           "title": work.get("display_name"),
           "publication_year": work.get("publication_year"),
           "authors": authors,
           "pdf_url": pdf_url,
-      }, ensure_ascii=False), encoding="utf-8")
+      }, ensure_ascii=False))
 
   meta = json.loads((folder / f"{key}.json").read_text(encoding="utf-8"))
   key = podarcis.source_key(meta.get("doi") or "") or key  # report the work's own name, not an alias it was found by
   pdf_path, text_path = folder / f"{key}.pdf", folder / f"{key}.md"
   if not text_path.is_file():
     try:
-      text_path.write_text(extract.extract_cmd(pdf_path), encoding="utf-8")
+      _write_atomic(text_path, extract.extract_cmd(pdf_path))
     except Exception as e:  # keep the PDF even when it has no extractable text (e.g. a scan)
       logging.warning("Text extraction failed: %s", e)
   # A footnote may cite the work by another name (an arXiv URL for a journal DOI): link the files under each.
-  for alias in {podarcis.source_key(work_ref), podarcis.source_key(meta.get("pdf_url") or "")} - {None, key}:
+  for alias in {
+      podarcis.source_key(work_ref),
+      podarcis.source_key(meta.get("pdf_url") or ""),
+      podarcis.source_key(meta.get("id") or ""),
+  } - {None, key}:
     for ext in ("pdf", "md", "json"):
       if (folder / f"{key}.{ext}").is_file() and not (folder / f"{alias}.{ext}").exists():
         try:
@@ -709,6 +737,10 @@ def main(argv: Sequence[str] | None = None) -> None:
   parser_pdf.add_argument(
       "id",
       help="OpenAlex W-number (e.g., W2741809807), work URL, or DOI",
+  )
+  parser_pdf.add_argument(
+      "--file",
+      help="Use this local PDF of the work (e.g. a paywalled paper the user supplied) instead of downloading",
   )
   parser_pdf.set_defaults(func=handle_download_pdf)
 

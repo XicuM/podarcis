@@ -40,7 +40,7 @@ Run an agent unattended once a night to synthesize new sources and keep a wiki c
 
 ## Example `AGENTS.md` section
 
-Values such as `5 files` and `decisions/` are placeholders: write what the user chose in Setup step 2.
+Values such as `5 files` and `decisions/` are placeholders: write what the user chose in step 2 of the Setup protocol below.
 
 ```markdown
 ## Nightly maintenance
@@ -53,6 +53,8 @@ Enabled tasks: synthesize, refresh, simplify, garden
 - **refresh:** For pages with `stale_after_expired`, re-read the cited upstream source and update the page and its `stale_after` date.
 - **simplify:** Step 4 of the Garden workflow: Summary style, merge duplicates, rewrite dense text. Do not touch pages under `decisions/`.
 - **garden:** Steps 1–3 of the Garden workflow: fix what `podarcis.py check` reports, errors and warnings.
+
+Nobody answers questions at night: where a rule says to ask the user, skip that change and list the question in the merge request.
 
 Before publishing, cold-read and fact-check what `podarcis.py review` lists (Workflow step 5), then run `podarcis.py check --errors-only` and fix the errors, at most 5 rounds. Never discard work to make it pass.
 

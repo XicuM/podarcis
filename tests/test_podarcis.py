@@ -168,6 +168,7 @@ def test_review_selects_pages_by_new_prose_and_claims(wiki):
     assert 'Next:' not in podarcis.coldread_cmd(wiki, 'gamma.md', factcheck=False)
     assert 'Next:' not in run_cli('coldread', '--no-factcheck', '-w', str(wiki), 'gamma.md').stdout
     assert {(t['page'], t['task']) for t in podarcis.review_cmd(wiki, coldread_min_words=3)} >= {('beta.md', 'coldread')}
+    assert [t['page'] for t in podarcis.review_cmd(wiki, paths=['gamma.md'])] == ['gamma.md']  # others' edits stay out
     assert tasks[('gamma.md', 'coldread')]['message'].endswith(f'coldread -w "{wiki.resolve()}" "gamma.md"` and follow its output.')
 
     # A claim whose footnote has no link cannot be opened: it is listed as unchecked, and alone it starts no fact check.
@@ -178,7 +179,7 @@ def test_review_selects_pages_by_new_prose_and_claims(wiki):
     assert tasks[('topic/delta.md', 'unchecked')]['claims'] == 1 and ('topic/delta.md', 'factcheck') not in tasks
     out = run_cli('review', '-w', str(wiki)).stdout
     assert 'claims not fact-checked (footnote has no link): topic/delta.md (1)' in out and 'Next:' in out
-    assert out.endswith(f'receipt: 🦎 Podarcis {podarcis.VERSION} · 4 pages changed · sources cited: 1 full-text\n')
+    assert out.endswith(f'receipt: 🦎 Podarcis {podarcis.VERSION} | **{wiki.resolve().name}** · 4 pages, 1 source\n')
 
     # Changing a cited number or a footnote's locator makes the claim new again, even below the cold-read threshold.
     (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')
@@ -242,6 +243,12 @@ def test_factcheck_points_to_local_copies(wiki):
     text.write_text('## Page 2\n\nDelta is fast.\n', encoding='utf-8')
     brief = podarcis.factcheck_cmd(wiki, 'delta.md')
     assert f'(p. 2, full-text)\n   Local copy: {text}\n' in brief
+    assert brief.count('Local copy:') == 1
+
+    pdf = podarcis.sources_dir() / '10.48550_arxiv.2401.00001.pdf'
+    pdf.write_bytes(b'%PDF-1.4\n')
+    brief = podarcis.factcheck_cmd(wiki, 'delta.md')
+    assert f'(p. 2, full-text)\n   Local copy: {text}, {pdf}\n' in brief
     assert brief.count('Local copy:') == 1
 
 
@@ -2367,3 +2374,48 @@ def test_open_read_only_agents_md_banner(tmp_path, wiki):
     out = run_cli('open', '-w', 'ro', '--config', str(cfg)).stdout
     assert '--- AGENTS.md (wiki notes; read-only still applies) ---' in out
     assert '--- AGENTS.md (overrides this skill\'s defaults) ---' not in out
+
+
+def test_source_key_strips_trailing_punctuation_and_slashes():
+    assert podarcis.source_key('https://doi.org/10.1234/foo.') == '10.1234_foo'
+    assert podarcis.source_key('https://openalex.org/W123/') == 'w123'
+
+
+def test_factcheck_cmd_preserves_existing_absolute_local_path(wiki, tmp_path):
+    subprocess.run(['git', '-C', str(wiki), 'init', '-q'], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'config', 'user.email', 'test@example.com'], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'config', 'user.name', 'Test'], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'add', '.'], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'commit', '-q', '-m', 'init'], check=True)
+
+    local_pdf = tmp_path / 'external.pdf'
+    local_pdf.write_bytes(b'%PDF-1.4\n')
+    (wiki / 'assets').mkdir()
+    (wiki / 'assets' / 'fig.png').write_bytes(b'png')
+    (wiki / 'alpha.md').write_text(
+        '---\ntype: concept\ntitle: Alpha\ndescription: First concept.\n---\n\n# Alpha\n\n'
+        'Claim from local file[^loc] and wiki asset[^ast].\n\n'
+        f'[^loc]: Author (2025) — [Local]({local_pdf})\n'
+        '[^ast]: Internal (2025) — [Figure](./assets/fig.png)\n',
+        encoding='utf-8',
+    )
+    brief = podarcis.factcheck_cmd(wiki, 'alpha.md')
+    assert f'[Local]({local_pdf})' in brief
+    assert f'[Figure]({wiki}/assets/fig.png)' in brief
+
+
+def test_read_glossary_ignores_fenced_code_blocks(tmp_path):
+    glossary = tmp_path / 'glossary.md'
+    glossary.write_text(
+        '---\ntype: glossary\ntitle: Terms\ndescription: Hover definitions.\ndef-type: consolidated\n---\n\n'
+        '# Widget\n\n*gadget*\n\nA small tool.\n\n'
+        '```markdown\n# Not a term\n---\n| col |\n```\n',
+        encoding='utf-8',
+    )
+    entries, issues = podarcis.read_glossary(glossary)
+    assert issues == []
+    assert len(entries) == 1
+    assert entries[0]['term'] == 'Widget'
+    assert entries[0]['aliases'] == ['gadget']
+    assert '```markdown' in entries[0]['lines']
+    assert '# Not a term' in entries[0]['lines']
