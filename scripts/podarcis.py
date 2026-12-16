@@ -633,7 +633,7 @@ def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
             if any(re.search(rf'(?<!\w){re.escape(n)}(?:s|es)?(?!\w)', page_text, re.I) for n in names):
                 glossary_texts.append(FOOTNOTE_REF_RE.sub('', '\n'.join(entry['lines'])).strip())
 
-    instructions = (Path(__file__).resolve().parent.parent / 'references' / 'cold_read.md').read_text(encoding='utf-8')
+    instructions = (Path(__file__).resolve().parent.parent / 'prompts' / 'cold_read.md').read_text(encoding='utf-8')
     parts = [instructions.strip(), '--- LINKED PAGES ---', '\n'.join(linked_lines) or 'None.']
     if glossary_texts:
         parts += ['--- GLOSSARY ---', '\n\n'.join(glossary_texts)]
@@ -759,7 +759,7 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
 
 REVIEW_STEPS = """\
 Next:
-1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per task above, all in parallel, each given only its message, on a small, fast model if you can choose one: the page must survive a weaker reader. Never run those commands yourself, and never read references/cold_read.md or references/fact_check.md: they hold the reviewers' rubrics, which must stay out of the writer's context.
+1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per task above, all in parallel, each given only its message, on a small, fast model if you can choose one: the page must survive a weaker reader. Never run those commands yourself: their output holds the reviewers' rubrics, which must stay out of the writer's context.
 2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, and remove or re-source a `contradicted` or `not_found` one. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims for your report.
 3. Re-run `check --changed && review`. Cold-read a fixed page again only if its teach-back misstated the point or you rewrote or reordered whole paragraphs, adding `--no-factcheck` to its command unless you cited new sources; if you only fixed fact-check verdicts without needing another cold read, re-run `factcheck` directly on that page instead of skipping both; stop after two rounds of fixes.
 4. In your final report, list what the last reads still flag and any claims not fact-checked.
@@ -784,15 +784,10 @@ def review_cmd(wiki: Path, coldread_min_words: int = 40, paths: list[str] | None
             continue
         run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
         checkable = sum(any(s['key'] for s in c['sources']) for c in claims)
-        # Each newly cited source by how much of it was read, for the receipt line.
-        cited = {
-            s['key']: 'full-text' if 'full-text' in s['text'] else 'abstract-only' if 'abstract-only' in s['text'] else 'other'
-            for c in claims for s in c['sources'] if s['key']
-        }
         if words >= coldread_min_words and not change['glossary']:  # the cold-read brief hands on the fact check
-            tasks.append({'page': page, 'task': 'coldread', 'new_words': words, 'claims': checkable, 'sources': cited, 'message': run('coldread')})
+            tasks.append({'page': page, 'task': 'coldread', 'new_words': words, 'claims': checkable, 'message': run('coldread')})
         elif checkable:
-            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'sources': cited, 'message': run('factcheck')})
+            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'message': run('factcheck')})
         else:
             tasks.append({'page': page, 'task': 'skip', 'new_words': words})
         if len(claims) > checkable:
@@ -800,6 +795,34 @@ def review_cmd(wiki: Path, coldread_min_words: int = 40, paths: list[str] | None
     if paths:
         tasks = _filter_report({'errors': [], 'warnings': tasks, 'stats': {}}, wiki, paths)['warnings']
     return tasks
+
+
+def receipt_cmd(wiki: Path, name: str, pages: list[str]) -> str:
+    """Build the line that ends a report: version, wiki, the given pages and the distinct sources they cite, and git state."""
+    wiki = wiki.resolve()
+    sources = set()
+    for page in pages:
+        path = Path(page).expanduser()
+        path = (path if path.is_absolute() else wiki / path).resolve()
+        if not path.is_file() or not path.is_relative_to(wiki):
+            raise FileNotFoundError(f'Page not found in wiki: {page}.')
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if m := FOOTNOTE_DEF_RE.match(line):
+                urls = re.findall(r'\]\(([^)\s]+)\)', m.group(2)) + HTTP_URL_RE.findall(m.group(2))
+                if urls:  # a DOI and its PDF are one source
+                    sources.add(next((k for k in map(source_key, urls) if k), urls[0]))
+    out = f'> 🦎 Podarcis {VERSION} | **{name}**'
+    if pages:
+        out += f' · {len(pages)} page{"s" if len(pages) != 1 else ""}'
+        out += f', {len(sources)} source{"s" if len(sources) != 1 else ""}' if sources else ''
+    info = _git_info(wiki)
+    if info and info['has_upstream']:
+        ahead = subprocess.run(['git', '-C', str(wiki), 'rev-list', '--count', '@{u}..HEAD'],
+                               capture_output=True, text=True, check=False).stdout.strip()
+        out += f' · {ahead} commit{"s" if ahead != "1" else ""} to push' if ahead not in ('', '0') else ''
+    if info and info['dirty_count']:
+        out += f' · {info["dirty_count"]} uncommitted file{"s" if info["dirty_count"] != 1 else ""}'
+    return out
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
@@ -836,7 +859,7 @@ def factcheck_cmd(wiki: Path, page: str) -> str:
         items.append('\n'.join(lines))
 
     scripts = Path(__file__).resolve().parent
-    instructions = (scripts.parent / 'references' / 'fact_check.md').read_text(encoding='utf-8').replace('<scripts>', str(scripts))
+    instructions = (scripts.parent / 'prompts' / 'fact_check.md').read_text(encoding='utf-8').replace('<scripts>', str(scripts))
     meta = read_front_matter(path)[0] or {}
     title = str(meta.get('title') or path.stem.replace('_', ' '))
     return '\n\n'.join([instructions.strip(), f'--- CLAIMS: {title} ({rel}) ---', *items, '--- END ---']) + '\n'
@@ -1988,6 +2011,11 @@ def main() -> None:
     p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_review.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
+    p_receipt = commands.add_parser('receipt', help='Print the line that ends a report: pages used, sources they cite, git state')
+    p_receipt.add_argument('pages', nargs='*', help='The pages your answer linked, or the pages you changed')
+    p_receipt.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
+    p_receipt.add_argument('--config', type=Path, default=None, help='User config YAML path')
+
     p_fact = commands.add_parser('factcheck', help="Print a fact-checker's brief for one page (run by the checker subagent)")
     p_fact.add_argument('page', help='Wiki-relative or absolute page path')
     p_fact.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
@@ -2134,13 +2162,12 @@ def main() -> None:
                 print(REVIEW_STEPS, end='')
             else:
                 print('Nothing to review.')
-            if tasks:
-                pages = len({t['page'] for t in tasks})
-                sources = len({k for t in tasks for k in t.get('sources', {})})
-                name = next((n for n, i in load_registry(cfg_path).items()
-                             if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
-                print(f'receipt: 🦎 Podarcis {VERSION} | **{name}** · {pages} page{"s" if pages != 1 else ""}'
-                      + (f', {sources} source{"s" if sources != 1 else ""}' if sources else ''))
+        elif args.command == 'receipt':
+            cfg_path = args.config.expanduser() if args.config else default_config()
+            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            name = next((n for n, i in load_registry(cfg_path).items()
+                         if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
+            print(receipt_cmd(wiki_path, name, args.pages))
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')

@@ -179,7 +179,11 @@ def test_review_selects_pages_by_new_prose_and_claims(wiki):
     assert tasks[('topic/delta.md', 'unchecked')]['claims'] == 1 and ('topic/delta.md', 'factcheck') not in tasks
     out = run_cli('review', '-w', str(wiki)).stdout
     assert 'claims not fact-checked (footnote has no link): topic/delta.md (1)' in out and 'Next:' in out
-    assert out.endswith(f'receipt: 🦎 Podarcis {podarcis.VERSION} | **{wiki.resolve().name}** · 4 pages, 1 source\n')
+    assert 'receipt' not in out
+    receipt = f'> 🦎 Podarcis {podarcis.VERSION} | **{wiki.resolve().name}**'
+    out = run_cli('receipt', '-w', str(wiki), 'gamma.md', 'topic/delta.md').stdout  # delta's footnote has no link
+    assert out.startswith(receipt + ' · 2 pages, 1 source · ') and out.endswith(' uncommitted files\n')
+    assert podarcis.receipt_cmd(wiki, 'w', []).startswith('> 🦎 Podarcis') and ' page' not in podarcis.receipt_cmd(wiki, 'w', [])
 
     # Changing a cited number or a footnote's locator makes the claim new again, even below the cold-read threshold.
     (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')

@@ -6,7 +6,7 @@ Respect `search_mode` and `allowed_sources` (see Wikis and setup in `SKILL.md`):
 
 ## Academic papers (OpenAlex + PDF extraction)
 
-Use `openalex_cli.py` to search OpenAlex and to download papers. `download-pdf` saves each paper's PDF and its paged Markdown text (`## Page N`) in a private folder of the system temp directory, named after the paper's DOI, and reuses them on later calls, including the fact-checkers' (Workflow step 5). Put other temporary files, such as rendered pages, in a fresh directory from `mktemp -d`, and pass its path explicitly across shell calls (shell variables do not persist between tool calls):
+Use `openalex_cli.py` to search OpenAlex and to download papers. `download-pdf` saves each paper's PDF and its paged Markdown text (`## Page N`) in a private folder of the system temp directory, named after the paper's DOI, and reuses them on later calls, including the fact-checkers' (the Workflow's Verify step). Put other temporary files, such as rendered pages, in a fresh directory from `mktemp -d`, and pass its path explicitly across shell calls (shell variables do not persist between tool calls):
 
 ```bash
 uv run scripts/openalex_cli.py filter works \

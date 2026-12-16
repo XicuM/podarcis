@@ -12,52 +12,55 @@ status: active
 
 # Gene regulation
 
-**Gene regulation** is the set of mechanisms a cell uses to control when, where, and how much RNA or protein it makes.[^alberts_2022] Every cell in an organism carries the same DNA, yet muscle cells and neurons behave differently because these controls turn different genes on or off.[^alberts_2022][^ptashne_2004]
+**Gene regulation** is the set of mechanisms a cell uses to control when, where, and how much RNA or protein it makes.[^alberts_2002] Nearly every cell in an organism carries the same DNA. Muscle cells and neurons still behave differently, because these controls switch different genes on and off in each cell type.[^alberts_2002]
 
-Regulation works in stages. First, the cell controls [chromatin accessibility](./chromatin_accessibility.md) and transcription-factor binding at the DNA level, and then it shapes RNA processing, lifespan, and translation in the cytoplasm.[^alberts_2022] Modern single-cell assays measure these layers together to map regulatory circuits across development and disease.[^stuart_2019]
+Regulation acts at several stages. In the nucleus, the cell controls which genes are transcribed and how their RNA is spliced. In the cytoplasm, it controls how long each messenger RNA lasts and how often it is translated into protein.[^alberts_2002] Single-cell methods can now measure [chromatin accessibility](./chromatin_accessibility.md) and gene expression in the same cell, which helps researchers link regulatory DNA to the genes it controls.[^baysoy_2023]
 
 ## Transcriptional control
 
-To start transcription, specialized proteins called transcription factors bind short DNA switches known as promoters and enhancers.[^ptashne_2004] Enhancers can sit tens of thousands of bases away from their target gene, so the DNA loops through the Mediator protein complex to bring them into contact.[^alberts_2022][^smith_2024] Once connected, they recruit helper enzymes that loosen tightly packed chromatin and let RNA polymerase copy the gene.[^alberts_2022]
+Transcription starts when proteins called transcription factors bind short DNA sequences at two kinds of sites: promoters, where transcription begins, and enhancers, which boost it.[^alberts_2002] An enhancer can sit tens of thousands of bases away from its gene. The DNA between them loops so that the enhancer reaches the promoter, and the Mediator protein complex bridges the factors bound at the two sites.[^alberts_2002] The bound factors then recruit enzymes that loosen packed chromatin, so RNA polymerase can reach the gene and copy it.[^alberts_2002]
 
-Cells repress genes just as deliberately. Polycomb protein complexes add a chemical tag called H3K27me3 to histone proteins, which packs DNA tightly and silences genes a tissue does not need.[^alberts_2022] Smith et al. (2024) tracked single cells over time and found that promoter silencing follows [isoform switching](./isoform_switching.md) by several hours instead of triggering the change.[^smith_2024]
+Cells also silence genes on purpose. Polycomb protein complexes chemically mark histones, the proteins that DNA wraps around. The marked chromatin stays compact and keeps genes switched off in tissues that do not need them.[^alberts_2002]
 
 ```mermaid
 flowchart LR
     TF[Transcription factors] -->|bind| ENH[Enhancer]
-    ENH -->|loops via Mediator| PRO[Promoter]
-    ENH -->|recruits| COA[Coactivators]
-    COA -->|acetylate histones| OPEN[Open chromatin]
-    OPEN --> PRO
-    PRO -->|gates initiation| POL[RNA polymerase II]
-    PRC[Polycomb complexes] -->|H3K27me3| SIL[Compacted chromatin]
+    TF -->|bind| PRO[Promoter]
+    ENH -->|DNA loop, Mediator bridge| PRO
+    TF -->|recruit| ENZ[Chromatin-loosening enzymes]
+    ENZ -->|open chromatin| PRO
+    PRO --> POL[RNA polymerase copies the gene]
+    PRC[Polycomb complexes] -->|mark histones| SIL[Compact chromatin]
     SIL -.->|silences| PRO
 ```
 
-*Figure: Activating and repressive inputs converging on a promoter (original).*[^alberts_2022][^ptashne_2004]
+*Figure: Activating and repressive inputs converging on a promoter (original).*[^alberts_2002]
 
 ## Post-transcriptional control
 
-Once a cell copies a gene into precursor messenger RNA, splicing and RNA-binding proteins edit the sequence and control how long the transcript lasts.[^alberts_2022] MicroRNAs guide Argonaute proteins to matching regions near the end of an RNA molecule, either speeding up its breakdown or blocking protein synthesis.[^bartel_2018]
+A newly made RNA is first processed in the nucleus. The spliceosome cuts out introns, and alternative splicing lets one gene produce several related proteins.[^alberts_2002] Once the messenger RNA reaches the cytoplasm, microRNAs can still turn it down. Each microRNA loads into an Argonaute protein and guides it to matching sites on target messenger RNAs. The complex then shortens the RNA's tail, which leads to its breakdown, and makes its translation less efficient.[^bartel_2018]
 
-| Regulatory layer | Primary effectors | Typical timescale | Reversibility |
-| --- | --- | --- | --- |
-| Chromatin remodeling | Histone modifiers, SWI/SNF[^alberts_2022] | Minutes to hours | Reversible or heritable[^alberts_2022] |
-| Transcription factor binding | Activators, repressors, Mediator[^ptashne_2004] | Seconds to minutes | Rapidly reversible[^ptashne_2004] |
-| Post-transcriptional decay | MicroRNAs, RNA-binding proteins[^bartel_2018] | Minutes to hours | Irreversible per transcript[^bartel_2018] |
+## Regulatory layers compared
+
+The table lists each layer of control with where in the cell it acts and which molecules carry it out.
+
+| Regulatory layer | Where it acts | Main effectors |
+| --- | --- | --- |
+| Chromatin packing | Nucleus | Chromatin-loosening enzymes, Polycomb complexes[^alberts_2002] |
+| Transcription initiation | Nucleus | Transcription factors, Mediator, RNA polymerase[^alberts_2002] |
+| RNA splicing | Nucleus | Spliceosome[^alberts_2002] |
+| RNA decay and translation | Cytoplasm | MicroRNAs, Argonaute proteins[^bartel_2018] |
 
 ## Experimental profiling
 
-Bulk RNA sequencing averages signals across millions of cells, hiding brief transitional states.[^stuart_2019] Multi-omic single-cell methods pair single-cell chromatin accessibility profiling (scATAC-seq) with single-cell RNA sequencing (scRNA-seq) from the same nucleus, linking active enhancers directly to the genes they drive.[^stuart_2019][^smith_2024]
+Open chromatin marks where enhancers and transcription-factor binding sites are active, so measuring chromatin accessibility maps a cell's regulatory DNA.[^baysoy_2023] Single-cell multi-omic methods measure accessibility, using the single-cell assay for transposase-accessible chromatin (scATAC-seq), together with single-cell RNA sequencing (scRNA-seq) in the same cell.[^baysoy_2023] Computational models then use how the two measurements vary together across cells to link enhancers to the genes they regulate. The same models identify the transcription factors that drive cell-fate decisions.[^baysoy_2023]
 
 ## See also
 
 - [Epigenetic inheritance](./epigenetic_inheritance.md)
 - [Transcription factor motifs](./transcription_factor_motifs.md)
 
-[^alberts_2022]: Alberts et al. (2022), *Molecular Biology of the Cell* (7th ed.) — [Book](https://www.ncbi.nlm.nih.gov/books/NBK26872/) (Ch. 7, full-text)
-[^ptashne_2004]: Ptashne & Gann (2004) — [DOI](https://doi.org/10.1038/nrg1316) · [PDF](https://www.nature.com/articles/nrg1316.pdf) (pp. 255–261, full-text)
-[^bartel_2018]: Bartel (2018) — [DOI](https://doi.org/10.1016/j.cell.2018.03.006) · [PDF](https://pmc.ncbi.nlm.nih.gov/articles/PMC5989710/pdf/nihms954505.pdf) (Sec. 2, full-text)
-[^stuart_2019]: Stuart & Satija (2019) — [DOI](https://doi.org/10.1038/s41576-019-0093-7) · [PDF](https://www.nature.com/articles/s41576-019-0093-7.pdf) (p. 258, full-text)
-[^smith_2024]: Smith et al. (2024) — [DOI](https://doi.org/10.1234/example) · [PDF](https://arxiv.org/pdf/2401.00001.pdf) (p. 4, full-text)
+[^alberts_2002]: Alberts et al. (2002), *Molecular Biology of the Cell* (4th ed.) — [Book](https://www.ncbi.nlm.nih.gov/books/NBK26872/) (Ch. 7, full-text)
+[^bartel_2018]: Bartel (2018) — [DOI](https://doi.org/10.1016/j.cell.2018.03.006) · [PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC6091663/) (sec. "miRNA Regulatory Mechanisms", full-text)
+[^baysoy_2023]: Baysoy et al. (2023) — [DOI](https://doi.org/10.1038/s41580-023-00615-w) · [PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC10242609/) (secs. "Integrating transcriptome and epigenome" and "Computational tools used for integration of multi-omics data", full-text)
 ````

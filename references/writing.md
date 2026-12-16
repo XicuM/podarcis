@@ -25,7 +25,7 @@ stale_after: 2027-01-15      # optional YYYY-MM-DD for fast-moving internal docs
 
 # Gene regulation
 
-Gene regulation controls when, where, and how much RNA or protein a cell produces.[^smith_2024] Preliminary single-cell assays suggest isoform switching precedes promoter silencing.[^jones_2025] See [Isoform switching](./isoform_switching.md) for details.
+Gene regulation controls when, where, and how much RNA or protein a cell produces.[^smith_2024] Preliminary single-cell assays suggest that [isoform switching](./isoform_switching.md) precedes promoter silencing.[^jones_2025]
 
 [^smith_2024]: Smith et al. (2024) — [DOI](https://doi.org/10.1234/example) · [PDF](https://arxiv.org/pdf/2401.00001.pdf) (p. 4, full-text)
 [^jones_2025]: Jones & Lee (2025) — [Paper](https://doi.org/10.1234/paywalled) (abstract-only)
@@ -35,30 +35,38 @@ Gene regulation controls when, where, and how much RNA or protein a cell produce
 
 ## Footnote citations
 
-Every factual claim belongs to an inline `[^id]` footnote with a matching `[^id]:` definition (kept in 1-to-1 sync; `podarcis.py check` fails on undefined or unused footnotes). Place `[^id]` right after the specific claim or figure it supports rather than as a single catch-all at paragraph end, and synthesize ≥2 independent sources on core concept pages when available. Never cite a primary URL you did not read—when summarizing a fact already sourced elsewhere in the wiki, link to that wiki page instead.
+Every factual claim needs an inline `[^id]` footnote with a matching `[^id]:` definition; `podarcis.py check` fails on undefined or unused footnotes. Place each marker right after the claim or figure it supports, not as one catch-all at the end of the paragraph. On core concept pages, synthesize at least two independent sources when they exist. Never cite a primary URL you did not read. When you summarize a fact that another wiki page already sources, link to that page instead.
 
-- **Papers (`doi.org`, `openalex.org/W...`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):** Tag each footnote `full-text` (with a locator like `p. 4` or section name) or `abstract-only`. Never present quantitative or methodological claims from an `abstract-only` paper as verified full-text facts; when `search_mode: academic` is active, `abstract-only` citations fail validation (`abstract_only_citation`). Pair every `full-text` DOI/OpenAlex/PubMed citation with the online open-access PDF (`pdf_url` from `openalex_cli.py download-pdf`, arXiv, PMC) when one exists: `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`. For paywalled papers supplied locally by the user, run `openalex_cli.py download-pdf <DOI> --file <pdf>` so the fact-checkers find the same copy, cite the DOI with `(p. 4, full-text)`, and leave `paper_missing_pdf` noted in your report.
-- **Bibliographic metadata (`openalex.org/A...`, `I...`):** When citing OpenAlex author or institution records solely for authorship or affiliation facts, tag `(metadata-only, accessed YYYY-MM-DD)` rather than `full-text` or `abstract-only`.
-- **Internal docs and code (Google Drive, GitLab, GitHub, Confluence):** For mutable docs (Google Drive, Confluence, etc.), cite a canonical URL with `(Section, accessed YYYY-MM-DD)` (or `(accessed YYYY-MM-DD)` for whole-document citations). For repository files (GitLab/GitHub), pin the URL to a commit SHA (`check` warns `unpinned_code_url` on branch/tag refs) and include the short commit SHA in the visible footnote text without `accessed YYYY-MM-DD`, e.g. `(commit `a1b2c3d`)` or `(L10–L42, commit `a1b2c3d`)`.
+- **Papers (`doi.org`, `openalex.org/W...`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):**
+  - Tag each footnote `full-text`, with a locator such as `p. 4` or a section name, or `abstract-only`.
+  - Never present quantitative or methodological claims from an `abstract-only` paper as verified facts. Under `search_mode: academic`, `abstract-only` citations fail validation (`abstract_only_citation`).
+  - Pair every `full-text` citation of a DOI, OpenAlex, or PubMed record with an open-access copy when one exists: the `pdf_url` that `openalex_cli.py download-pdf` prints, arXiv, or PMC. Format: `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
+  - When the user supplies a paywalled paper locally, run `openalex_cli.py download-pdf <DOI> --file <pdf>` so the fact-checkers read the same copy. Cite the DOI with `(p. 4, full-text)`, leave the `paper_missing_pdf` warning, and mention it in your report.
+- **Bibliographic metadata (`openalex.org/A...`, `I...`):** When an OpenAlex author or institution record supports only an authorship or affiliation fact, tag it `(metadata-only, accessed YYYY-MM-DD)` instead of `full-text` or `abstract-only`.
+- **Internal docs (Google Drive, Confluence):** These change over time, so cite a canonical URL with `(Section, accessed YYYY-MM-DD)`, or `(accessed YYYY-MM-DD)` for a whole document.
+- **Repository files (GitLab, GitHub):** Pin the URL to a commit SHA; `check` warns `unpinned_code_url` on branch or tag URLs. Show the short SHA in the footnote text instead of an access date, as in ``(commit `a1b2c3d`)`` or ``(L10–L42, commit `a1b2c3d`)``.
 
 ## Diagrams and images
 
-Like Wikipedia (`MOS:IMAGES`), add a figure only when it gives understanding the prose cannot.
+Like Wikipedia (`MOS:IMAGES`), add a figure only when it explains something the prose cannot.
 
-- **When to add one:** A page explaining something with shape—a mechanism or pipeline of ≥3 interacting parts, a branching sequence or protocol, a state machine, a hierarchy, or a numeric trend—usually earns one figure, typically in its Mechanism / Architecture section. Skip definitional pages, `decision` pages without an architectural change, two-box diagrams, and diagrams that restate an adjacent list or table. Budget: 0–1 per page, at most one per `##` section.
-- **No original research (`WP:OI`):** Every node, edge, and label must restate a claim already cited in the page's prose; if an arrow needs a source the text lacks, cite it in the text first or drop it.
-- **Caption:** Follow every figure with an italic caption line ending in the footnote(s) its content rests on, e.g. `*Figure: Regulatory layers from DNA to protein (original).*[^alberts_2022]`. `check` warns `figure_uncited` when neither the caption nor the sentence before a figure has a `[^id]`.
-- **Diagrams (`mermaid`):** Prefer inline ` ```mermaid ` fenced blocks for nodes, edges, sequences, or states (plain text, Git-diffable, agent-editable).
-- **Tracked images (`assets/`):** Commit binary or vector figures only when Mermaid cannot carry the information (plots, waveforms, screenshots, photos). Store them in a co-located `assets/` folder (`./assets/<page>_<slug>.svg`). Redraw plots from a cited table's numbers (cite `Table N`) rather than copying the figure.
-- **Image licensing:** Every image's caption, or a footnote it cites, states its terms (`check` warns `figure_missing_license` otherwise): `original` (drawn for the wiki from cited facts, without copying a source figure's layout), `internal` (team docs or screenshots), or a reuse license—`public domain`, `CC0`, `CC BY`, or `CC BY-SA` from Wikimedia Commons or open-access papers (confirm via OpenAlex `best_oa_location.license`, never assume). Cite reused figures with their number and license: `[DOI](...) · [PDF](...) (Fig. 3, CC BY 4.0, adapted)`. Ask the user before reusing `CC BY-NC`/`CC BY-ND` figures. Never reuse figures from paywalled papers, license-less "free to read" papers, or image searches—summarize and cite the figure number instead.
+- **When to add one:** A page that explains something with a shape usually earns one figure, typically in its Mechanism or Architecture section. Shapes include a mechanism or pipeline of three or more interacting parts, a branching sequence or protocol, a state machine, a hierarchy, and a numeric trend. Skip definitional pages, `decision` pages without an architectural change, two-box diagrams, and diagrams that restate an adjacent list or table. Most pages need no figure or one; never put two in the same `##` section.
+- **No original research (`WP:OI`):** Every node, edge, and label must restate a claim already cited in the page's prose. If an arrow needs a source the text lacks, cite it in the text first or drop the arrow.
+- **Caption:** Follow every figure with an italic caption line that ends in the footnotes its content rests on, e.g. `*Figure: Regulatory layers from DNA to protein (original).*[^alberts_2002]`. `check` warns `figure_uncited` when neither the caption nor the sentence before a figure has a `[^id]`.
+- **Diagrams (`mermaid`):** Prefer inline ` ```mermaid ` blocks for nodes, edges, sequences, and states. They are plain text, so Git diffs them and agents can edit them.
+- **Tracked images (`assets/`):** Commit an image file only when Mermaid cannot carry the information, as with plots, waveforms, screenshots, and photos. Store it in an `assets/` folder next to the page (`./assets/<page>_<slug>.svg`), or in the root `assets/` when pages in several folders share it. Redraw a plot from the numbers in a cited table (cite `Table N`) instead of copying the figure.
+- **Image licensing:** Every image's caption, or a footnote it cites, states its terms; otherwise `check` warns `figure_missing_license`. The terms are one of:
+  - `original`: drawn for the wiki from cited facts, without copying a source figure's layout.
+  - `internal`: team documents or screenshots.
+  - A reuse license (`public domain`, `CC0`, `CC BY`, or `CC BY-SA`) from Wikimedia Commons or an open-access paper. Confirm it with OpenAlex `best_oa_location.license`; never assume it. Cite a reused figure with its number and license: `[DOI](...) · [PDF](...) (Fig. 3, CC BY 4.0, adapted)`.
+
+  Ask the user before reusing a `CC BY-NC` or `CC BY-ND` figure. Never reuse figures from paywalled papers, from "free to read" papers without a license, or from image searches; describe the figure in prose and cite its number instead.
 
 ## Glossary
 
 A wiki may keep a glossary: any page whose frontmatter sets `def-type: consolidated` (by convention in `definitions/`). Its body is a series of entries, each a `# Term` line, an optional `*alias, alias*` line, and the definition, separated by `---` lines. Footnote definitions go after a final `%%END%%` line. Editors that read this format show a term's definition on hover wherever the term, an alias, or a plural occurs, so never link glossary terms in prose. Define a new term in the matching glossary page instead of inline. `check` exempts glossary pages from `title_h1` and warns on `duplicate_term` and `glossary_format`.
 
 ## Wiki style (Wikipedia rules)
-
-Maintain long-term coherence and encyclopedic quality across the wiki:
 
 - **Lead as scope contract (`WP:LEAD`):** Organize by concept, never by source (no per-paper summary pages). Open with 1–2 paragraphs before the first `##` heading that define the concept, establish its scope, and summarize the major sections that follow; if new material doesn't fit that lead, it belongs on a different page.
 - **Prose for reasoning, lists for discrete items (`WP:PROSE`, `MOS:LIST`, `MOS:EMBED`):** Write explanation and argument as connected paragraphs with topic sentences and transitions, zero filler (no *"This page discusses..."* meta-commentary, no verbatim repetition of frontmatter). Use lists (or tables) for discrete, parallel items such as components, options, parameters, benchmarks, or steps, introduced by a sentence that says what they enumerate and kept to short items. Never convert a working list to prose just to clear a warning. Keep every `index.md` a crisp, grouped map with one-line descriptions.
@@ -67,12 +75,12 @@ Maintain long-term coherence and encyclopedic quality across the wiki:
 - **Inline wikilinks at first mention (`WP:BUILD`):** Link related wiki pages naturally in prose the first time they appear; keep `## See also` concise and limited to related pages not already linked in the body. Glossary terms are the exception: their hover replaces the link (see Glossary). Inline links are for wiki pages only: every external URL goes in a `[^id]:` footnote (`check` warns `inline_external_link`).
 - **Summary style (`WP:SUMMARY`):** Keep canonical detail (explanations, tables, definitions) on one page and replace repeats elsewhere with a 1-sentence link. When a section grows large enough to stand on its own, spin it out into its own page and leave a 2–3 sentence summary plus a relative link.
 - **No unflagged synthesis (`WP:SYNTH`):** Never combine claims from separate sources to imply a conclusion neither source states. If you record a hypothesis or inference, mark it explicitly as an inference, not a cited fact.
-- **Rewrite and integrate, don't append (`WP:COATRACK`, `WP:UNDUE`):** Each fact has one home. Rewrite existing prose to weave new information in cleanly—adding a dedicated section only when it genuinely improves structure—rather than tacking on paragraphs, subsections, or `## Update` logs. Delete superseded claims, merge overlapping or stub pages, flatten sparse subfolders (1–2 pages), delete obsolete pages (Git keeps history; update incoming links and `index.md`), and keep weight proportional.
+- **Rewrite and integrate, don't append (`WP:COATRACK`, `WP:UNDUE`):** Each fact has one home. Rewrite existing prose to weave new information in cleanly, adding a dedicated section only when it improves the structure, rather than tacking on paragraphs, subsections, or `## Update` logs. Delete superseded claims, merge overlapping or stub pages, flatten sparse subfolders (1–2 pages), delete obsolete pages (Git keeps history; update incoming links and `index.md`), and keep weight proportional.
 
 ## Default section outlines
 
-Use these outlines by `type`, with `##` for sections and `###` for subsections without skipping levels; omit sections that do not apply:
+Use these outlines by `type`, with `##` for sections and `###` for subsections, without skipping levels. Omit sections that do not apply, and name each section for its content: the outline gives the role, not the heading text.
 
-- **`concept`:** Lead (1–2 paragraphs) → Mechanism / Architecture → Trade-offs / Limitations → Applications / Comparisons → See also
+- **`concept`:** Lead (1–2 paragraphs) → Mechanism or architecture → Trade-offs and limitations → Applications or comparisons → See also
 - **`decision`:** Lead → Context → Chosen approach → Alternatives considered → Consequences
-- **`protocol`:** Lead → Scope / Prerequisites → Procedure → Verification / Failure modes
+- **`protocol`:** Lead → Scope and prerequisites → Procedure → Verification and failure modes

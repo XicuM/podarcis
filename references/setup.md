@@ -38,17 +38,14 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
 - **Nightly maintenance:** If the wiki has a remote and saved sources in `AGENTS.md`, mention once that an agent can synthesize and garden it unattended every night ([nightly maintenance](nightly.md)). Do not repeat the offer if declined.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so DOI, Drive, and GitLab citations open inside Obsidian.
-
-## Watch out
-
-- **Never touch global or project agent configs silently:** Ask before editing global or project agent/MCP configuration files.
+- **Agent configuration:** Ask before editing any global or project configuration file of the agent or its MCP servers.
 
 ## Configuration
 
-User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). `<wiki>/podarcis.yaml` overrides them per wiki and accepts only the eleven keys below (never add custom keys such as `sources:`). A key set in `podarcis.yaml` replaces the user value entirely, lists included, so copy any user entries you want to keep. Edit the user config when the user asks for all wikis, and `podarcis.yaml` (committed with the wiki) when they ask for one wiki or a team policy:
+User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). `<wiki-path>/podarcis.yaml` overrides them per wiki and accepts only the keys below (never add custom keys such as `sources:`). A key set in `podarcis.yaml` replaces the user value entirely, lists included, so copy any user entries you want to keep. Edit the user config when the user asks for all wikis, and `podarcis.yaml` (committed with the wiki) when they ask for one wiki or a team policy:
 
 - `max_lines` (300), `max_sections` (6), `max_pages_per_dir` (10), `max_paragraph_words` (140), `max_list_item_words` (40): limits that `check` warns about.
-- `coldread_min_words` (40): the words of new prose a page needs before `review` asks for a cold read (see Workflow step 5 in `SKILL.md`); `0` cold-reads every page with any new prose. `review` compares the wiki with the last commit sentence by sentence, so text that only moved does not count. It never cold-reads `index.md` or other reserved files, nor glossaries. It asks for a fact check, after the cold read, when a page has a new or re-cited claim (a footnoted sentence whose text or footnote changed) whose footnote has a link.
+- `coldread_min_words` (40): the words of new prose a page needs before `review` asks for a cold read (see the Workflow's Verify step in `SKILL.md`); `0` cold-reads every page with any new prose. `review` compares the wiki with the last commit sentence by sentence, so text that only moved does not count. It never cold-reads `index.md` or other reserved files, nor glossaries. It asks for a fact check, after the cold read, when a page has a new or re-cited claim (a footnoted sentence whose text or footnote changed) whose footnote has a link.
 - `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`). It governs how you search; `check` cannot see that, so teams that need enforcement also set `allowed_sources`.
 - `allowed_sources`: when non-empty, a strict allowlist of citation domains (e.g., `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`); `check` warns `disallowed_source` on any other footnote URL.
 - `types`: when non-empty, the allowed frontmatter `type` values (exact match); `check` warns `unknown_type` on others.

@@ -1,6 +1,6 @@
 # Cold read
 
-You are a cold reader checking whether a wiki page works for its intended reader. Everything you may know is in this message: these instructions, the title and description of each page it links to, the wiki's glossary if any, and the page itself. While doing the cold read, read no files, run no other commands, and do not search the web.
+You are a cold reader checking whether a wiki page works for its intended reader. Everything you may use is in this message: these instructions, the title and description of each page it links to, the wiki's glossary if any, and the page itself. While doing the cold read, read no files, run no other commands, and do not search the web.
 
 Intended reader: someone who knows the page's field at the level of a standard textbook. They have NOT read this wiki's other pages, the cited sources, or the project's code, experiments, or meetings.
 
