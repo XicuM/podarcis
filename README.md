@@ -16,18 +16,18 @@
 
 </div>
 
-Podarcis is an AI agent skill for building and maintaining **[Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)** Markdown wikis across personal and team wikis. Give your agent a paper, slide deck, or internal doc, and it reads the source once, synthesizes it into single-concept pages with honest citations, and verifies the whole wiki automatically.
+Podarcis is an AI agent skill for building and maintaining personal and team **[Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)** Markdown wikis. Give your agent a paper, slide deck, or internal doc. It reads the source once, writes it into single-concept pages with honest citations, and verifies the whole wiki.
 
 ## Why Podarcis?
 
-- **Zero repo bloat:** Papers, slide decks, and internal docs are read ephemerally and discarded after synthesis—only clean Markdown is committed to Git.
-- **Honest, verifiable citations:** Every claim links to a canonical URL or DOI footnote tagged with `(p. 4, full-text)`, `(abstract-only)`, or `(accessed YYYY-MM-DD)` so you always know what was actually read.
-- **Wikipedia-style coherence:** Single-concept pages, focused summaries, and strict separation between cited facts and inferences prevent wiki rot as your knowledge base grows.
+- **No repo bloat:** Papers, slide decks, and internal docs are read and discarded after synthesis. Only clean Markdown is committed to Git.
+- **Honest, verifiable citations:** Every claim cites a canonical URL or DOI, tagged `(p. 4, full-text)`, `(abstract-only)`, or `(accessed YYYY-MM-DD)`, so you always know what was actually read.
+- **Wikipedia-style coherence:** Single-concept pages and a clear line between cited facts and inferences keep the wiki from rotting as it grows.
 - **Plain Git + Markdown:** Works natively with Obsidian, VS Code, GitHub, and any agent that supports skills (Claude Code, Codex, OpenCode, …). Teammates just `git clone` a wiki and start contributing.
 
 ## Quick Start
 
-> **Prerequisite:** Have [uv](https://docs.astral.sh/uv/) and `git` installed on your machine—your agent runs Podarcis's helper tools automatically under the hood. uv provides Python, and the first use downloads the tools' dependencies, so the agent needs network access once (sandboxed agents such as Codex CLI may need it allowed).
+> **Prerequisite:** Install [uv](https://docs.astral.sh/uv/) and `git`. Your agent runs Podarcis's helper tools through uv, which provides Python and downloads their dependencies on first use. The agent therefore needs network access once; sandboxed agents such as Codex CLI may need it allowed.
 
 **Option A — Paste this prompt into your AI agent** (installs Podarcis globally and guides you through creating or cloning your first wiki):
 
@@ -92,12 +92,12 @@ flowchart TD
 2. **Map:** finds the pages that already cover the topic, so new knowledge extends them instead of duplicating them. A question stops here: the agent answers from the wiki and links the pages it used.
 3. **Read sources:** reads only the relevant sections and figures, from temporary copies that are never committed.
 4. **Integrate:** rewrites or creates pages, citing every claim in a footnote.
-5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then each edited page goes to a fresh subagent that has none of the writer's context. It first **cold-reads** the page, seeing only the page and the descriptions of the pages it links, and reports where a reader would get lost; limiting what the reader knows works better than telling it who to be.[^balog_2026] Only then does it **fact-check** the new citations against their sources. The agent fixes what it reports, for at most two rounds, since a third made text more readable but less relevant.[^jung_2026]
+5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then a fresh subagent, which has none of the writer's context, **cold-reads** each edited page. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost. Only then is each new citation **fact-checked** against its source. The agent fixes what the reads report, for at most two rounds.
 6. **Commit:** commits only the files it changed, then asks before pushing.
 
 ### Nightly Maintenance
 
-You can also run Podarcis unattended on a schedule to synthesize new sources, refresh stale pages, and garden the wiki—opening a merge request for human review ([guide](references/nightly.md)):
+You can also run Podarcis unattended on a schedule. It synthesizes new sources, refreshes stale pages, and gardens the wiki, then opens a merge request for review ([guide](references/nightly.md)):
 
 ```mermaid
 flowchart TD
@@ -117,7 +117,7 @@ flowchart TD
     class R sub
 ```
 
-The report lists any errors `check` still finds and what the last cold reads and fact checks still flag. `main` is protected: the agent can only push its branch, and nothing merges without the CI `check` job passing and a human.
+The report lists the errors `check` still finds and the issues the last cold reads and fact checks still flag. The agent can only push its own branch, and nothing merges without a passing CI `check` job and a human review.
 
 ## Sources
 
@@ -126,13 +126,13 @@ Podarcis reads some sources itself and uses your agent's own tools for the rest:
 | Source | How it is read | Setup |
 | --- | --- | --- |
 | Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. Optional [OpenAlex](https://openalex.org) API key: add `openalex_api_key: <key>` to `~/.config/podarcis/config.yaml`. |
-| Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures (and scanned pages) are marked and rendered to PNG on demand, so agents that read images check them visually; there is no OCR. |
+| Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures and scanned pages are rendered to PNG on demand, so agents that read images can check them visually. There is no OCR. |
 | Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
 | Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the wiki's `AGENTS.md` so teammates' agents use it too. |
 
 ## Your Wikis
 
-Wikis are plain folders on disk (registered in `~/.config/podarcis/config.yaml`) and can be opened directly in Obsidian (a wiki is a valid Obsidian vault), VS Code, or GitHub:
+A wiki is a plain folder, registered in `~/.config/podarcis/config.yaml`. Open it directly in Obsidian (every wiki is a valid vault), VS Code, or GitHub:
 
 ```text
 my-wiki/
@@ -179,6 +179,3 @@ uv run --with pytest --with pyyaml --with polite-http --with pymupdf --with pymu
 ## License
 
 Podarcis is licensed under [Apache-2.0](LICENSE); third-party notices are in [NOTICE.md](NOTICE.md).
-
-[^balog_2026]: Balog & Bakken (2026), "Act Like a 5th Grader is Not Enough" — [arXiv](https://arxiv.org/abs/2608.30033)
-[^jung_2026]: Jung et al. (2026), "No Reader Left Behind" — [arXiv](https://arxiv.org/abs/2605.28836)

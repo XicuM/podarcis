@@ -394,6 +394,15 @@ def setup_cmd(
             '# Per-wiki settings (see the Configuration section of its README).\n',
             encoding='utf-8',
         )
+        (wiki_path / 'README.md').write_text(
+            f'# {wiki_path.name}\n\n'
+            '[![Maintained with Podarcis](https://img.shields.io/badge/maintained%20with-Podarcis-34d399.svg)]'
+            '(https://github.com/XicuM/podarcis)\n\n'
+            'A Markdown knowledge base whose pages cite their sources. Start at [the index](index.md).\n\n'
+            'Your AI agent reads sources, writes pages, and checks them with '
+            '[Podarcis](https://github.com/XicuM/podarcis); install it and ask your agent about this wiki.\n',
+            encoding='utf-8',
+        )
         (wiki_path / 'AGENTS.md').write_text(
             'This is a [Podarcis](https://github.com/XicuM/podarcis) wiki. '
             'Always load and follow the `podarcis` skill before reading, editing, or checking pages.\n\n'
@@ -483,7 +492,7 @@ def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
 
 
 def read_glossary(path: Path) -> tuple[list[dict[str, object]], list[tuple[int, str]]] | None:
-    """Parse an Obsidian Note Definitions consolidated file into (entries, format issues); None if the page is not one.
+    """Parse a consolidated glossary file into (entries, format issues); None if the page is not one.
 
     Format: frontmatter with `def-type: consolidated`, then blocks of `# Term`, an optional `*alias, alias*` line,
     and the definition, separated by `---` lines; footnote definitions go after a final `%%END%%` line.
@@ -768,10 +777,15 @@ def review_cmd(wiki: Path, coldread_min_words: int = 40) -> list[dict[str, objec
             continue
         run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
         checkable = sum(any(s['key'] for s in c['sources']) for c in claims)
+        # Each newly cited source by how much of it was read, for the receipt line.
+        cited = {
+            s['key']: 'full-text' if 'full-text' in s['text'] else 'abstract-only' if 'abstract-only' in s['text'] else 'other'
+            for c in claims for s in c['sources'] if s['key']
+        }
         if words >= coldread_min_words and not change['glossary']:  # the cold-read brief hands on the fact check
-            tasks.append({'page': page, 'task': 'coldread', 'new_words': words, 'claims': checkable, 'message': run('coldread')})
+            tasks.append({'page': page, 'task': 'coldread', 'new_words': words, 'claims': checkable, 'sources': cited, 'message': run('coldread')})
         elif checkable:
-            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'message': run('factcheck')})
+            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'sources': cited, 'message': run('factcheck')})
         else:
             tasks.append({'page': page, 'task': 'skip', 'new_words': words})
         if len(claims) > checkable:
@@ -2101,6 +2115,13 @@ def main() -> None:
                 print(REVIEW_STEPS, end='')
             else:
                 print('Nothing to review.')
+            if tasks:
+                pages = len({t['page'] for t in tasks})
+                cited = {k: v for t in tasks for k, v in t.get('sources', {}).items()}
+                counts = [f'{n} {kind}' for kind in ('full-text', 'abstract-only', 'other')
+                          if (n := sum(v == kind for v in cited.values()))]
+                print(f'receipt: 🦎 Podarcis {VERSION} · {pages} page{"s" if pages != 1 else ""} changed'
+                      + (f' · sources cited: {", ".join(counts)}' if counts else ''))
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')

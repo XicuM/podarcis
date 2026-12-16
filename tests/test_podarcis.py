@@ -178,6 +178,7 @@ def test_review_selects_pages_by_new_prose_and_claims(wiki):
     assert tasks[('topic/delta.md', 'unchecked')]['claims'] == 1 and ('topic/delta.md', 'factcheck') not in tasks
     out = run_cli('review', '-w', str(wiki)).stdout
     assert 'claims not fact-checked (footnote has no link): topic/delta.md (1)' in out and 'Next:' in out
+    assert out.endswith(f'receipt: 🦎 Podarcis {podarcis.VERSION} · 4 pages changed · sources cited: 1 full-text\n')
 
     # Changing a cited number or a footnote's locator makes the claim new again, even below the cold-read threshold.
     (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')
@@ -1192,6 +1193,7 @@ def test_setup_clone_empty_remote_scaffolds_new_wiki(tmp_path):
     assert res['mode'] == 'cloned'
     assert res['git_initialized'] is False
     assert (wiki / 'index.md').is_file()
+    assert 'maintained%20with-Podarcis' in (wiki / 'README.md').read_text(encoding='utf-8')
     assert not (wiki / '.gitignore').exists()
     assert podarcis._git_info(wiki)['has_remote'] is True
     assert podarcis.check_cmd(wiki)['ok'] is True

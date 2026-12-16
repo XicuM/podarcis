@@ -54,7 +54,7 @@ Like Wikipedia (`MOS:IMAGES`), add a figure only when it gives understanding the
 
 ## Glossary
 
-A wiki may keep a glossary that Obsidian's Note Definitions plugin shows as hover popovers: any page whose frontmatter sets `def-type: consolidated` (by convention in `definitions/`). Its body is a series of entries, each a `# Term` line, an optional `*alias, alias*` line, and the definition, separated by `---` lines. Footnote definitions go after a final `%%END%%` line. Hovers appear wherever a term, alias, or plural occurs, so never link glossary terms in prose. Define a new term in the matching glossary page instead of inline. `check` exempts glossary pages from `title_h1` and warns on `duplicate_term` and `glossary_format`.
+A wiki may keep a glossary: any page whose frontmatter sets `def-type: consolidated` (by convention in `definitions/`). Its body is a series of entries, each a `# Term` line, an optional `*alias, alias*` line, and the definition, separated by `---` lines. Footnote definitions go after a final `%%END%%` line. Editors that read this format show a term's definition on hover wherever the term, an alias, or a plural occurs, so never link glossary terms in prose. Define a new term in the matching glossary page instead of inline. `check` exempts glossary pages from `title_h1` and warns on `duplicate_term` and `glossary_format`.
 
 ## Wiki style (Wikipedia rules)
 
