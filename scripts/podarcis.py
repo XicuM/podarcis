@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
@@ -224,8 +224,12 @@ def resolve_wiki(target: str | None, config_path: Path) -> Path:
         only = next(iter(entries.values()))
         return Path(only['path']).expanduser().resolve()
     if len(entries) > 1:
+        listed = ', '.join(
+            f'{name} ({entries[name]["description"]})' if entries[name]['description'] else name
+            for name in sorted(entries)
+        )
         raise ValueError(
-            f'Specify a wiki name or path (or run inside a wiki). Registered wikis: {", ".join(sorted(entries))}.'
+            f'Specify a wiki name or path (or run inside a wiki). Registered wikis: {listed}.'
         )
     raise ValueError('Specify a wiki name or path (or run inside a wiki).')
 
@@ -261,7 +265,7 @@ def iter_markdown_files(root: Path) -> list[Path]:
     files: list[Path] = []
     for path in root.rglob('*.md'):
         rel_parts = path.relative_to(root).parts
-        if any(part.startswith('.') for part in rel_parts) or rel_parts[0] == 'files':
+        if any(part.startswith('.') for part in rel_parts):
             continue
         files.append(path)
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())
@@ -385,7 +389,6 @@ def setup_cmd(
         (wiki_path / 'index.md').write_text(
             f'# {wiki_path.name}\n', encoding='utf-8'
         )
-        (wiki_path / '.gitignore').write_text('files/\n', encoding='utf-8')
         (wiki_path / 'podarcis.yaml').write_text(
             '# Podarcis wiki: https://github.com/XicuM/podarcis\n'
             '# Per-wiki settings (see the Configuration section of its README).\n',
@@ -640,7 +643,7 @@ def _sentences(text: str, page: str) -> tuple[list[dict[str, object]], dict[str,
     Paragraphs, list items, and table rows are units; frontmatter, headings, code, and glossary separators are skipped.
     Each sentence keeps its footnote ids, its text with link targets and footnote markers dropped (`text`, for
     comparison) or with markers kept (`marked`, for display), and the sentence before it (a table row gets its header
-    row). Relative links in footnote definitions become wiki-root links (`](/files/a.pdf)`, given the wiki-relative
+    row). Relative links in footnote definitions become wiki-root links (`](/assets/fig.png)`, given the wiki-relative
     `page`), so moving a page leaves its footnotes unchanged.
     """
     lines = text.splitlines()
@@ -703,7 +706,7 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
     names = [
         n for n in git('ls-tree', '-r', '-z', '--name-only', 'HEAD', text=True).stdout.split('\0')
         if n.endswith('.md') and Path(n).name not in RESERVED
-        and not any(part.startswith('.') for part in Path(n).parts) and Path(n).parts[0] != 'files'
+        and not any(part.startswith('.') for part in Path(n).parts)
     ]
     base_text: set[str] = set()
     base_claims: set[tuple[str, tuple[str, ...]]] = set()
@@ -1200,10 +1203,14 @@ def open_cmd(
             break
     config_warnings: list[dict[str, object]] = []
     cfg = load_config(config_path, wiki, warnings=config_warnings)
+    git_installed = shutil.which('git') is not None
+    git_info = _git_info(wiki)
     sync_result = (
-        _git_pull_rebase(wiki, _git_info(wiki), shutil.which('git') is not None)
+        _git_pull_rebase(wiki, git_info, git_installed)
         if sync else None
     )
+    if sync_result and sync_result['action'] == 'pulled':
+        git_info = _git_info(wiki)
     report = check_cmd(
         wiki,
         int(cfg['max_lines']),
@@ -1225,8 +1232,8 @@ def open_cmd(
         'path': str(wiki),
         'read_only': read_only,
         'agents_md': agents_path.is_file(),
-        'git_installed': shutil.which('git') is not None,
-        'git': _git_info(wiki),
+        'git_installed': git_installed,
+        'git': git_info,
         'policy': {'search_mode': cfg['search_mode'], 'allowed_sources': cfg['allowed_sources'], 'types': cfg['types']},
         'health': _summarize_report(report),
         'update': _check_for_update(config_path) if cfg['check_updates'] else None,
@@ -1451,9 +1458,9 @@ def check_cmd(
         # Parse footnotes and relative links across body lines.
         defs: dict[str, tuple[int, str]] = {}
         refs: set[str] = set()
-        in_fence = False
         para_buf: list[str] = []
         para_ln = 0
+        prev_ln = 0
         prev_para_cited = False
         list_buf: list[str] = []
         list_ln = 0
@@ -1504,6 +1511,10 @@ def check_cmd(
                 prev_para_cited = False
 
         for ln, text in body_numbered:
+            if para_buf and ln != prev_ln + 1:
+                _flush_para()
+                prev_para_cited = False
+            prev_ln = ln
             if not is_reserved:
                 s = text.strip()
                 hm = HEADING_RE.match(text)
@@ -1557,19 +1568,14 @@ def check_cmd(
                 else:
                     _flush_list()
 
-                if s.startswith('```'):
+                if not s or s.startswith(('#', '>', '|', '-', '*', '---', '!')) or re.match(r'^\d+\.\s', s) or FOOTNOTE_DEF_RE.match(text):
                     _flush_para()
-                    prev_para_cited = False
-                    in_fence = not in_fence
-                elif not in_fence:
-                    if not s or s.startswith(('#', '>', '|', '-', '*', '---', '!')) or re.match(r'^\d+\.\s', s) or FOOTNOTE_DEF_RE.match(text):
-                        _flush_para()
-                        if s and not LIST_ITEM_RE.match(text):
-                            prev_para_cited = False
-                    else:
-                        if not para_buf:
-                            para_ln = ln
-                        para_buf.append(s)
+                    if s and not LIST_ITEM_RE.match(text):
+                        prev_para_cited = False
+                else:
+                    if not para_buf:
+                        para_ln = ln
+                    para_buf.append(s)
 
             plain = re.sub(r'`[^`]+`', '', text)
             fdef = FOOTNOTE_DEF_RE.match(text)
@@ -1590,7 +1596,7 @@ def check_cmd(
                             'code': 'paper_missing_pdf',
                             'page': rel,
                             'line': ln,
-                            'message': f'Full-text paper footnote [^{fid}] lacks a [PDF](...) link (online open-access PDF, or ./files/ if paywalled).',
+                            'message': f'Full-text paper footnote [^{fid}] lacks an open-access [PDF](...) link (leave as-is if paywalled and read locally).',
                         })
                     if re.search(r'\babstract-only\b', fbody, re.I):
                         abstract_only.append({'page': rel, 'id': fid})
@@ -1672,10 +1678,7 @@ def check_cmd(
                 file_part, _, frag = target.partition('#')
                 resolved = (path.parent / file_part).resolve()
                 if not resolved.exists():
-                    if resolved.is_relative_to((wiki / 'files').resolve()):
-                        warnings.append({'code': 'local_file_missing', 'page': rel, 'line': ln, 'message': f'Local file {raw_target} is not present (files/ is untracked).'})
-                    else:
-                        errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
+                    errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
                     continue
                 if resolved.is_file():
                     referenced_assets.add(resolved)
@@ -1774,7 +1777,7 @@ def check_cmd(
         if not asset_dir.is_dir():
             continue
         rel_parts = asset_dir.relative_to(wiki).parts
-        if any(part.startswith('.') for part in rel_parts) or rel_parts[0] == 'files':
+        if any(part.startswith('.') for part in rel_parts):
             continue
         for asset in sorted(asset_dir.rglob('*')):
             if not asset.is_file() or any(part.startswith('.') for part in asset.relative_to(asset_dir).parts):
@@ -2023,7 +2026,8 @@ def main() -> None:
                 if st['agents_md']:
                     if 'agents_md_content' in st:
                         print(f'agents_md: {st["path"]}/AGENTS.md')
-                        print('--- AGENTS.md (overrides this skill\'s defaults) ---')
+                        banner = '--- AGENTS.md (wiki notes; read-only still applies) ---' if st['read_only'] else '--- AGENTS.md (overrides this skill\'s defaults) ---'
+                        print(banner)
                         print(st['agents_md_content'].rstrip())
                         print('--- end AGENTS.md ---')
                     else:

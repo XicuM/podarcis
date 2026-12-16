@@ -99,7 +99,7 @@ jobs:
       - run: test -n "$(git ls-remote --heads origin 'nightly/*')" || $AGENT "Run the Nightly maintenance section of AGENTS.md" > trace.jsonl
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: trace, path: trace.jsonl, retention-days: 30 }
+        with: { name: trace, path: trace.jsonl, retention-days: 30, if-no-files-found: ignore }
 ```
 
 ## Setup protocol

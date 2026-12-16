@@ -438,8 +438,8 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
   fact-checker reviewing the citation, reuses them instead of downloading again. Tries the OpenAlex content
   server first (requires an API key), then the PDF URLs listed in the work's metadata. Prints the work's id,
   doi, title, the public `pdf_url` to cite next to the DOI (the location that served the PDF, or
-  `best_oa_location.pdf_url` when the content server did; null means no public PDF exists, so keep the file
-  under `files/`), the `pdf` and `text` paths, and an outline of the text.
+  `best_oa_location.pdf_url` when the content server did; null means no public PDF exists), the `pdf` and
+  `text` paths, and an outline of the text.
 
   Args:
       args: Parsed command-line arguments containing `id` (OpenAlex W-number,
@@ -470,7 +470,7 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
       locations = [
           work.get("best_oa_location"),
           work.get("primary_location"),
-          *work.get("locations", []),
+          *(work.get("locations") or []),
       ]
       best_pdf = (work.get("best_oa_location") or {}).get("pdf_url")
       # Build the authenticated URL in a separate variable so the API key
@@ -481,17 +481,24 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
           else None
       )
       logging.info("Downloading PDF for %s to %s", args.id, pdf_path)
+      downloaded = False
       pdf_url = None
-      if fetch_url and _try_download_url(fetch_url, str(pdf_path)):
-        downloaded = True
-        pdf_url = best_pdf
-      else:
-        downloaded = False
+      if fetch_url:
+        try:
+          if _try_download_url(fetch_url, str(pdf_path)):
+            downloaded, pdf_url = True, best_pdf
+        except FileExistsError:
+          downloaded, pdf_url = True, best_pdf
+      if not downloaded:
         for url in dict.fromkeys(l.get("pdf_url") for l in locations if l):
           if not url:
             continue
           logging.info("Attempting download from: %s", url)
-          if _try_download_url(url, str(pdf_path)):
+          try:
+            if _try_download_url(url, str(pdf_path)):
+              downloaded, pdf_url = True, url
+              break
+          except FileExistsError:
             downloaded, pdf_url = True, url
             break
 
@@ -538,7 +545,10 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
   for alias in {podarcis.source_key(work_ref), podarcis.source_key(meta.get("pdf_url") or "")} - {None, key}:
     for ext in ("pdf", "md", "json"):
       if (folder / f"{key}.{ext}").is_file() and not (folder / f"{alias}.{ext}").exists():
-        os.link(folder / f"{key}.{ext}", folder / f"{alias}.{ext}")
+        try:
+          os.link(folder / f"{key}.{ext}", folder / f"{alias}.{ext}")
+        except FileExistsError:
+          pass
   print_json({**meta, "pdf": str(pdf_path), "text": str(text_path) if text_path.is_file() else None})
   if text_path.is_file():
     print()

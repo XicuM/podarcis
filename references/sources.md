@@ -2,7 +2,7 @@
 
 Podarcis treats sources as **ephemeral validation inputs**, not permanent copies in Git. Read via MCP or extract into a temporary directory, synthesize into the wiki, and cite canonical URLs.
 
-Respect `search_mode` and `allowed_sources` (see Wikis and setup in `SKILL.md`): under `none`, use only local files (`extract.py`, `files/`) and internal sources.
+Respect `search_mode` and `allowed_sources` (see Wikis and setup in `SKILL.md`): under `none`, use only local files (`extract.py`) and internal sources.
 
 ## Academic papers (OpenAlex + PDF extraction)
 

@@ -2,6 +2,8 @@
 
 Install Podarcis globally (if needed) and create, clone, or register a wiki in one command.
 
+**Prerequisites:** Requires `uv` ([install](https://docs.astral.sh/uv/getting-started/installation/)) and `git` ([install](https://git-scm.com/downloads)) (`uv` provides Python 3.11+). If either is missing, stop and ask the user to install it; never `pip install` dependencies or run scripts without `uv`. The first `uv run` of a script downloads and caches its dependencies (subsequent runs reuse the cache offline); if the first run fails due to network or sandbox restrictions, ask the user for network access instead of retrying.
+
 ## Protocol
 
 0. **Install the skill globally (skip if already installed):**
@@ -25,10 +27,10 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
    | `<path>` | Without `--remote` | With `--remote <url>` |
    |---|---|---|
-   | New or empty | Creates `index.md`, `AGENTS.md`, `.gitignore` (`files/`), and a `podarcis.yaml` marker | Clones `<url>`; an empty remote gets the same scaffold |
+   | New or empty | Creates `index.md`, `AGENTS.md`, and a `podarcis.yaml` marker | Clones `<url>`; an empty remote gets the same scaffold |
    | Existing | Leaves its files as they are | Same, and adds `<url>` as `origin` |
 
-   - **Git:** Every writable wiki is versioned, so `setup` runs `git init` unless `<path>` is already inside a Git work tree. A wiki nested in a larger repo uses that repo, and `--remote` refuses it rather than change that repo's remote. When `setup` scaffolds a new wiki (or an empty remote), commit the initial scaffold files (`index.md`, `AGENTS.md`, `.gitignore`, `podarcis.yaml`) so the working tree starts clean; never push automatically (ask if a remote was connected).
+   - **Git:** Every writable wiki is versioned, so `setup` runs `git init` unless `<path>` is already inside a Git work tree. A wiki nested in a larger repo uses that repo, and `--remote` refuses it rather than change that repo's remote. When `setup` scaffolds a new wiki (or an empty remote), commit the initial scaffold files (`index.md`, `AGENTS.md`, `podarcis.yaml`) so the working tree starts clean; never push automatically (ask if a remote was connected).
    - **`--remote`** never pushes. It is a no-op when `origin` already has that URL and refuses a different one. Re-run `setup <path> --remote <url>` to connect an already registered wiki later.
    - **`--read-only`:** The agent only pulls and reads the wiki. A new read-only wiki needs `--remote`, since it could never get content otherwise.
 

@@ -10,11 +10,12 @@
 import argparse
 import contextlib
 import csv
+import itertools
 import re
 import sys
 from pathlib import Path
 
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 TABLE_ROWS = 200
 
 
@@ -146,8 +147,10 @@ def extract_xlsx(path: Path) -> str:
     book = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
     sheets = []
     for sheet in book.worksheets:
-        rows = [list(r) for r in sheet.iter_rows(values_only=True)]
-        sheets.append(f'## Sheet {sheet.title}\n\n' + rows_section(rows, len(rows)))
+        it = (list(r) for r in sheet.iter_rows(values_only=True))
+        rows = list(itertools.islice(it, TABLE_ROWS + 1))
+        total = len(rows) + sum(1 for _ in it)
+        sheets.append(f'## Sheet {sheet.title}\n\n' + rows_section(rows, total))
     book.close()
     return '\n\n'.join(sheets)
 
@@ -156,8 +159,10 @@ def extract_csv(path: Path) -> str:
     """Extract a CSV or TSV file as a Markdown table."""
     with path.open(encoding='utf-8', errors='replace', newline='') as stream:
         delimiter = '\t' if path.suffix.lower() == '.tsv' else ','
-        rows = list(csv.reader(stream, delimiter=delimiter))
-    return rows_section(rows, len(rows))
+        it = csv.reader(stream, delimiter=delimiter)
+        rows = list(itertools.islice(it, TABLE_ROWS + 1))
+        total = len(rows) + sum(1 for _ in it)
+    return rows_section(rows, total)
 
 
 def extract_text(path: Path) -> str:

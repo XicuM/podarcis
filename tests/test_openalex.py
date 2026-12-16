@@ -446,3 +446,34 @@ def test_download_pdf_accepts_doi_and_openalex_url(monkeypatch, tmp_path, pdf, c
     assert printed['publication_year'] == 2024
     assert printed['authors'] == ['Ada Lovelace', 'Alan Turing']
     assert printed['pdf_url'] == 'https://arxiv.org/pdf/2401.00001.pdf'
+
+
+def test_download_pdf_handles_null_locations_and_concurrent_file_exists(monkeypatch, pdf, capsys):
+    work = {
+        'id': 'https://openalex.org/W456',
+        'doi': 'https://doi.org/10.1234/null-loc',
+        'display_name': 'Concurrent Paper',
+        'publication_year': 2025,
+        'authorships': [],
+        'best_oa_location': {'pdf_url': 'https://arxiv.org/pdf/2501.00001.pdf'},
+        'primary_location': None,
+        'locations': None,
+    }
+    monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: work)
+
+    def race_download(url, output_path):
+        Path(output_path).write_bytes(pdf.read_bytes())
+        raise FileExistsError(f'Destination already exists: {output_path}.')
+
+    monkeypatch.setattr(openalex, '_try_download_url', race_download)
+    real_link = openalex.os.link
+
+    def race_link(src, dst):
+        real_link(src, dst)
+        raise FileExistsError(f'Alias already exists: {dst}')
+
+    monkeypatch.setattr(openalex.os, 'link', race_link)
+    openalex.handle_download_pdf(argparse.Namespace(id='W456', api_key=None))
+    printed = _printed(capsys.readouterr().out)
+    assert printed['doi'] == 'https://doi.org/10.1234/null-loc'
+    assert printed['pdf_url'] == 'https://arxiv.org/pdf/2501.00001.pdf'

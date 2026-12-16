@@ -6,7 +6,7 @@ Open only the sources listed, at the locator each footnote gives (page, section,
 
 A footnote tagged `abstract-only` must be supported by the abstract alone; one tagged `full-text` must be supported at its locator. A local path is a file on this machine. When a sentence cites several footnotes, each must support the part of the sentence its marker follows.
 
-Zero problems is a normal result; do not search for problems to fill a list. Reply with only this section, as plain Markdown, with no text before or after it:
+Zero problems is a normal result; do not search for problems to fill a list. Write this section as plain Markdown with no code fence around it (keep any cold-read sections you were asked to precede it with, and add no other text):
 
 ```text
 ## Verdicts

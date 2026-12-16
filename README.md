@@ -43,7 +43,7 @@ Once installed, just talk to your agent in plain English:
 
 | Task | Example prompt | What your agent does |
 | --- | --- | --- |
-| **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml"* | Creates and registers the folder with `index.md`, `.gitignore`, and Git. |
+| **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml"* | Creates and registers the folder with `index.md`, `AGENTS.md`, `podarcis.yaml`, and Git. |
 | **Join a team wiki** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the wiki's health. |
 | **Follow a wiki read-only** | *"Add ~/wikis/lab as a read-only wiki"* | Only pulls and reads it; never edits, commits, or pushes. |
 | **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks and reviews the result, and commits locally. |
@@ -138,7 +138,6 @@ Wikis are plain folders on disk (registered in `~/.config/podarcis/config.yaml`)
 my-wiki/
 ├── podarcis.yaml            # Marks a Podarcis wiki; optional per-wiki rules (page size limits, search policy)
 ├── AGENTS.md                # Tells agents to load the podarcis skill; holds saved sources & wiki-specific rules
-├── .gitignore               # Keeps untracked local paywalled PDFs out of Git
 ├── index.md                 # Entry map linking top-level concepts and topic folders
 ├── <concept>.md             # Clean snake_case concept pages with footnote citations
 └── <topic>/index.md         # Recursive subfolder maps for nested concept pages

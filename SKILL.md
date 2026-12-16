@@ -4,7 +4,7 @@ description: Build, query, and maintain personal or team Markdown wikis and know
 license: Apache-2.0
 compatibility: Requires uv and git (uv provides Python 3.11+).
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Podarcis
@@ -27,7 +27,7 @@ uv run scripts/podarcis.py setup <path> [--remote <url>] [--read-only]
 **Configuration.** The user config holds defaults for all wikis, and `<wiki>/podarcis.yaml` overrides them per wiki. Read [Configuration](references/setup.md#configuration) before changing either. Two keys govern how you search on every task:
 
 - `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`).
-- `allowed_sources`: when non-empty, a strict allowlist of citation domains, URL prefixes, or regexes; cite only matching URLs or relative `./files/` links.
+- `allowed_sources`: when non-empty, a strict allowlist of citation domains, URL prefixes, or regexes; cite only matching URLs.
 
 Never write `wikis`, `openalex_api_key` or `check_updates` to `podarcis.yaml` (it is committed; `check` refuses them), and never print or repeat `openalex_api_key`.
 

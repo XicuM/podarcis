@@ -137,7 +137,7 @@ NEW_PROSE = (
     'Gamma adds a second stage that filters noisy inputs before they reach the model. '
     'Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce. '
     'The filter removes about a third of the inputs in typical runs.[^g]\n\n'
-    '[^g]: Lee (2025) — [Report](./files/lee.pdf) (Section 3, full-text)\n'
+    '[^g]: Lee (2025) — [Report](./assets/lee.pdf) (Section 3, full-text)\n'
 )
 
 
@@ -190,7 +190,7 @@ def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
     (wiki / 'topic').mkdir()
     (wiki / 'topic' / 'gamma.md').write_text(
         '---\ntype: concept\ntitle: Gamma\ndescription: Third.\n---\n\n# Gamma\n\n'
-        + NEW_PROSE.replace('./files', '../files').replace('\n\n[^g]', '\n\n| Model | Score |\n|---|---|\n| A | 0.9[^g] |\n\nGamma runs nightly.[^n]\n\n[^n]: Team notes (2026)\n[^g]'),
+        + NEW_PROSE.replace('./assets', '../assets').replace('\n\n[^g]', '\n\n| Model | Score |\n|---|---|\n| A | 0.9[^g] |\n\nGamma runs nightly.[^n]\n\n[^n]: Team notes (2026)\n[^g]'),
         encoding='utf-8')
     brief = podarcis.factcheck_cmd(wiki, 'topic/gamma.md')
     assert brief.startswith('# Fact check') and '<scripts>' not in brief
@@ -198,10 +198,10 @@ def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
     assert claims == (
         '\n\n1. "The filter removes about a third of the inputs in typical runs.[^g]"\n'
         '   Preceded by: "Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce."\n'
-        f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/files/lee.pdf) (Section 3, full-text)\n\n'
+        f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/assets/lee.pdf) (Section 3, full-text)\n\n'
         '2. "| A | 0.9[^g] |"\n'
         '   Preceded by: "| Model | Score |"\n'
-        f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/files/lee.pdf) (Section 3, full-text)\n\n'
+        f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/assets/lee.pdf) (Section 3, full-text)\n\n'
         '--- END ---\n'
     )
     with pytest.raises(ValueError, match='alpha.md has no new or re-cited claims'):
@@ -438,7 +438,7 @@ def test_setup_create_register_and_clone(tmp_path):
     assert (new_v / 'index.md').is_file()
     assert not (new_v / 'wiki').exists()
     assert 'podarcis' in (new_v / 'AGENTS.md').read_text(encoding='utf-8').lower()
-    assert (new_v / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
+    assert not (new_v / '.gitignore').exists()
     assert (new_v / 'podarcis.yaml').read_text(encoding='utf-8').startswith('# Podarcis wiki')
     assert (new_v / '.git').is_dir()
     assert podarcis.check_cmd(new_v)['ok'] is True
@@ -583,18 +583,15 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'check_updates': True,
     }
 
-    (wiki / 'files').mkdir(exist_ok=True)
-    (wiki / 'files' / 'local.pdf').write_text('pdf', encoding='utf-8')
     (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
         '---\n\n# Alpha\n\n'
-        'Claim A[^a], B[^b], C[^c], D[^d].\n\n'
-        '[^a]: [DOI](https://doi.org/10.1234/example) · [PDF](./files/local.pdf) (p. 1, full-text)\n'
+        'Claim A[^a], B[^b], D[^d].\n\n'
+        '[^a]: [DOI](https://doi.org/10.1234/example) · [PDF](https://company.com/papers/example.pdf) (p. 1, full-text)\n'
         '[^b]: [Internal](https://gitlab.company.com/org/repo) (accessed 2026-12-07)\n'
-        '[^c]: [Local](./files/local.pdf) (p. 2, full-text)\n'
         '[^d]: [Web](https://example.org/post) (accessed 2026-12-07)\n',
         encoding='utf-8',
     )
@@ -753,8 +750,6 @@ def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, wiki):
 
 
 def test_check_recursive_subfolder_index(wiki):
-    (wiki / 'files').mkdir()
-    (wiki / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
     (wiki / 'topic' / 'sub').mkdir(parents=True)
     (wiki / 'topic' / 'gamma.md').write_text(
         '---\ntype: concept\ntitle: Gamma\ndescription: Third concept.\n---\n\n# Gamma\n\n'
@@ -767,7 +762,7 @@ def test_check_recursive_subfolder_index(wiki):
         encoding='utf-8',
     )
 
-    # Missing index.md in topic/ and topic/sub/, but NOT in files/.
+    # Missing index.md in topic/ and topic/sub/.
     r1 = podarcis.check_cmd(wiki)
     missing = {w['page'] for w in r1['warnings'] if w['code'] == 'missing_index'}
     assert missing == {'topic/index.md', 'topic/sub/index.md'}
@@ -828,9 +823,9 @@ def test_check_folder_too_crowded(wiki):
     assert json.loads(proc_1.stdout)['warning_codes']['folder_too_crowded'] == 2
 
 
-def test_check_stale_after_datetime_and_ignores_files_dir(wiki):
-    (wiki / 'files').mkdir()
-    (wiki / 'files' / 'notes.md').write_text('# Untracked raw notes\n', encoding='utf-8')
+def test_check_stale_after_datetime_and_ignores_hidden_dir(wiki):
+    (wiki / '.hidden').mkdir()
+    (wiki / '.hidden' / 'notes.md').write_text('# Untracked raw notes\n', encoding='utf-8')
     (wiki / 'alpha.md').write_text(
         '---\n'
         'type: concept\n'
@@ -1197,7 +1192,7 @@ def test_setup_clone_empty_remote_scaffolds_new_wiki(tmp_path):
     assert res['mode'] == 'cloned'
     assert res['git_initialized'] is False
     assert (wiki / 'index.md').is_file()
-    assert (wiki / '.gitignore').read_text(encoding='utf-8') == 'files/\n'
+    assert not (wiki / '.gitignore').exists()
     assert podarcis._git_info(wiki)['has_remote'] is True
     assert podarcis.check_cmd(wiki)['ok'] is True
 
@@ -1353,8 +1348,6 @@ def test_check_images_and_assets(wiki):
     (wiki / 'assets' / 'plot.svg').write_text('<svg/>', encoding='utf-8')
     (wiki / 'assets' / 'linked.png').write_bytes(b'png')
     (wiki / 'assets' / 'unused_root.png').write_bytes(b'png')
-    (wiki / 'files').mkdir()
-    (wiki / 'files' / 'paper.pdf').write_bytes(b'%PDF-1.4\n')
     (wiki / 'topic' / 'assets').mkdir(parents=True)
     (wiki / 'topic' / 'assets' / 'diagram.svg').write_text('<svg/>', encoding='utf-8')
     (wiki / 'topic' / 'assets' / 'unused_topic.png').write_bytes(b'png')
@@ -1411,7 +1404,6 @@ def test_check_images_and_assets(wiki):
     assert ('orphan_asset', 'assets/plot.svg') not in warn_codes
     assert ('orphan_asset', 'assets/linked.png') not in warn_codes
     assert ('orphan_asset', 'topic/assets/diagram.svg') not in warn_codes
-    assert ('orphan_asset', 'files/paper.pdf') not in warn_codes
 
     # Fix missing image and alt text -> ok is True, only the two orphan_asset warnings remain.
     (wiki / 'topic' / 'gamma.md').write_text(
@@ -1587,7 +1579,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
     assert by_page.get('eta.md', []) == []
 
 
-def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(wiki):
+def test_full_text_papers_need_pdf_link_and_missing_links_error(wiki):
     (wiki / 'sub').mkdir()
     (wiki / 'alpha.md').write_text(
         '---\n'
@@ -1595,10 +1587,9 @@ def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(wiki):
         'title: Alpha\n'
         'description: First concept.\n'
         '---\n\n# Alpha\n\n'
-        'Claims[^doi] [^oa] [^local] [^arxiv] [^abs] [^gone].\n\n'
+        'Claims[^doi] [^oa] [^arxiv] [^abs] [^gone].\n\n'
         '[^doi]: [DOI](https://doi.org/10.1/a) (p. 1, full-text)\n'
         '[^oa]: [DOI](https://doi.org/10.1/b) · [PDF](https://example.org/b.pdf) (p. 1, full-text)\n'
-        '[^local]: [DOI](https://doi.org/10.1/c) · [PDF](./files/c.pdf) (p. 1, full-text)\n'
         '[^arxiv]: [arXiv](https://arxiv.org/abs/2501.1) (p. 1, full-text)\n'
         '[^abs]: [DOI](https://doi.org/10.1/d) (abstract-only)\n'
         '[^gone]: See [Gone](./sub/gone.md).\n',
@@ -1606,8 +1597,8 @@ def test_full_text_papers_need_pdf_link_and_missing_local_files_warn(wiki):
     )
     report = podarcis.check_cmd(wiki)
     codes = sorted((w['code'], w['message']) for w in report['warnings'] if w['page'] == 'alpha.md')
-    assert [c for c, _ in codes] == ['local_file_missing', 'paper_missing_pdf']
-    assert '[^doi]' in codes[1][1]
+    assert [c for c, _ in codes] == ['paper_missing_pdf']
+    assert '[^doi]' in codes[0][1]
     assert [e['code'] for e in report['errors']] == ['broken_link']
 
 
@@ -2023,7 +2014,7 @@ def test_skill_and_cli_version_match():
     parts = skill_md.split('---', 2)
     assert len(parts) >= 3
     meta = yaml.safe_load(parts[1])
-    assert meta['metadata']['version'] == podarcis.VERSION
+    assert meta['metadata']['version'] == podarcis.VERSION == extract.VERSION
 
 
 def test_update_check_detects_newer_release_and_caches(tmp_path, wiki, monkeypatch, capsys):
@@ -2320,3 +2311,57 @@ def test_open_next_offers_remote_only_when_missing(tmp_path, wiki):
 
     cfg, seed, clone = _wiki_with_upstream(tmp_path / 'up')
     assert podarcis.open_cmd(clone, cfg)['next'] == [WRITING_NEXT]
+
+
+def test_resolve_wiki_multi_wiki_error_includes_descriptions(tmp_path, monkeypatch):
+    cfg = tmp_path / 'config.yaml'
+    first = tmp_path / 'first'
+    second = tmp_path / 'second'
+    for p in (first, second):
+        p.mkdir()
+        (p / 'index.md').write_text(f'# {p.name}\n', encoding='utf-8')
+    cfg.write_text(
+        f'wikis:\n'
+        f'  bio:\n    path: {first}\n    description: Biology notes\n'
+        f'  ml:\n    path: {second}\n    description: Machine learning\n',
+        encoding='utf-8',
+    )
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    with pytest.raises(ValueError, match=r'Registered wikis: bio \(Biology notes\), ml \(Machine learning\)\.'):
+        podarcis.resolve_wiki(None, cfg)
+
+
+def test_check_does_not_merge_paragraphs_across_fenced_code_block(tmp_path):
+    v = tmp_path / 'wiki'
+    v.mkdir()
+    (v / 'index.md').write_text('# Wiki\n\n- [Alpha](./alpha.md)\n', encoding='utf-8')
+    p1 = ' '.join(['alpha'] * 80)
+    p2 = ' '.join(['beta'] * 80)
+    (v / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Fenced code block separates paragraphs.\n'
+        '---\n\n'
+        '# Alpha\n\n'
+        f'{p1}[^s1]\n'
+        '```python\n'
+        'x = 1\n'
+        '```\n'
+        f'{p2}[^s1]\n\n'
+        '[^s1]: [Doc](https://example.org/doc) (accessed 2026-12-09)\n',
+        encoding='utf-8',
+    )
+    rep = podarcis.check_cmd(v)
+    assert [w for w in rep['warnings'] if w['code'] == 'long_paragraph'] == []
+
+
+def test_open_read_only_agents_md_banner(tmp_path, wiki):
+    cfg = tmp_path / 'config.yaml'
+    (wiki / 'AGENTS.md').write_text('# Rules\nUse footnotes.\n', encoding='utf-8')
+    cfg.write_text(f'wikis:\n  ro:\n    path: {wiki}\n    read_only: true\n', encoding='utf-8')
+    out = run_cli('open', '-w', 'ro', '--config', str(cfg)).stdout
+    assert '--- AGENTS.md (wiki notes; read-only still applies) ---' in out
+    assert '--- AGENTS.md (overrides this skill\'s defaults) ---' not in out
