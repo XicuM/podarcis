@@ -208,6 +208,10 @@ def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
         '2. "| A | 0.9[^g] |"\n'
         '   Preceded by: "| Model | Score |"\n'
         f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/assets/lee.pdf) (Section 3, full-text)\n\n'
+        '--- UNCITED NEW SENTENCES ---\n\n'
+        'U1. "Gamma adds a second stage that filters noisy inputs before they reach the model."\n\n'
+        'U2. "Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce."\n'
+        '   Preceded by: "Gamma adds a second stage that filters noisy inputs before they reach the model."\n\n'
         '--- END ---\n'
     )
     with pytest.raises(ValueError, match='alpha.md has no new or re-cited claims'):

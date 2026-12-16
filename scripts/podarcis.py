@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.5.0'
+VERSION = '0.5.1'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
@@ -647,7 +647,7 @@ def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
             'Next: this page also has claims to fact-check. Write your two sections first. Only after that, run '
             f'`uv run "{Path(__file__).resolve()}" factcheck -w "{wiki}" "{rel}"` and follow its output. '
             'Your final message is your two sections exactly as you first wrote them, then the fact check\'s '
-            'Verdicts section.'
+            'Verdicts and Uncited sections.'
         )
     return '\n\n'.join(parts) + '\n'
 
@@ -710,8 +710,8 @@ def _sentences(text: str, page: str) -> tuple[list[dict[str, object]], dict[str,
 def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
     """Compare every non-reserved page with the last commit, sentence by sentence and wiki-wide, so moved text is not new.
 
-    Returns per page the words in sentences absent from the last commit, and the cited sentences (claims) whose text
-    or footnote definitions are new. Each claim source carries its key: the footnote's first link target or bare URL,
+    Returns per page the words in sentences absent from the last commit, the cited sentences (claims) whose text
+    or footnote definitions are new, and the new sentences that cite nothing (uncited). Each claim source carries its key: the footnote's first link target or bare URL,
     or None when it has neither (a fact-checker could not open it).
     """
     git = lambda *a, **kw: subprocess.run(['git', '-C', str(wiki), *a], capture_output=True, check=False, **kw)
@@ -752,6 +752,7 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
         changes[path.relative_to(wiki).as_posix()] = {
             'new_words': sum(len(t.split()) for t in {s['text'] for s in sentences} - base_text),
             'claims': claims,
+            'uncited': [s for s in sentences if not s['refs'] and s['text'] not in base_text],
             'glossary': read_glossary(path) is not None,
         }
     return changes
@@ -760,7 +761,7 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
 REVIEW_STEPS = """\
 Next:
 1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per task above, all in parallel, each given only its message, on a small, fast model if you can choose one: the page must survive a weaker reader. Never run those commands yourself: their output holds the reviewers' rubrics, which must stay out of the writer's context.
-2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, and remove or re-source a `contradicted` or `not_found` one. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims for your report.
+2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, remove or re-source a `contradicted` or `not_found` one, cite or remove a `needs_source` sentence, and narrow an `overreach` one to what the evidence supports, marked as an inference, or remove it. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims for your report.
 3. Re-run `check --changed && review`. Cold-read a fixed page again only if its teach-back misstated the point or you rewrote or reordered whole paragraphs, adding `--no-factcheck` to its command unless you cited new sources; if you only fixed fact-check verdicts without needing another cold read, re-run `factcheck` directly on that page instead of skipping both; stop after two rounds of fixes.
 4. In your final report, list what the last reads still flag and any claims not fact-checked.
 """
@@ -827,14 +828,16 @@ def receipt_cmd(wiki: Path, name: str, pages: list[str]) -> str:
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
-    """Build a fact-checker's brief: its instructions and the page's new or re-cited claims that cite a linked source."""
+    """Build a fact-checker's brief: its instructions, the page's new or re-cited claims that cite a linked source, and its
+    new uncited sentences, so an inference that outruns the cited evidence cannot pass by carrying no footnote."""
     wiki = wiki.resolve()
     path = Path(page).expanduser()
     path = (path if path.is_absolute() else wiki / path).resolve()
     if not path.is_file() or not path.is_relative_to(wiki):
         raise FileNotFoundError(f'Page not found in wiki: {page}.')
     rel = path.relative_to(wiki).as_posix()
-    claims = [c for c in _review_changes(wiki).get(rel, {}).get('claims', []) if any(s['key'] for s in c['sources'])]
+    change = _review_changes(wiki).get(rel, {})
+    claims = [c for c in change.get('claims', []) if any(s['key'] for s in c['sources'])]
     if not claims:
         raise ValueError(f'{rel} has no new or re-cited claims with a linked source since the last commit.')
 
@@ -863,6 +866,12 @@ def factcheck_cmd(wiki: Path, page: str) -> str:
     instructions = (scripts.parent / 'prompts' / 'fact_check.md').read_text(encoding='utf-8').replace('<scripts>', str(scripts))
     meta = read_front_matter(path)[0] or {}
     title = str(meta.get('title') or path.stem.replace('_', ' '))
+    uncited = [
+        f'U{n}. "{s["marked"]}"' + (f'\n   Preceded by: "{s["before"]}"' if s['before'] else '')
+        for n, s in enumerate(change.get('uncited', []), 1)
+    ]
+    if uncited:
+        items += ['--- UNCITED NEW SENTENCES ---', *uncited]
     return '\n\n'.join([instructions.strip(), f'--- CLAIMS: {title} ({rel}) ---', *items, '--- END ---']) + '\n'
 
 
