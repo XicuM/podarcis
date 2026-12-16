@@ -15,7 +15,6 @@ import re
 import sys
 from pathlib import Path
 
-VERSION = '0.5.0'
 TABLE_ROWS = 200
 
 
@@ -244,7 +243,6 @@ def build_outline(text: str, preview_lines: int = 30) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog='extract')
-    parser.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
     parser.add_argument('file', type=Path, help='File to extract')
     parser.add_argument(
         '--out', type=Path, default=None, help='Write extracted Markdown (or single-page --render PNG) to this file'

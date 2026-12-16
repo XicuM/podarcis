@@ -3,8 +3,6 @@ name: podarcis
 description: Build, query, and maintain personal or team Markdown wikis and knowledge bases (Open Knowledge Format / Podarcis) with cited synthesis and deterministic validation. Use whenever the user asks to look up or answer from their wiki/vault/knowledge base, add or synthesize papers, PDFs, slides, or internal docs (Drive, GitLab, OpenAlex) into wiki pages, check/lint/validate/clean up/garden a wiki, or create, clone, register, or configure a wiki (including search_mode and allowed_sources). Not for ordinary code repo READMEs or project docs outside a wiki.
 license: Apache-2.0
 compatibility: Requires uv and git (uv provides Python 3.11+).
-metadata:
-  version: "0.5.0"
 ---
 
 # Podarcis

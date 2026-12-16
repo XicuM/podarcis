@@ -1,6 +1,6 @@
 # Writing wiki pages
 
-Follow these rules for every change to a wiki page. For a complete, validator-clean page, see [the page exemplar](style.md).
+Follow these rules for every change to a wiki page. For a complete, validator-clean page, see [the page exemplar](example_page.md).
 
 ## Wiki layout
 

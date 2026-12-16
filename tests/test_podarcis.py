@@ -2018,14 +2018,6 @@ def test_check_warns_on_unpinned_code_url(wiki):
         assert f'[^{fid}]' not in msgs
 
 
-def test_skill_and_cli_version_match():
-    skill_md = (Path(__file__).resolve().parent.parent / 'SKILL.md').read_text(encoding='utf-8')
-    parts = skill_md.split('---', 2)
-    assert len(parts) >= 3
-    meta = yaml.safe_load(parts[1])
-    assert meta['metadata']['version'] == podarcis.VERSION == extract.VERSION
-
-
 def test_update_check_detects_newer_release_and_caches(tmp_path, wiki, monkeypatch, capsys):
     monkeypatch.delenv('PODARCIS_NO_UPDATE_CHECK', raising=False)
     cfg = tmp_path / 'cfg' / 'config.yaml'
