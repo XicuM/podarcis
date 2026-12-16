@@ -17,6 +17,7 @@ Run an agent unattended once a night to synthesize new sources and keep a wiki c
 2. **A `## Nightly maintenance` section in the wiki's `AGENTS.md`,** written by the team (example below). It lists the enabled tasks, the sources, limits, and the publish rule.
 
 3. **The guard: a protected `main` and a `check` job in CI.** The agent reads untrusted source text with every permission approved, so nothing it does or reports is trusted: it only ever pushes a `nightly/<date>` branch and opens a merge request, and a human merges. The host enforces this, not the agent:
+   - Delete the source branch when a merge request is merged (GitHub: *Automatically delete head branches*; GitLab: the agent opens it with `glab mr create --remove-source-branch`). The scheduler stops before starting the agent while any `nightly/` branch exists, so nights never redo unmerged work; after closing a request without merging, delete its branch.
    - Protect `main`: no direct pushes, merges only through a merge request with the `check` job passing. On GitLab, give the runner's token the Developer role and set *Allowed to merge* to Maintainers, so it can push branches but never merge. On GitHub, also tick *Do not allow bypassing the above settings*, since the token acts as its owner.
    - Run `check` on every pushed branch, straight from the pinned release (no install). GitLab `.gitlab-ci.yml`:
      ```yaml
@@ -44,7 +45,7 @@ Values such as `5 files` and `decisions/` are placeholders: write what the user 
 ```markdown
 ## Nightly maintenance
 
-If a merge request from a `nightly/` branch is still open, stop: change nothing. Otherwise run the enabled tasks in this order, then publish.
+Run the enabled tasks in this order, then publish.
 
 Enabled tasks: synthesize, refresh, simplify, garden
 
@@ -53,12 +54,12 @@ Enabled tasks: synthesize, refresh, simplify, garden
 - **simplify:** Step 4 of the Garden workflow: Summary style, merge duplicates, rewrite dense text. Do not touch pages under `decisions/`.
 - **garden:** Steps 1–3 of the Garden workflow: fix what `podarcis.py check` reports, errors and warnings.
 
-Before publishing, run `podarcis.py check --errors-only` and fix the errors, at most 5 rounds. Never discard work to make it pass.
+Before publishing, cold-read and fact-check what `podarcis.py review` lists (Workflow step 5), then run `podarcis.py check --errors-only` and fix the errors, at most 5 rounds. Never discard work to make it pass.
 
-Publish: if anything changed, push a branch `nightly/<date>` and open a merge request; never push to `main`. Its description is the report: first any errors `check` still reports, then per task what changed and why, what was skipped and why, and the number of check rounds.
+Publish: if anything changed, push a branch `nightly/<date>` and open a merge request that deletes its branch on merge; never push to `main`. Its description is the report: first any errors `check` still reports, then per task what changed and why, what was skipped and why, what the cold reads and fact checks still flag per page, and the number of check rounds.
 ```
 
-`garden` runs last so it also fixes what the earlier tasks introduced. Stopping while a nightly merge request is open keeps nights from redoing unmerged work; the open request is the reminder to review it.
+`garden` runs last so it also fixes what the earlier tasks introduced.
 
 ## Scheduling
 
@@ -67,9 +68,9 @@ Publish: if anything changed, push a branch `nightly/<date>` and open a merge re
 PATH=/home/<runner>/.local/bin:/usr/local/bin:/usr/bin:/bin
 AGENT=opencode run --auto --archived --format json -m <provider>/<model>
 MAILTO=you@example.org
-0 2 * * * flock -n /tmp/nightly-<wiki>.lock timeout 3h sh -c 'cd ~/wikis/<wiki> && git fetch -q && git checkout -qfB main origin/main && git clean -fdq && $AGENT "Run the Nightly maintenance section of AGENTS.md"' >> ~/nightly-logs/<wiki>-$(date +\%F).jsonl 2>&1 || echo "nightly <wiki> failed, see ~/nightly-logs"
+0 2 * * * flock -n /tmp/nightly-<wiki>.lock timeout 3h sh -c 'cd ~/wikis/<wiki> && { [ -z "$(git ls-remote --heads origin "nightly/*")" ] || exit 0; } && git fetch -q && git checkout -qfB main origin/main && git clean -fdq && $AGENT "Run the Nightly maintenance section of AGENTS.md"' >> ~/nightly-logs/<wiki>-$(date +\%F).jsonl 2>&1 || echo "nightly <wiki> failed, see ~/nightly-logs"
 ```
-The trace goes to the log, so cron mails `MAILTO` only the failure line (the machine needs working mail). The forced checkout and clean drop leftovers from an interrupted run, tracked or untracked; nobody edits this copy by hand. Delete old traces now and then (`find ~/nightly-logs -mtime +30 -delete`).
+The first test stops quietly while a `nightly/` branch is still on the remote, before fetching or starting the agent. The trace goes to the log, so cron mails `MAILTO` only the failure line (the machine needs working mail). The forced checkout and clean drop leftovers from an interrupted run, tracked or untracked; nobody edits this copy by hand. Delete old traces now and then (`find ~/nightly-logs -mtime +30 -delete`).
 
 **GitLab scheduled pipeline (optional).** Add to the wiki's `.gitlab-ci.yml`, then create a schedule under *Build → Pipeline schedules*. Set `AGENT` and `GITLAB_TOKEN` (project access token, Developer role, `api` + `write_repository`; `glab` reads it from that name) as masked CI/CD variables; the job image needs the tools in step 4 of the Setup protocol.
 ```yaml
@@ -77,6 +78,7 @@ nightly:
   rules: [{ if: '$CI_PIPELINE_SOURCE == "schedule"' }]
   timeout: 3h
   script:
+    - test -z "$(git ls-remote --heads origin 'nightly/*')" || exit 0
     - git checkout -B "$CI_COMMIT_BRANCH"
     - git remote set-url origin "https://oauth2:${GITLAB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
     - $AGENT "Run the Nightly maintenance section of AGENTS.md" > trace.jsonl
@@ -94,7 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { token: '${{ secrets.WIKI_TOKEN }}' }
-      - run: $AGENT "Run the Nightly maintenance section of AGENTS.md" > trace.jsonl
+      - run: test -n "$(git ls-remote --heads origin 'nightly/*')" || $AGENT "Run the Nightly maintenance section of AGENTS.md" > trace.jsonl
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: trace, path: trace.jsonl, retention-days: 30 }

@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -10,6 +11,7 @@ import httpx
 import pytest
 
 import openalex_cli as openalex
+import podarcis
 
 
 def test_search_parameters_and_environment_key(monkeypatch, capsys):
@@ -159,7 +161,7 @@ def test_https_and_redirect_boundaries(monkeypatch, tmp_path):
 
 WORK = {
     'id': 'https://openalex.org/W123',
-    'doi': 'https://doi.org/10.1/x',
+    'doi': 'https://doi.org/10.1234/x',
     'display_name': 'A paper',
     'best_oa_location': {'pdf_url': 'https://example.org/blocked.pdf'},
     'primary_location': {'pdf_url': None, 'landing_page_url': 'https://example.org/landing'},
@@ -170,59 +172,93 @@ WORK = {
 }
 
 
-def _download(monkeypatch, tmp_path, api_key, ok):
+def _download(monkeypatch, pdf, api_key, ok):
     attempted = []
     monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: WORK)
-    monkeypatch.setattr(
-        openalex, '_try_download_url',
-        lambda url, output: attempted.append(url) or ok(url),
-    )
-    openalex.handle_download_pdf(argparse.Namespace(
-        id='W123', output=str(tmp_path / 'paper.pdf'), api_key=api_key,
-    ))
+
+    def fake_download(url, output):
+        attempted.append(url)
+        if ok(url):
+            Path(output).write_bytes(pdf.read_bytes())
+            return True
+        return False
+
+    monkeypatch.setattr(openalex, '_try_download_url', fake_download)
+    openalex.handle_download_pdf(argparse.Namespace(id='W123', api_key=api_key))
     return attempted
 
 
+def _printed(out):
+    """The metadata JSON download-pdf prints before the text outline."""
+    return json.loads(out.split('\n\n', 1)[0])
+
+
 def test_keyless_download_tries_locations_once_and_reports_served_url(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, pdf, capsys
 ):
     attempted = _download(
-        monkeypatch, tmp_path, None, lambda url: url.endswith('working.pdf')
+        monkeypatch, pdf, None, lambda url: url.endswith('working.pdf')
     )
     assert attempted == [
         'https://example.org/blocked.pdf', 'https://example.org/working.pdf',
     ]
-    assert json.loads(capsys.readouterr().out) == {
+    out = capsys.readouterr().out
+    folder = podarcis.sources_dir()
+    assert _printed(out) == {
         'id': 'https://openalex.org/W123',
-        'doi': 'https://doi.org/10.1/x',
+        'doi': 'https://doi.org/10.1234/x',
         'title': 'A paper',
         'publication_year': None,
         'authors': [],
         'pdf_url': 'https://example.org/working.pdf',
+        'pdf': str(folder / '10.1234_x.pdf'),
+        'text': str(folder / '10.1234_x.md'),
     }
+    assert 'Synthetic research workflow test.' in (folder / '10.1234_x.md').read_text(encoding='utf-8')
+    assert '## Headings & Figures' in out
+
+
+def test_download_reuses_the_shared_copy(monkeypatch, pdf, capsys):
+    _download(monkeypatch, pdf, None, lambda url: url.endswith('working.pdf'))
+    first = _printed(capsys.readouterr().out)
+    # A DOI input finds the copy without any request; a W-number needs only the metadata lookup.
+    monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: pytest.fail('unexpected request'))
+    monkeypatch.setattr(openalex, '_try_download_url', lambda *a: pytest.fail('unexpected download'))
+    openalex.handle_download_pdf(argparse.Namespace(id='10.1234/X', api_key=None))
+    assert _printed(capsys.readouterr().out) == first
+    assert _download(monkeypatch, pdf, None, lambda url: True) == []
+    assert _printed(capsys.readouterr().out) == first
+
+
+def test_download_links_files_under_other_names_of_the_work(monkeypatch, pdf, capsys):
+    monkeypatch.setitem(WORK['locations'][1], 'pdf_url', 'https://arxiv.org/pdf/2401.00001')
+    _download(monkeypatch, pdf, None, lambda url: url.endswith('2401.00001'))
+    folder = podarcis.sources_dir()
+    assert (folder / '10.48550_arxiv.2401.00001.md').read_bytes() == (folder / '10.1234_x.md').read_bytes()
+    assert (folder / 'w123.pdf').is_file()  # the W-number the call was given
 
 
 def test_content_server_download_reports_public_oa_url(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, pdf, capsys
 ):
-    attempted = _download(monkeypatch, tmp_path, 'key', lambda url: True)
+    attempted = _download(monkeypatch, pdf, 'key', lambda url: True)
     assert len(attempted) == 1 and 'content' in attempted[0]
-    assert json.loads(capsys.readouterr().out)['pdf_url'] == (
+    assert _printed(capsys.readouterr().out)['pdf_url'] == (
         'https://example.org/blocked.pdf'
     )
 
 
 def test_download_failure_is_nonzero_and_lists_landing_pages(
-    monkeypatch, tmp_path, caplog
+    monkeypatch, pdf, caplog
 ):
     caplog.set_level(logging.INFO)
     with pytest.raises(SystemExit) as error:
-        _download(monkeypatch, tmp_path, None, lambda url: False)
+        _download(monkeypatch, pdf, None, lambda url: False)
     assert error.value.code == 1
     assert 'https://example.org/landing' in caplog.text
 
 
-def test_authenticated_download_does_not_log_key(monkeypatch, tmp_path, caplog):
+def test_authenticated_download_does_not_log_key(monkeypatch, caplog):
     client = httpx.Client
     monkeypatch.setattr(
         openalex.httpx, 'Client',
@@ -232,11 +268,10 @@ def test_authenticated_download_does_not_log_key(monkeypatch, tmp_path, caplog):
     )
     monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: WORK)
     caplog.set_level(logging.INFO)
-    openalex.handle_download_pdf(argparse.Namespace(
-        id='W123', output=str(tmp_path / 'paper.pdf'), api_key='secret-test-key',
-    ))
+    openalex.handle_download_pdf(argparse.Namespace(id='W123', api_key='secret-test-key'))
     assert 'secret-test-key' not in caplog.text
     assert 'Successfully downloaded' in caplog.text
+    assert 'Text extraction failed' in caplog.text  # the fixture is not a real PDF; the download is kept
 
 
 def test_resolve_and_get_commands(monkeypatch, capsys):
@@ -366,11 +401,7 @@ def test_transient_retry_succeeds_and_exhausts(monkeypatch):
 ])
 def test_download_pdf_rejects_invalid_id(tmp_path, bad_id):
     with pytest.raises(ValueError, match='W-number, work URL, or DOI'):
-        openalex.handle_download_pdf(argparse.Namespace(
-            id=bad_id,
-            output=str(tmp_path / 'out.pdf'),
-            api_key=None,
-        ))
+        openalex.handle_download_pdf(argparse.Namespace(id=bad_id, api_key=None))
 
 
 @pytest.mark.parametrize('work_input,expected_ref', [
@@ -400,23 +431,17 @@ def test_download_pdf_accepts_doi_and_openalex_url(monkeypatch, tmp_path, pdf, c
 
     download_urls = []
 
-    out = tmp_path / 'out.pdf'
-
     def fake_download(url, output_path):
         download_urls.append(url)
-        out.write_bytes(pdf.read_bytes())
+        Path(output_path).write_bytes(pdf.read_bytes())
         return True
 
     monkeypatch.setattr(openalex, 'fetch_with_retry', fake_fetch)
     monkeypatch.setattr(openalex, '_try_download_url', fake_download)
-    openalex.handle_download_pdf(argparse.Namespace(
-        id=work_input,
-        output=str(out),
-        api_key='secret-key',
-    ))
+    openalex.handle_download_pdf(argparse.Namespace(id=work_input, api_key='secret-key'))
     assert requested_urls == [f'{openalex.BASE_URL}/works/{expected_ref}']
     assert download_urls == [f'{openalex.PDF_BASE_URL}/works/W123.pdf?api_key=secret-key']
-    printed = json.loads(capsys.readouterr().out)
+    printed = _printed(capsys.readouterr().out)
     assert printed['id'] == 'https://openalex.org/W123'
     assert printed['publication_year'] == 2024
     assert printed['authors'] == ['Ada Lovelace', 'Alan Turing']

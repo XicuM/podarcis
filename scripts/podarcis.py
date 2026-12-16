@@ -6,12 +6,15 @@
 
 import argparse
 import datetime
+import getpass
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -36,6 +39,7 @@ KNOWN_CONFIG_KEYS = frozenset({
     'max_pages_per_dir',
     'max_paragraph_words',
     'max_list_item_words',
+    'coldread_min_words',
     'search_mode',
     'allowed_sources',
     'types',
@@ -68,6 +72,11 @@ CODE_BLOB_URL_RE = re.compile(
 COMMIT_SHA_RE = re.compile(r'^[0-9a-f]{7,64}$', re.I)
 REL_MD_LINK_RE = re.compile(r'\[[^\]]+\]\((?:\./|\.\./|[a-zA-Z0-9_/-]+\.md)')
 FIGURE_TERMS_RE = re.compile(r'\b(?:original|internal|public[ -]domain|CC0|CC[ -]BY)\b', re.I)
+# A sentence ends at . ! or ? (plus any footnote markers) before a capitalized start; common abbreviations do not end one.
+SENTENCE_END_RE = re.compile(
+    r'(?<!\be\.g)(?<!\bi\.e)(?<!\bet al)(?<!\bvs)(?<!\bcf)(?<!\bFig)(?<!\bEq)(?<!\bpp)(?<!\bp)(?<!\bNo)'
+    r'[.!?]["”)]?(?:\[\^[A-Za-z0-9_-]+\])*(?=\s+[A-Z0-9"“*_\[`])'
+)
 
 
 def default_config() -> Path:
@@ -86,6 +95,9 @@ def load_config(
         'max_pages_per_dir': 10,
         'max_paragraph_words': 140,
         'max_list_item_words': 40,
+        # Two sentences at the style guide's 15-25 words: below this, an edit is a sentence fix, and what a cold
+        # reader flags on the whole page mostly predates it (gardening's job).
+        'coldread_min_words': 40,
         'search_mode': 'open',
         'allowed_sources': [],
         'types': [],
@@ -114,7 +126,7 @@ def load_config(
                         'page': label,
                         'message': f'Unknown config key {key!r} in {label}.',
                     })
-        for key in ('max_lines', 'max_sections', 'max_pages_per_dir', 'max_paragraph_words', 'max_list_item_words'):
+        for key in ('max_lines', 'max_sections', 'max_pages_per_dir', 'max_paragraph_words', 'max_list_item_words', 'coldread_min_words'):
             if key in raw and raw[key] is not None:
                 cfg[key] = int(raw[key])
         if 'search_mode' in raw and raw['search_mode'] is not None:
@@ -465,6 +477,337 @@ def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
             'description': desc,
         })
     return items
+
+
+def read_glossary(path: Path) -> tuple[list[dict[str, object]], list[tuple[int, str]]] | None:
+    """Parse an Obsidian Note Definitions consolidated file into (entries, format issues); None if the page is not one.
+
+    Format: frontmatter with `def-type: consolidated`, then blocks of `# Term`, an optional `*alias, alias*` line,
+    and the definition, separated by `---` lines; footnote definitions go after a final `%%END%%` line.
+    """
+    meta, has_fm, body_start = read_front_matter(path)
+    if not has_fm or not isinstance(meta, dict) or meta.get('def-type') != 'consolidated':
+        return None
+    lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+    entries: list[dict[str, object]] = []
+    issues: list[tuple[int, str]] = []
+    entry: dict[str, object] | None = None
+    for ln, line in enumerate(lines[body_start:], body_start + 1):
+        stripped = line.strip()
+        if stripped == '%%END%%':
+            break
+        if stripped == '---':
+            entry = None
+            continue
+        heading = HEADING_RE.match(line)
+        if heading and len(heading.group(1)) == 1:
+            entry = {'term': heading.group(2).strip(), 'aliases': [], 'line': ln, 'lines': [line]}
+            entries.append(entry)
+            continue
+        if FOOTNOTE_DEF_RE.match(line):
+            issues.append((ln, 'Footnote definition before %%END%%; move it after the %%END%% line at the end of the file.'))
+        elif heading:
+            issues.append((ln, 'Sub-heading inside a definition; the plugin reads only "# Term" blocks.'))
+        elif stripped.startswith('|'):
+            issues.append((ln, 'Table inside a definition; the plugin cannot render it in a hover.'))
+        elif entry is None and stripped:
+            issues.append((ln, 'Text outside a "# Term" block; start each definition with "# Term" and separate blocks with "---".'))
+        if entry is None:
+            continue
+        alias = re.fullmatch(r'\*([^*]+)\*', stripped)
+        if alias and not entry['aliases'] and not any(l.strip() for l in entry['lines'][1:]):
+            entry['aliases'] = [a.strip() for a in alias.group(1).split(',') if a.strip()]
+        entry['lines'].append(line)
+    return entries, issues
+
+
+def sources_dir() -> Path:
+    """Return the per-user folder of downloaded sources, shared by a writer and its fact-checkers.
+
+    It lives in the system temporary folder, so sources stay ephemeral, and must be private to the user, since a
+    fact-checker trusts what it finds there.
+    """
+    path = Path(tempfile.gettempdir()) / f'podarcis-sources-{getpass.getuser()}'
+    path.mkdir(mode=0o700, exist_ok=True)
+    if hasattr(os, 'getuid'):
+        st = path.lstat()
+        if not path.is_dir() or path.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o022:
+            raise PermissionError(f'{path} is not a private folder of yours; remove it and retry.')
+    return path
+
+
+def source_key(ref: str) -> str | None:
+    """Name a paper's files in sources_dir() after its DOI (arXiv ids map to arXiv's DOI) or OpenAlex work id."""
+    ref = ref.strip().lower()
+    if m := re.search(r'arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})', ref):
+        key = f'10.48550/arxiv.{m.group(1)}'
+    elif m := re.search(r'(?:^|doi\.org/)(10\.\d{4,9}/[^\s?#]+)', ref):
+        key = m.group(1)
+    elif m := re.search(r'(?:^|openalex\.org/(?:works/)?)(w\d+)$', ref):
+        key = m.group(1)
+    else:
+        return None
+    return re.sub(r'[^a-z0-9.-]+', '_', key)
+
+
+def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
+    """Build a cold reader's brief: its instructions, the linked pages' titles and descriptions, the glossary entries the page uses, and the page without footnotes.
+
+    When factcheck is set and the page has new or re-cited claims with a linked source, the brief ends by handing the
+    same subagent its fact check, to run only after it has written its cold read, so one subagent reviews the page.
+    """
+    wiki = wiki.resolve()
+    path = Path(page).expanduser()
+    path = (path if path.is_absolute() else wiki / path).resolve()
+    if not path.is_file() or not path.is_relative_to(wiki):
+        raise FileNotFoundError(f'Page not found in wiki: {page}.')
+    rel = path.relative_to(wiki).as_posix()
+
+    linked: list[Path] = []
+    for _, line in strip_fences(path.read_text(encoding='utf-8', errors='replace').splitlines()):
+        if FOOTNOTE_DEF_RE.match(line):
+            continue
+        for raw in LINK_RE.findall(line):
+            target = urllib.parse.unquote(raw).partition('#')[0]
+            if not target or re.match(r'^[a-z][a-z0-9+.-]*:', target, re.I):
+                continue
+            resolved = (path.parent / target).resolve()
+            if resolved.is_dir():
+                resolved = resolved / 'index.md'
+            if resolved.suffix.lower() != '.md' or resolved == path or resolved in linked:
+                continue
+            if not resolved.is_file():
+                raise FileNotFoundError(f'Broken link {raw} in {rel}; run check and fix errors first.')
+            linked.append(resolved)
+
+    linked_lines: list[str] = []
+    for target in linked:
+        meta = read_front_matter(target)[0] or {}
+        title = str(meta.get('title') or '')
+        if not title:
+            for _, line in strip_fences(target.read_text(encoding='utf-8', errors='replace').splitlines()):
+                m = HEADING_RE.match(line)
+                if m and len(m.group(1)) == 1:
+                    title = m.group(2)
+                    break
+        title = title or target.stem.replace('_', ' ')
+        desc = str(meta.get('description') or '').strip()
+        linked_lines.append(f'- {title} — {desc}' if desc else f'- {title}')
+
+    # The reader sees prose only: frontmatter, footnote markers, and footnote definitions are stripped.
+    lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+    _, has_fm, body_start = read_front_matter(path)
+    if has_fm:
+        lines = lines[body_start:]
+    prose = {i for i, _ in strip_fences(lines)}
+    page_text = '\n'.join(
+        FOOTNOTE_REF_RE.sub('', line) if i in prose else line
+        for i, line in enumerate(lines, 1)
+        if i not in prose or not FOOTNOTE_DEF_RE.match(line)
+    ).strip()
+
+    # Like the hover plugin, show a glossary entry only when its term or an alias (or their plural) is on the page.
+    glossary_texts: list[str] = []
+    for source in iter_markdown_files(wiki):
+        parsed_glossary = read_glossary(source) if source != path else None
+        for entry in parsed_glossary[0] if parsed_glossary else []:
+            names = [entry['term'], *entry['aliases']]
+            if any(re.search(rf'(?<!\w){re.escape(n)}(?:s|es)?(?!\w)', page_text, re.I) for n in names):
+                glossary_texts.append(FOOTNOTE_REF_RE.sub('', '\n'.join(entry['lines'])).strip())
+
+    instructions = (Path(__file__).resolve().parent.parent / 'references' / 'cold_read.md').read_text(encoding='utf-8')
+    parts = [instructions.strip(), '--- LINKED PAGES ---', '\n'.join(linked_lines) or 'None.']
+    if glossary_texts:
+        parts += ['--- GLOSSARY ---', '\n\n'.join(glossary_texts)]
+    parts += [f'--- PAGE: {rel} ---', page_text, '--- END ---']
+    try:
+        claims = _review_changes(wiki).get(rel, {}).get('claims', []) if factcheck else []
+    except ValueError:  # not a Git work tree: no last commit to find new claims against
+        claims = []
+    if any(any(s['key'] for s in c['sources']) for c in claims):
+        parts.append(
+            'Next: this page also has claims to fact-check. Write your two sections first. Only after that, run '
+            f'`uv run "{Path(__file__).resolve()}" factcheck -w "{wiki}" "{rel}"` and follow its output. '
+            'Your final message is your two sections exactly as you first wrote them, then the fact check\'s '
+            'Verdicts section.'
+        )
+    return '\n\n'.join(parts) + '\n'
+
+
+def _sentences(text: str, page: str) -> tuple[list[dict[str, object]], dict[str, str]]:
+    """Split a page's prose into sentences and collect its footnote definitions.
+
+    Paragraphs, list items, and table rows are units; frontmatter, headings, code, and glossary separators are skipped.
+    Each sentence keeps its footnote ids, its text with link targets and footnote markers dropped (`text`, for
+    comparison) or with markers kept (`marked`, for display), and the sentence before it (a table row gets its header
+    row). Relative links in footnote definitions become wiki-root links (`](/files/a.pdf)`, given the wiki-relative
+    `page`), so moving a page leaves its footnotes unchanged.
+    """
+    lines = text.splitlines()
+    stripped = [line.strip() for line in lines]
+    if stripped[:1] == ['---'] and '---' in stripped[1:]:
+        lines = lines[stripped.index('---', 1) + 1:]
+    units: list[tuple[str, str]] = []
+    defs: dict[str, str] = {}
+    para: list[str] = []
+    header = ''
+    prev = 0
+    for idx, line in [*strip_fences(lines), (len(lines) + 2, '')]:
+        s = line.strip()
+        fdef = FOOTNOTE_DEF_RE.match(line)
+        skip = not s or s in ('---', '%%END%%') or HEADING_RE.match(line)
+        if para and (idx != prev + 1 or fdef or skip or s.startswith('|') or LIST_ITEM_RE.match(line)):
+            units.append((' '.join(para), ''))
+            para = []
+        if not s.startswith('|'):
+            header = ''
+        elif not header or idx != prev + 1:
+            header = s
+        elif not re.fullmatch(r'[|:\-\s]+', s):
+            units.append((s, header))
+        prev = idx
+        if fdef:
+            defs[fdef.group(1)] = re.sub(
+                r'\]\((\.{1,2}/[^)\s]+)\)',
+                lambda m: f'](/{posixpath.normpath(posixpath.join(posixpath.dirname(page), m.group(1)))})',
+                ' '.join(fdef.group(2).split()),
+            )
+        elif not skip and not s.startswith('|'):
+            para.append(LIST_ITEM_RE.sub('', s.lstrip('> ')))
+
+    sentences: list[dict[str, object]] = []
+    for unit, before in units:
+        start = 0
+        before = ' '.join(FOOTNOTE_REF_RE.sub('', before).split())
+        for end in [*(m.end() for m in SENTENCE_END_RE.finditer(unit)), len(unit)]:
+            raw, start = unit[start:end], end
+            marked = ' '.join(re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', raw).split())
+            plain = ' '.join(FOOTNOTE_REF_RE.sub('', marked).split())
+            if plain:
+                sentences.append({'text': plain, 'marked': marked, 'refs': FOOTNOTE_REF_RE.findall(raw), 'before': before})
+                before = plain
+    return sentences, defs
+
+
+def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
+    """Compare every non-reserved page with the last commit, sentence by sentence and wiki-wide, so moved text is not new.
+
+    Returns per page the words in sentences absent from the last commit, and the cited sentences (claims) whose text
+    or footnote definitions are new. Each claim source carries its key: the footnote's first link target or bare URL,
+    or None when it has neither (a fact-checker could not open it).
+    """
+    git = lambda *a, **kw: subprocess.run(['git', '-C', str(wiki), *a], capture_output=True, check=False, **kw)
+    prefix = git('rev-parse', '--show-prefix', text=True)
+    if prefix.returncode != 0:
+        raise ValueError(f'review needs a Git work tree; {wiki} is not one.')
+    names = [
+        n for n in git('ls-tree', '-r', '-z', '--name-only', 'HEAD', text=True).stdout.split('\0')
+        if n.endswith('.md') and Path(n).name not in RESERVED
+        and not any(part.startswith('.') for part in Path(n).parts) and Path(n).parts[0] != 'files'
+    ]
+    base_text: set[str] = set()
+    base_claims: set[tuple[str, tuple[str, ...]]] = set()
+    out = git('cat-file', '--batch', input=''.join(f'HEAD:{prefix.stdout.strip()}{n}\n' for n in names).encode()).stdout
+    pos = 0
+    for name in names:
+        header_end = out.index(b'\n', pos)
+        size = int(out[pos:header_end].split()[2])
+        sentences, defs = _sentences(out[header_end + 1:header_end + 1 + size].decode('utf-8', 'replace'), name)
+        pos = header_end + size + 2
+        for s in sentences:
+            base_text.add(s['text'])
+            base_claims.add((s['text'], tuple(defs.get(r, '') for r in s['refs'])))
+
+    changes: dict[str, dict[str, object]] = {}
+    for path in iter_markdown_files(wiki):
+        if path.name in RESERVED:
+            continue
+        sentences, defs = _sentences(path.read_text(encoding='utf-8', errors='replace'), path.relative_to(wiki).as_posix())
+        claims = []
+        for s in sentences:
+            sources = tuple(defs.get(r, '') for r in s['refs'])
+            if s['refs'] and (s['text'], sources) not in base_claims:
+                keys = [re.search(r'\]\(([^)\s]+)\)', d) or HTTP_URL_RE.search(d) for d in sources]
+                claims.append({**s, 'sources': [
+                    {'ref': r, 'text': d, 'key': k and k.group(k.lastindex or 0)} for r, d, k in zip(s['refs'], sources, keys)
+                ]})
+        changes[path.relative_to(wiki).as_posix()] = {
+            'new_words': sum(len(t.split()) for t in {s['text'] for s in sentences} - base_text),
+            'claims': claims,
+            'glossary': read_glossary(path) is not None,
+        }
+    return changes
+
+
+REVIEW_STEPS = """\
+Next:
+1. Spawn one fresh read-only subagent (not a fork of you) per task above, all in parallel, each given only its message. Never run those commands yourself, and never read references/cold_read.md or references/fact_check.md: they hold the reviewers' rubrics, which must stay out of the writer's context.
+2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, and remove or re-source a `contradicted` or `not_found` one. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims for your report.
+3. Re-run `check --changed && review`. Cold-read a fixed page again only if its teach-back misstated the point or you rewrote or reordered whole paragraphs, adding `--no-factcheck` to its command unless you cited new sources; stop after two rounds of fixes.
+4. In your final report, list what the last reads still flag and any claims not fact-checked.
+"""
+
+
+def review_cmd(wiki: Path, coldread_min_words: int = 40) -> list[dict[str, object]]:
+    """List the cold reads and fact checks that uncommitted edits need, each with the message to send its subagent.
+
+    A page is cold-read when it has coldread_min_words words of new prose (never a reserved page or a glossary), and
+    fact-checked when it has a new or re-cited claim with a linked footnote: by the same subagent after its cold read,
+    or alone. Claims whose footnotes have no link cannot be opened, so they are listed as unchecked instead; pages
+    with smaller changes are listed as skipped.
+    """
+    wiki = wiki.resolve()
+    script = Path(__file__).resolve()
+    tasks: list[dict[str, object]] = []
+    for page, change in _review_changes(wiki).items():
+        words, claims = change['new_words'], change['claims']
+        if not words and not claims:
+            continue
+        run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
+        checkable = sum(any(s['key'] for s in c['sources']) for c in claims)
+        if words >= coldread_min_words and not change['glossary']:  # the cold-read brief hands on the fact check
+            tasks.append({'page': page, 'task': 'coldread', 'new_words': words, 'claims': checkable, 'message': run('coldread')})
+        elif checkable:
+            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'message': run('factcheck')})
+        else:
+            tasks.append({'page': page, 'task': 'skip', 'new_words': words})
+        if len(claims) > checkable:
+            tasks.append({'page': page, 'task': 'unchecked', 'claims': len(claims) - checkable})
+    return tasks
+
+
+def factcheck_cmd(wiki: Path, page: str) -> str:
+    """Build a fact-checker's brief: its instructions and the page's new or re-cited claims that cite a linked source."""
+    wiki = wiki.resolve()
+    path = Path(page).expanduser()
+    path = (path if path.is_absolute() else wiki / path).resolve()
+    if not path.is_file() or not path.is_relative_to(wiki):
+        raise FileNotFoundError(f'Page not found in wiki: {page}.')
+    rel = path.relative_to(wiki).as_posix()
+    claims = [c for c in _review_changes(wiki).get(rel, {}).get('claims', []) if any(s['key'] for s in c['sources'])]
+    if not claims:
+        raise ValueError(f'{rel} has no new or re-cited claims with a linked source since the last commit.')
+
+    items: list[str] = []
+    for n, claim in enumerate(claims, 1):
+        lines = [f'{n}. "{claim["marked"]}"']
+        if claim['before']:
+            lines.append(f'   Preceded by: "{claim["before"]}"')
+        for s in claim['sources']:
+            text = s['text'].replace('](/', f']({wiki}/')  # local files: wiki-root links to absolute paths
+            lines.append(f'   [^{s["ref"]}]: {text or "(missing definition)"}')
+            urls = re.findall(r'\]\(([^)\s]+)\)', s['text']) + HTTP_URL_RE.findall(s['text'])
+            keys = dict.fromkeys(k for k in map(source_key, urls) if k)
+            local = [f for k in keys for f in (sources_dir() / f'{k}.md', sources_dir() / f'{k}.pdf') if f.is_file()]
+            if local:
+                lines.append(f'   Local copy: {local[0]}')
+        items.append('\n'.join(lines))
+
+    scripts = Path(__file__).resolve().parent
+    instructions = (scripts.parent / 'references' / 'fact_check.md').read_text(encoding='utf-8').replace('<scripts>', str(scripts))
+    meta = read_front_matter(path)[0] or {}
+    title = str(meta.get('title') or path.stem.replace('_', ' '))
+    return '\n\n'.join([instructions.strip(), f'--- CLAIMS: {title} ({rel}) ---', *items, '--- END ---']) + '\n'
 
 
 def mv_cmd(wiki: Path, src: str | list[str], dst: str, section: str | None = None) -> dict[str, object]:
@@ -897,6 +1240,25 @@ def open_cmd(
             result['agents_md_truncated'] = True
     if sync:
         result['sync'] = sync_result
+    # Conditional instructions live here, printed only when they apply, rather than as rules in SKILL.md.
+    script = Path(__file__).resolve()
+    git = result['git']
+    steps: list[str] = []
+    if not result['git_installed']:
+        steps.append('Stop: ask the user to install git (https://git-scm.com/downloads).')
+    elif git is None and not read_only:
+        steps.append(f'Before editing, run: uv run "{script}" setup "{wiki}"')
+    if sync_result == {'action': 'skipped', 'reason': 'dirty'}:
+        steps.append('Sync skipped (uncommitted changes): ask the user before pulling.')
+    if sync_result and sync_result['action'] == 'conflict':
+        steps.append('Stop: ask the user how to resolve the sync conflict before doing anything else.')
+    if read_only:
+        steps.append('Read-only: answer from its pages; never edit, garden, commit, or push it, and tell the user so if they ask to.')
+    else:
+        if git is not None and not git['has_remote']:
+            steps.append(f'No remote: when you finish, offer to connect one with: uv run "{script}" setup "{wiki}" --remote <url>')
+        steps.append(f'Before your first edit, read {script.parent.parent / "references" / "writing.md"}.')
+    result['next'] = steps
     items = index_cmd(wiki)
     if len(items) <= OPEN_INDEX_LIMIT:
         result['index'] = items
@@ -997,6 +1359,7 @@ def check_cmd(
         body_numbered = [(offset + ln, text) for ln, text in body]
         headings = extract_headings(body_numbered)
         parsed[path] = (meta, has_fm, body_start, lines, body_numbered, headings)
+    glossaries = {p: g for p in all_md if (g := read_glossary(p)) is not None}
 
     concept_paths = [p for p in all_md if p.name not in RESERVED]
     dir_counts: Counter[Path] = Counter(p.parent for p in concept_paths)
@@ -1023,7 +1386,7 @@ def check_cmd(
         is_reserved = path.name in RESERVED
 
         title = str(meta.get('title') or '').strip() if isinstance(meta, dict) else ''
-        if title:
+        if title and path not in glossaries:
             h1s = [(ln, m.group(2).strip()) for ln, text in body_numbered
                    if (m := HEADING_RE.match(text)) and len(m.group(1)) == 1]
             first = next(((ln, text) for ln, text in body_numbered if text.strip()), None)
@@ -1370,6 +1733,20 @@ def check_cmd(
                         'message': 'Image caption and cited footnotes state no terms (original, internal, public domain, CC0, CC BY...).',
                     })
 
+    by_term: dict[str, list[tuple[str, int, str]]] = {}
+    for p, (entries, issues) in glossaries.items():
+        rel = p.relative_to(wiki).as_posix()
+        for ln, message in issues:
+            warnings.append({'code': 'glossary_format', 'page': rel, 'line': ln, 'message': message})
+        for entry in entries:
+            for name in [entry['term'], *entry['aliases']]:
+                by_term.setdefault(name.casefold(), []).append((rel, entry['line'], name))
+    for hits in by_term.values():
+        for rel, ln, name in hits if len(hits) > 1 else []:
+            others = ', '.join(f'{r}:{l}' for r, l, _ in hits if (r, l) != (rel, ln))
+            warnings.append({'code': 'duplicate_term', 'page': rel, 'line': ln,
+                             'message': f'Glossary term or alias "{name}" is also defined at {others}; keep one definition.'})
+
     by_title: dict[str, list[str]] = {}
     for p in concept_paths:
         meta = parsed[p][0]
@@ -1568,6 +1945,21 @@ def main() -> None:
     p_check.add_argument('--summary', action='store_true', help='Print compact error/warning counts')
     p_check.add_argument('--json', action='store_true', help='Emit JSON output')
 
+    p_cold = commands.add_parser('coldread', help="Print a cold reader's brief for one page (run by the reader subagent)")
+    p_cold.add_argument('page', help='Wiki-relative or absolute page path')
+    p_cold.add_argument('--no-factcheck', action='store_true', help='Omit the fact check the brief hands on after the cold read')
+    p_cold.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
+    p_cold.add_argument('--config', type=Path, default=None, help='User config YAML path')
+
+    p_review = commands.add_parser('review', help='List the cold reads and fact checks uncommitted edits need')
+    p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
+    p_review.add_argument('--config', type=Path, default=None, help='User config YAML path')
+
+    p_fact = commands.add_parser('factcheck', help="Print a fact-checker's brief for one page (run by the checker subagent)")
+    p_fact.add_argument('page', help='Wiki-relative or absolute page path')
+    p_fact.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
+    p_fact.add_argument('--config', type=Path, default=None, help='User config YAML path')
+
     p_mv = commands.add_parser('mv', help='Move page(s) or folder(s), rewriting links and index.md entries')
     p_mv.add_argument('paths', nargs='+', metavar='src [src ...] dst', help='Wiki-relative (or absolute) source(s) and destination')
     p_mv.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
@@ -1631,7 +2023,7 @@ def main() -> None:
                 if st['agents_md']:
                     if 'agents_md_content' in st:
                         print(f'agents_md: {st["path"]}/AGENTS.md')
-                        print('--- AGENTS.md ---')
+                        print('--- AGENTS.md (overrides this skill\'s defaults) ---')
                         print(st['agents_md_content'].rstrip())
                         print('--- end AGENTS.md ---')
                     else:
@@ -1646,6 +2038,8 @@ def main() -> None:
                     if h['error_codes'] else ''
                 )
                 print(f'health: {h["pages"]} pages | {h["errors"]} errors{err_detail} | {h["warnings"]} warnings')
+                for step in st['next']:
+                    print(f'next: {step}')
                 if 'index' in st:
                     if st['index']:
                         print('index:')
@@ -1661,7 +2055,10 @@ def main() -> None:
                     )
                 if st.get('update'):
                     u = st['update']
-                    print(f'update: {u["current"]} → {u["latest"]} available (run: {u["command"]})')
+                    print(
+                        f'update: {u["current"]} → {u["latest"]} available (run: {u["command"]}); '
+                        'mention it to the user and offer to run it, never silently'
+                    )
                 if st.get('sync', {}).get('action') == 'conflict':
                     sys.exit(1)
         elif args.command == 'index':
@@ -1673,6 +2070,33 @@ def main() -> None:
             else:
                 for item in items:
                     print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
+        elif args.command == 'coldread':
+            cfg_path = args.config.expanduser() if args.config else default_config()
+            print(coldread_cmd(resolve_wiki(args.wiki, cfg_path), args.page, factcheck=not args.no_factcheck), end='')
+        elif args.command == 'factcheck':
+            cfg_path = args.config.expanduser() if args.config else default_config()
+            print(factcheck_cmd(resolve_wiki(args.wiki, cfg_path), args.page), end='')
+        elif args.command == 'review':
+            cfg_path = args.config.expanduser() if args.config else default_config()
+            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            min_words = int(load_config(cfg_path, wiki_path)['coldread_min_words'])
+            tasks = review_cmd(wiki_path, min_words)
+            for t in tasks:
+                if t['task'] == 'coldread':
+                    then = f' then fact check ({t["claims"]} claim{"s" if t["claims"] != 1 else ""})' if t['claims'] else ''
+                    print(f'{t["page"]} — cold read ({t["new_words"]} new words){then}: {t["message"]}')
+                elif t['task'] == 'factcheck':
+                    print(f'{t["page"]} — fact check ({t["claims"]} claim{"s" if t["claims"] != 1 else ""}): {t["message"]}')
+            skipped = [f'{t["page"]} ({t["new_words"]} new words)' for t in tasks if t['task'] == 'skip']
+            if skipped:
+                print(f'skipped (under {min_words} new words, no new claims, or a glossary): {", ".join(skipped)}')
+            unchecked = [f'{t["page"]} ({t["claims"]})' for t in tasks if t['task'] == 'unchecked']
+            if unchecked:
+                print(f'claims not fact-checked (footnote has no link): {", ".join(unchecked)}')
+            if any(t['task'] in ('coldread', 'factcheck') for t in tasks):
+                print(REVIEW_STEPS, end='')
+            else:
+                print('Nothing to review.')
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')

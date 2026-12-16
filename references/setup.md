@@ -40,3 +40,19 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 ## Watch out
 
 - **Never touch global or project agent configs silently:** Ask before editing global or project agent/MCP configuration files.
+
+## Configuration
+
+User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). `<wiki>/podarcis.yaml` overrides them per wiki and accepts only the eleven keys below (never add custom keys such as `sources:`). A key set in `podarcis.yaml` replaces the user value entirely, lists included, so copy any user entries you want to keep. Edit the user config when the user asks for all wikis, and `podarcis.yaml` (committed with the wiki) when they ask for one wiki or a team policy:
+
+- `max_lines` (300), `max_sections` (6), `max_pages_per_dir` (10), `max_paragraph_words` (140), `max_list_item_words` (40): limits that `check` warns about.
+- `coldread_min_words` (40): the words of new prose a page needs before `review` asks for a cold read (see Workflow step 5 in `SKILL.md`); `0` cold-reads every page with any new prose. `review` compares the wiki with the last commit sentence by sentence, so text that only moved does not count. It never cold-reads `index.md` or other reserved files, nor glossaries. It asks for a fact check, after the cold read, when a page has a new or re-cited claim (a footnoted sentence whose text or footnote changed) whose footnote has a link.
+- `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only, no general web search), or `open` (default: web search + `openalex_cli.py`). It governs how you search; `check` cannot see that, so teams that need enforcement also set `allowed_sources`.
+- `allowed_sources`: when non-empty, a strict allowlist of citation domains (e.g., `git.example.com`), URL prefixes (e.g., `https://git.example.com/team/docs` or `git.example.com/team/docs`), or regexes (`re:...` / `^...`); `check` warns `disallowed_source` on any other footnote URL.
+- `types`: when non-empty, the allowed frontmatter `type` values (exact match); `check` warns `unknown_type` on others.
+- `ignore_warnings`: a YAML list of warning codes to suppress; never affects errors.
+- `error_on_warnings`: a YAML list of warning codes to treat as errors (exit code 1), e.g. to block uncited prose in CI.
+
+A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter; those codes apply to that page only, on top of the wiki's.
+
+The user config alone may also hold `wikis` (registered wiki paths, managed by `podarcis.py setup`), `openalex_api_key` (used by `openalex_cli.py` when `OPENALEX_API_KEY` is unset), and `check_updates` (`true` by default; set `false` or `PODARCIS_NO_UPDATE_CHECK=1` to disable the daily GitHub release check in `open`). Never write any of those to `podarcis.yaml` (it is committed; `check` refuses them), and never print or repeat `openalex_api_key`.

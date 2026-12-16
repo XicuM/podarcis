@@ -87,6 +87,181 @@ def test_index_json_and_text_skips_reserved(wiki, tmp_path):
     assert 'alpha.md — [concept] Alpha: First concept in the wiki.' in proc.stdout
 
 
+def test_coldread_brief_shows_prose_and_linked_descriptions(wiki):
+    proc = run_cli('coldread', '-w', str(wiki), 'alpha.md')
+    assert proc.returncode == 0
+    brief = proc.stdout
+    assert brief.startswith('# Cold read')
+    assert '--- LINKED PAGES ---\n\n- Beta — Second concept in the wiki.\n' in brief
+    page = brief.split('--- PAGE: alpha.md ---')[1]
+    assert 'Alpha is a foundational concept.\n' in page
+    assert 'title: Alpha' not in page and '[^s1]' not in page and 'doi.org' not in page
+    assert page.rstrip().endswith('--- END ---')
+
+
+GLOSSARY = (
+    '---\ntype: glossary\ntitle: Terms\ndescription: Hover definitions.\ndef-type: consolidated\n---\n\n'
+    '# Foundation\n\n*groundwork, base layer*\n\nWhat other concepts rest on.[^g]\n\n---\n\n'
+    '# Gamma\n\nA term no page uses.\n\n%%END%%\n\n[^g]: Smith (2024) — [Docs](https://example.com/terms) (accessed 2026-01-01)\n'
+)
+
+
+def test_coldread_includes_only_glossary_entries_the_page_uses(wiki):
+    assert '--- GLOSSARY ---' not in podarcis.coldread_cmd(wiki, 'alpha.md')
+
+    (wiki / 'glossary.md').write_text(GLOSSARY, encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
+        (wiki / 'alpha.md').read_text(encoding='utf-8').replace('foundational concept', 'concept with a solid base layer'),
+        encoding='utf-8',
+    )
+    brief = podarcis.coldread_cmd(wiki, 'alpha.md')
+    assert '--- GLOSSARY ---\n\n# Foundation\n\n*groundwork, base layer*\n\nWhat other concepts rest on.\n\n--- PAGE: alpha.md ---' in brief
+    assert 'Gamma' not in brief and '%%END%%' not in brief
+
+
+def test_coldread_refuses_broken_links(wiki):
+    with (wiki / 'alpha.md').open('a', encoding='utf-8') as f:
+        f.write('See [Gone](./gone.md).\n')
+    with pytest.raises(FileNotFoundError, match='Broken link ./gone.md in alpha.md'):
+        podarcis.coldread_cmd(wiki, 'alpha.md')
+
+
+def commit_all(wiki):
+    git = lambda *a: subprocess.run(['git', '-C', str(wiki), *a], check=True, capture_output=True)
+    git('init', '-q')
+    git('add', '-A')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init')
+
+
+NEW_PROSE = (
+    'Gamma adds a second stage that filters noisy inputs before they reach the model. '
+    'Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce. '
+    'The filter removes about a third of the inputs in typical runs.[^g]\n\n'
+    '[^g]: Lee (2025) — [Report](./files/lee.pdf) (Section 3, full-text)\n'
+)
+
+
+def test_review_selects_pages_by_new_prose_and_claims(wiki):
+    with pytest.raises(ValueError, match='needs a Git work tree'):
+        podarcis.review_cmd(wiki)
+    (wiki / 'glossary.md').write_text(GLOSSARY, encoding='utf-8')
+    commit_all(wiki)
+    assert podarcis.review_cmd(wiki) == []
+
+    podarcis.mv_cmd(wiki, 'alpha.md', 'topic/')  # moved text and rewritten links are not new
+    (wiki / 'index.md').write_text((wiki / 'index.md').read_text(encoding='utf-8') + '\nA new index line.\n', encoding='utf-8')
+    beta = (wiki / 'beta.md').read_text(encoding='utf-8')
+    (wiki / 'beta.md').write_text(beta.replace('Beta builds on', 'Beta extends'), encoding='utf-8')
+    (wiki / 'gamma.md').write_text(
+        '---\ntype: concept\ntitle: Gamma\ndescription: Third.\n---\n\n# Gamma\n\n' + NEW_PROSE, encoding='utf-8')
+    (wiki / 'glossary.md').write_text(
+        GLOSSARY.replace('A term no page uses.', 'A term no page uses, ' + 'kept here for later pages and ' * 8 + 'tests.'),
+        encoding='utf-8')
+    tasks = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki)}
+    assert sorted(tasks) == [('beta.md', 'skip'), ('gamma.md', 'coldread'), ('glossary.md', 'skip')]
+    assert tasks[('beta.md', 'skip')]['new_words'] == 3
+    assert tasks[('gamma.md', 'coldread')]['new_words'] == 44
+    assert tasks[('gamma.md', 'coldread')]['claims'] == 1  # one subagent: the cold-read brief hands on the fact check
+    brief = podarcis.coldread_cmd(wiki, 'gamma.md')
+    assert brief.split('--- END ---')[1].strip().startswith('Next: this page also has claims to fact-check.')
+    assert f'factcheck -w "{wiki.resolve()}" "gamma.md"`' in brief
+    assert 'Next:' not in podarcis.coldread_cmd(wiki, 'gamma.md', factcheck=False)
+    assert 'Next:' not in run_cli('coldread', '--no-factcheck', '-w', str(wiki), 'gamma.md').stdout
+    assert {(t['page'], t['task']) for t in podarcis.review_cmd(wiki, coldread_min_words=3)} >= {('beta.md', 'coldread')}
+    assert tasks[('gamma.md', 'coldread')]['message'].endswith(f'coldread -w "{wiki.resolve()}" "gamma.md"` and follow its output.')
+
+    # A claim whose footnote has no link cannot be opened: it is listed as unchecked, and alone it starts no fact check.
+    (wiki / 'topic' / 'delta.md').write_text(
+        '---\ntype: concept\ntitle: Delta\ndescription: Fourth.\n---\n\n# Delta\n\nDelta runs nightly.[^n]\n\n[^n]: Team notes (2026)\n',
+        encoding='utf-8')
+    tasks = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki)}
+    assert tasks[('topic/delta.md', 'unchecked')]['claims'] == 1 and ('topic/delta.md', 'factcheck') not in tasks
+    out = run_cli('review', '-w', str(wiki)).stdout
+    assert 'claims not fact-checked (footnote has no link): topic/delta.md (1)' in out and 'Next:' in out
+
+    # Changing a cited number or a footnote's locator makes the claim new again, even below the cold-read threshold.
+    (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')
+    assert {(t['page'], t['task']) for t in podarcis.review_cmd(wiki)} >= {('beta.md', 'factcheck')}
+    assert ('beta.md', 'coldread') not in {(t['page'], t['task']) for t in podarcis.review_cmd(wiki)}
+
+
+def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
+    commit_all(wiki)
+    (wiki / 'topic').mkdir()
+    (wiki / 'topic' / 'gamma.md').write_text(
+        '---\ntype: concept\ntitle: Gamma\ndescription: Third.\n---\n\n# Gamma\n\n'
+        + NEW_PROSE.replace('./files', '../files').replace('\n\n[^g]', '\n\n| Model | Score |\n|---|---|\n| A | 0.9[^g] |\n\nGamma runs nightly.[^n]\n\n[^n]: Team notes (2026)\n[^g]'),
+        encoding='utf-8')
+    brief = podarcis.factcheck_cmd(wiki, 'topic/gamma.md')
+    assert brief.startswith('# Fact check') and '<scripts>' not in brief
+    claims = brief.split('--- CLAIMS: Gamma (topic/gamma.md) ---')[1]
+    assert claims == (
+        '\n\n1. "The filter removes about a third of the inputs in typical runs.[^g]"\n'
+        '   Preceded by: "Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce."\n'
+        f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/files/lee.pdf) (Section 3, full-text)\n\n'
+        '2. "| A | 0.9[^g] |"\n'
+        '   Preceded by: "| Model | Score |"\n'
+        f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/files/lee.pdf) (Section 3, full-text)\n\n'
+        '--- END ---\n'
+    )
+    with pytest.raises(ValueError, match='alpha.md has no new or re-cited claims'):
+        podarcis.factcheck_cmd(wiki, 'alpha.md')
+
+
+@pytest.mark.parametrize('ref,key', [
+    ('https://doi.org/10.1234/AB(c)', '10.1234_ab_c_'),
+    ('10.1234/x', '10.1234_x'),
+    ('https://arxiv.org/abs/2401.00001v2', '10.48550_arxiv.2401.00001'),
+    ('https://arxiv.org/pdf/2401.00001.pdf', '10.48550_arxiv.2401.00001'),
+    ('https://openalex.org/W123', 'w123'),
+    ('W123', 'w123'),
+    ('https://example.com/paper.pdf', None),
+])
+def test_source_key_names_papers_by_doi(ref, key):
+    assert podarcis.source_key(ref) == key
+
+
+def test_sources_dir_must_be_private(tmp_path):
+    folder = podarcis.sources_dir()
+    assert folder.parent == tmp_path and folder.stat().st_mode & 0o777 == 0o700
+    folder.chmod(0o777)
+    with pytest.raises(PermissionError, match='not a private folder'):
+        podarcis.sources_dir()
+
+
+def test_factcheck_points_to_local_copies(wiki):
+    commit_all(wiki)
+    (wiki / 'delta.md').write_text(
+        '---\ntype: concept\ntitle: Delta\ndescription: Fourth.\n---\n\n# Delta\n\n'
+        'Delta is fast.[^a] Delta is small.[^b]\n\n'
+        '[^a]: A (2024) — [arXiv](https://arxiv.org/abs/2401.00001) · [PDF](https://arxiv.org/pdf/2401.00001) (p. 2, full-text)\n'
+        '[^b]: B (2024) — [DOI](https://doi.org/10.9/b) (abstract-only)\n',
+        encoding='utf-8')
+    text = podarcis.sources_dir() / '10.48550_arxiv.2401.00001.md'
+    text.write_text('## Page 2\n\nDelta is fast.\n', encoding='utf-8')
+    brief = podarcis.factcheck_cmd(wiki, 'delta.md')
+    assert f'(p. 2, full-text)\n   Local copy: {text}\n' in brief
+    assert brief.count('Local copy:') == 1
+
+
+def test_check_glossary_skips_title_h1_and_flags_format_and_duplicates(wiki):
+    (wiki / 'glossary.md').write_text(GLOSSARY, encoding='utf-8')
+    (wiki / 'index.md').write_text((wiki / 'index.md').read_text(encoding='utf-8') + '- [Terms](./glossary.md)\n', encoding='utf-8')
+    report = podarcis.check_cmd(wiki)
+    assert not [w for w in report['warnings'] if w['page'] == 'glossary.md']
+
+    (wiki / 'more_terms.md').write_text(
+        GLOSSARY.replace('title: Terms', 'title: More terms').replace('# Foundation\n\n*groundwork, base layer*', '# Delta\n\n*Groundwork*')
+        .replace('# Gamma\n\nA term no page uses.', '# Epsilon\n\n## Details\n\n| a | b |\n\n[^x]: Early.'),
+        encoding='utf-8',
+    )
+    report = podarcis.check_cmd(wiki)
+    dupes = sorted((w['page'], w['line']) for w in report['warnings'] if w['code'] == 'duplicate_term')
+    assert dupes == [('glossary.md', 8), ('more_terms.md', 8)]
+    formats = [w['message'].split(';')[0] for w in report['warnings'] if w['code'] == 'glossary_format']
+    assert formats == ['Sub-heading inside a definition', 'Table inside a definition', 'Footnote definition before %%END%%']
+
+
 def test_check_clean_wiki_and_abstract_only_stats(wiki):
     report = podarcis.check_cmd(wiki)
     assert report['ok'] is True
@@ -398,6 +573,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'max_pages_per_dir': 10,
         'max_paragraph_words': 140,
         'max_list_item_words': 40,
+        'coldread_min_words': 40,
         'search_mode': 'academic',
         'allowed_sources': ['company.com', 'doi.org'],
         'types': [],
@@ -1886,6 +2062,7 @@ def test_update_check_detects_newer_release_and_caches(tmp_path, wiki, monkeypat
     podarcis.main()
     out = capsys.readouterr().out
     assert f'update: {podarcis.VERSION} → 99.0.0 available (run:' in out
+    assert '); mention it to the user and offer to run it, never silently\n' in out
 
 
 def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, monkeypatch, capsys):
@@ -2012,12 +2189,15 @@ def test_status_sync_pulls_then_skips_dirty_tree(tmp_path):
     st = json.loads(run_cli('open', '-w', str(clone), '--config', str(cfg), '--json').stdout)
     assert st['sync']['action'] == 'pulled'
     assert (clone / 'gamma.md').is_file()
-    assert 'sync: pulled' in run_cli('open', '-w', str(clone), '--config', str(cfg)).stdout
+    pulled = run_cli('open', '-w', str(clone), '--config', str(cfg)).stdout
+    assert 'sync: pulled' in pulled
+    assert 'Sync skipped' not in pulled
 
     # A dirty tree is never pulled and its uncommitted change survives untouched.
     (clone / 'gamma.md').write_text('# local edit\n', encoding='utf-8')
     st_dirty = json.loads(run_cli('open', '-w', str(clone), '--config', str(cfg), '--json').stdout)
     assert st_dirty['sync'] == {'action': 'skipped', 'reason': 'dirty'}
+    assert 'Sync skipped (uncommitted changes): ask the user before pulling.' in st_dirty['next']
     assert (clone / 'gamma.md').read_text(encoding='utf-8') == '# local edit\n'
 
 
@@ -2062,6 +2242,7 @@ def test_status_sync_conflict_exits_1_without_aborting(tmp_path):
     proc = run_cli('open', '-w', str(clone), '--config', str(cfg))
     assert proc.returncode == 1
     assert 'sync: conflict' in proc.stdout
+    assert 'next: Stop: ask the user how to resolve the sync conflict before doing anything else.\n' in proc.stdout
     assert 'health:' in proc.stdout
     assert any((clone / '.git' / name).exists() for name in ('rebase-merge', 'rebase-apply'))
 
@@ -2088,7 +2269,7 @@ def test_open_inlines_short_agents_md_and_truncates_long(tmp_path, wiki):
     assert st_short['agents_md_truncated'] is False
     assert 'Use footnotes.' in st_short['agents_md_content']
     text_short = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
-    assert '--- AGENTS.md ---\n# Rules\nUse footnotes.\n--- end AGENTS.md ---' in text_short
+    assert '--- AGENTS.md (overrides this skill\'s defaults) ---\n# Rules\nUse footnotes.\n--- end AGENTS.md ---' in text_short
 
     long_lines = '\n'.join(f'line {i}' for i in range(podarcis.OPEN_AGENTS_MD_LIMIT + 5)) + '\n'
     (wiki / 'AGENTS.md').write_text(long_lines, encoding='utf-8')
@@ -2097,3 +2278,45 @@ def test_open_inlines_short_agents_md_and_truncates_long(tmp_path, wiki):
     assert 'agents_md_content' not in st_long
     text_long = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
     assert f'>{podarcis.OPEN_AGENTS_MD_LIMIT} lines; read directly' in text_long
+
+
+SETUP_NEXT = 'Before editing, run: uv run "{script}" setup "{wiki}"'
+WRITING_NEXT = f'Before your first edit, read {SCRIPT.resolve().parent.parent / "references" / "writing.md"}.'
+READ_ONLY_NEXT = 'Read-only: answer from its pages; never edit, garden, commit, or push it, and tell the user so if they ask to.'
+
+
+def test_open_next_without_git_asks_for_setup_between_health_and_index(tmp_path, wiki):
+    cfg = tmp_path / 'config.yaml'
+    st = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
+    assert st['next'] == [SETUP_NEXT.format(script=SCRIPT.resolve(), wiki=wiki), WRITING_NEXT]
+    text = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
+    lines = text.splitlines()
+    health = next(i for i, line in enumerate(lines) if line.startswith('health:'))
+    assert lines[health + 1:health + 3] == [f'next: {step}' for step in st['next']]
+    assert lines[health + 3] == 'index:'
+
+
+def test_open_next_when_git_is_not_installed(tmp_path, wiki, monkeypatch):
+    monkeypatch.setattr(podarcis.shutil, 'which', lambda name: None)
+    steps = podarcis.open_cmd(wiki, tmp_path / 'config.yaml')['next']
+    assert steps[0] == 'Stop: ask the user to install git (https://git-scm.com/downloads).'
+    assert not any(step.startswith('Before editing, run:') for step in steps)
+
+
+def test_open_next_read_only_wiki(tmp_path, wiki):
+    cfg = tmp_path / 'config.yaml'
+    cfg.write_text(f'wikis:\n  ro:\n    path: {wiki}\n    read_only: true\n', encoding='utf-8')
+    assert podarcis.open_cmd(wiki, cfg)['next'] == [READ_ONLY_NEXT]
+    assert READ_ONLY_NEXT not in podarcis.open_cmd(wiki, tmp_path / 'other.yaml')['next']
+
+
+def test_open_next_offers_remote_only_when_missing(tmp_path, wiki):
+    cfg = tmp_path / 'config.yaml'
+    _git_run(wiki, 'init', '-q')
+    _git_run(wiki, 'add', '.')
+    _git_run(wiki, 'commit', '-q', '-m', 'init')
+    no_remote = f'No remote: when you finish, offer to connect one with: uv run "{SCRIPT.resolve()}" setup "{wiki}" --remote <url>'
+    assert podarcis.open_cmd(wiki, cfg)['next'] == [no_remote, WRITING_NEXT]
+
+    cfg, seed, clone = _wiki_with_upstream(tmp_path / 'up')
+    assert podarcis.open_cmd(clone, cfg)['next'] == [WRITING_NEXT]

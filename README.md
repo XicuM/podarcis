@@ -39,15 +39,6 @@ Podarcis is an AI agent skill for building and maintaining **[Open Knowledge For
 npx skills add XicuM/podarcis -g
 ```
 
-### Updating
-
-`podarcis.py open` checks for new GitHub releases once every 24 hours (opt out with `check_updates: false` in `~/.config/podarcis/config.yaml` or `PODARCIS_NO_UPDATE_CHECK=1`). To update an existing install:
-
-```bash
-npx skills update          # if installed via npx skills
-git -C <skill-dir> pull    # if installed via git clone
-```
-
 Once installed, just talk to your agent in plain English:
 
 | Task | Example prompt | What your agent does |
@@ -55,7 +46,7 @@ Once installed, just talk to your agent in plain English:
 | **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml"* | Creates and registers the folder with `index.md`, `.gitignore`, and Git. |
 | **Join a team wiki** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the wiki's health. |
 | **Follow a wiki read-only** | *"Add ~/wikis/lab as a read-only wiki"* | Only pulls and reads it; never edits, commits, or pushes. |
-| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, runs the checks, and commits locally. |
+| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks and reviews the result, and commits locally. |
 | **Compare sources** | *"Synthesize these three papers on LoRA into one page comparing them"* | Digests each source separately (in parallel subagents if available), then writes one coherent, cited page. |
 | **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the wiki and saves the source in the wiki's `AGENTS.md` for next time. |
 | **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. |
@@ -63,25 +54,70 @@ Once installed, just talk to your agent in plain English:
 | **Restrict sources** | *"In the lab wiki, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
 | **Maintain it nightly** | *"Set up nightly maintenance for the lab wiki"* | Configures an unattended agent that synthesizes new sources and gardens the wiki each night, opening a merge request for you to review ([guide](references/nightly.md)). |
 
-Your agent never pushes on its own: it commits locally and asks whether to push.
+### Updating
+
+Your agent tells you when a new release is out (checked once a day; turn off with `check_updates: false` in `~/.config/podarcis/config.yaml`). To update:
+
+```bash
+npx skills update          # if installed via npx skills
+git -C <skill-dir> pull    # if installed via git clone
+```
 
 ## How It Works
 
 ![Podarcis Architecture](docs/assets/architecture.png)
 
-You never need to run Podarcis's internal scripts yourself. Whenever you ask your agent to read, update, or garden a wiki, it automatically:
+You never run Podarcis's scripts yourself. For every request, your agent follows the skill's [workflow](SKILL.md#workflow):
 
-1. **Syncs & maps the wiki** so new knowledge fits into existing concept pages instead of creating duplicates.
-2. **Reads sources selectively** from PDFs, Office docs, OpenAlex, or connected MCP tools without committing bulky files to Git.
-3. **Runs deterministic health checks** before finishing—catching broken relative links, missing `#anchors`, out-of-sync footnotes, orphan pages, stale docs, and overgrown articles.
+```mermaid
+flowchart TD
+    U@{ shape: sl-rect, label: "User request" } --> O["1. Open and sync"]
+    O --> M["2. Map relevant pages"]
+    M --> Q{"Edit the wiki?"}
+    Q -->|no| a(["Answer citing pages"])
+    Q -->|yes| S["3. Read sources"]
+    SRC@{ shape: docs, label: "Sources: papers,<br/>docs, code" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| S
+    S --> I["4. Integrate"]
+    I --> V["5. Check, fix errors"]
+    V --> R@{ shape: procs, label: "<b>One subagent per edited page</b><br/>cold read, then fact check" }
+    R --> B{"Clear and<br/>supported?"}
+    B -->|no, under 3 reads| I
+    B -->|yes, or 3rd read| C["6. Commit pages"]
+    C --> P(["Report and ask to push"])
+    classDef sub stroke-dasharray: 6 4
+    class R sub
+```
 
-![Podarcis CLI Workflow](docs/assets/cli-workflow.png)
+1. **Open and sync:** pulls the latest wiki (only if your working tree is clean) and loads its rules, page index, and health.
+2. **Map:** finds the pages that already cover the topic, so new knowledge extends them instead of duplicating them. A question stops here: the agent answers from the wiki and links the pages it used.
+3. **Read sources:** reads only the relevant sections and figures, from temporary copies that are never committed.
+4. **Integrate:** rewrites or creates pages, citing every claim in a footnote.
+5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then each edited page goes to a fresh subagent that has none of the writer's context. It first **cold-reads** the page, seeing only the page and the descriptions of the pages it links, and reports where a reader would get lost; limiting what the reader knows works better than telling it who to be.[^balog_2026] Only then does it **fact-check** the new citations against their sources. The agent fixes what it reports, for at most two rounds, since a third made text more readable but less relevant.[^jung_2026]
+6. **Commit:** commits only the files it changed, then asks before pushing.
 
 ### Nightly Maintenance
 
 You can also run Podarcis unattended on a schedule to synthesize new sources, refresh stale pages, and garden the wiki—opening a merge request for human review ([guide](references/nightly.md)):
 
-![Podarcis Nightly Maintenance](docs/assets/nightly-workflow.png)
+```mermaid
+flowchart TD
+    T(["<b>Scheduler</b><br>Cron or CI"]) --> O{"Unmerged nightly/*<br>branch exists?"}
+    O -->|yes| X(["Stop"])
+    O -->|no| F["Fresh checkout of main"] --> K
+    SRC@{ shape: docs, label: "Sources" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| K["Run the enabled tasks:<br/>synthesize, refresh, simplify, garden"]
+    K --> CH{"Anything<br/>changed?"} -->|no| X
+    CH -->|yes| R@{ shape: procs, label: "<b>One subagent per edited page</b><br/>cold read, then fact check" }
+    R --> B{"Clear and<br/>supported?"}
+    B -->|no, under 3 reads| FX["Fix the articles<br/>and re-run check"]
+    FX --> R
+    B -->|yes, or 3rd read| E["Run check and fix errors<br/>(at most 5 rounds)"]
+    E --> MR@{ shape: doc, label: "Merge request with a report" }
+    MR --> CI["CI check job"] --> HU@{ shape: sl-rect, label: "Human reviews and merges" }
+    classDef sub stroke-dasharray: 6 4
+    class R sub
+```
+
+The report lists any errors `check` still finds and what the last cold reads and fact checks still flag. `main` is protected: the agent can only push its branch, and nothing merges without the CI `check` job passing and a human.
 
 ## Sources
 
@@ -121,6 +157,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages (`--max-pages-per-dir`). |
 | `max_paragraph_words` | `140` | Warn (`long_paragraph`) when a paragraph exceeds this many words (`--max-paragraph-words`). |
 | `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words (`--max-list-item-words`). |
+| `coldread_min_words` | `40` | Words of new prose a page needs before `podarcis.py review` lists it for a cold read; `0` cold-reads every page with any new prose. |
 | `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
 | `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
 | `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |
@@ -143,3 +180,6 @@ uv run --with pytest --with pyyaml --with httpx --with polite-http --with pymupd
 ## License
 
 Podarcis is licensed under [Apache-2.0](LICENSE); third-party notices are in [NOTICE.md](NOTICE.md).
+
+[^balog_2026]: Balog & Bakken (2026), "Act Like a 5th Grader is Not Enough" — [arXiv](https://arxiv.org/abs/2608.30033)
+[^jung_2026]: Jung et al. (2026), "No Reader Left Behind" — [arXiv](https://arxiv.org/abs/2605.28836)

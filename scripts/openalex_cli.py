@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # Modified for Podarcis: credentials from the environment or the Podarcis user config, installable entry point,
-# and HTTPS-only, bounded, atomic PDF downloads that never replace a file.
+# HTTPS-only, bounded, atomic PDF downloads that never replace a file, and a shared folder of downloaded,
+# extracted sources.
 # Upstream revision and license are recorded in ../NOTICE.md.
 
 """CLI tool for querying the OpenAlex API.
@@ -22,11 +23,13 @@ pagination handling, rate limit backoffs, and error checking.
 """
 
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = [
 #   "polite-http",
 #   "httpx",
 #   "pyyaml>=6.0",
+#   "pymupdf>=2.0",
+#   "pymupdf4llm>=2.0",
 # ]
 # ///
 
@@ -429,88 +432,117 @@ def _normalize_work_id(raw: str) -> str:
 
 
 def handle_download_pdf(args: argparse.Namespace) -> None:
-  """Fetches and saves the open-access PDF for a specific work.
+  """Fetches a work's open-access PDF into the shared sources folder and extracts its text.
 
-  Tries the OpenAlex content server first (requires an API key), then the PDF
-  URLs listed in the work's metadata. On success, prints the work's id, doi,
-  title, and the public `pdf_url` to cite next to the DOI: the location that
-  served the PDF, or `best_oa_location.pdf_url` when the content server did
-  (null means no public PDF exists, so keep the file under `files/`).
+  Files are named after the work's DOI (or W-number) in podarcis.sources_dir(), so a later call, or a
+  fact-checker reviewing the citation, reuses them instead of downloading again. Tries the OpenAlex content
+  server first (requires an API key), then the PDF URLs listed in the work's metadata. Prints the work's id,
+  doi, title, the public `pdf_url` to cite next to the DOI (the location that served the PDF, or
+  `best_oa_location.pdf_url` when the content server did; null means no public PDF exists, so keep the file
+  under `files/`), the `pdf` and `text` paths, and an outline of the text.
 
   Args:
       args: Parsed command-line arguments containing `id` (OpenAlex W-number,
-        work URL, or DOI), `output` (destination file path), and optional `api_key`.
+        work URL, or DOI) and optional `api_key`.
   """
+  import extract
+  import podarcis
+
   work_ref = _normalize_work_id(args.id)
-  if os.path.lexists(Path(args.output).expanduser()):
-    raise FileExistsError(f"Destination already exists: {args.output}.")
-  work = fetch_with_retry(
-      f"{BASE_URL}/works/{work_ref}", {}, api_key=args.api_key,
-      exit_on_error=False,
-  )
-  if work is None:
-    logging.error("Failed to fetch work metadata for %s.", args.id)
-    sys.exit(1)
-  w_id = str(work.get("id") or "").rstrip("/").rsplit("/", 1)[-1]
-  locations = [
-      work.get("best_oa_location"),
-      work.get("primary_location"),
-      *work.get("locations", []),
-  ]
-  best_pdf = (work.get("best_oa_location") or {}).get("pdf_url")
-
-  # Build the authenticated URL in a separate variable so the API key
-  # does not leak into log messages.
-  fetch_url = (
-      _build_url_with_api_key(f"{PDF_BASE_URL}/works/{w_id}.pdf", args.api_key)
-      if args.api_key and re.fullmatch(r"W[0-9]+", w_id)
-      else None
-  )
-  logging.info("Downloading PDF for %s to %s", args.id, args.output)
-  pdf_url = None
-  if fetch_url and _try_download_url(fetch_url, args.output):
-    downloaded = True
-    pdf_url = best_pdf
-  else:
-    downloaded = False
-    for url in dict.fromkeys(l.get("pdf_url") for l in locations if l):
-      if not url:
-        continue
-      logging.info("Attempting download from: %s", url)
-      if _try_download_url(url, args.output):
-        downloaded, pdf_url = True, url
-        break
-
-  if not downloaded:
-    logging.error(
-        "Could not download PDF for %s. The OpenAlex content server requires"
-        " an API key; if none is set, provide one via --api-key or"
-        " OPENALEX_API_KEY.",
-        args.id,
+  folder = podarcis.sources_dir()
+  key = podarcis.source_key(work_ref)  # known before any request when the input is a DOI
+  if not (key and (folder / f"{key}.json").is_file() and (folder / f"{key}.pdf").is_file()):
+    work = fetch_with_retry(
+        f"{BASE_URL}/works/{work_ref}", {}, api_key=args.api_key,
+        exit_on_error=False,
     )
-    for page in dict.fromkeys(
-        l.get("landing_page_url") for l in locations if l
-    ):
-      if page:
-        logging.info("Landing page to check manually: %s", page)
-    sys.exit(1)
+    if work is None:
+      logging.error("Failed to fetch work metadata for %s.", args.id)
+      sys.exit(1)
+    w_id = str(work.get("id") or "").rstrip("/").rsplit("/", 1)[-1]
+    key = podarcis.source_key(work.get("doi") or "") or podarcis.source_key(w_id)
+    if not key:
+      raise ValueError(f"OpenAlex returned neither a DOI nor a W-number for {args.id}.")
+    pdf_path = folder / f"{key}.pdf"
+    if not (folder / f"{key}.json").is_file():
+      pdf_path.unlink(missing_ok=True)  # a PDF without its metadata is left from an interrupted call
+    if not pdf_path.is_file():
+      locations = [
+          work.get("best_oa_location"),
+          work.get("primary_location"),
+          *work.get("locations", []),
+      ]
+      best_pdf = (work.get("best_oa_location") or {}).get("pdf_url")
+      # Build the authenticated URL in a separate variable so the API key
+      # does not leak into log messages.
+      fetch_url = (
+          _build_url_with_api_key(f"{PDF_BASE_URL}/works/{w_id}.pdf", args.api_key)
+          if args.api_key and re.fullmatch(r"W[0-9]+", w_id)
+          else None
+      )
+      logging.info("Downloading PDF for %s to %s", args.id, pdf_path)
+      pdf_url = None
+      if fetch_url and _try_download_url(fetch_url, str(pdf_path)):
+        downloaded = True
+        pdf_url = best_pdf
+      else:
+        downloaded = False
+        for url in dict.fromkeys(l.get("pdf_url") for l in locations if l):
+          if not url:
+            continue
+          logging.info("Attempting download from: %s", url)
+          if _try_download_url(url, str(pdf_path)):
+            downloaded, pdf_url = True, url
+            break
 
-  logging.info("Successfully downloaded PDF to %s", args.output)
-  authors = [
-      name
-      for a in (work.get("authorships") or [])
-      if isinstance(a, dict)
-      and isinstance(a.get("author"), dict)
-      and (name := a["author"].get("display_name"))
-  ]
-  print_json({
-      "id": work.get("id"),
-      "doi": work.get("doi"),
-      "title": work.get("display_name"),
-      "publication_year": work.get("publication_year"),
-      "authors": authors,
-      "pdf_url": pdf_url,
-  })
+      if not downloaded:
+        logging.error(
+            "Could not download PDF for %s. The OpenAlex content server requires"
+            " an API key; if none is set, provide one via --api-key or"
+            " OPENALEX_API_KEY.",
+            args.id,
+        )
+        for page in dict.fromkeys(
+            l.get("landing_page_url") for l in locations if l
+        ):
+          if page:
+            logging.info("Landing page to check manually: %s", page)
+        sys.exit(1)
+
+      logging.info("Successfully downloaded PDF to %s", pdf_path)
+      authors = [
+          name
+          for a in (work.get("authorships") or [])
+          if isinstance(a, dict)
+          and isinstance(a.get("author"), dict)
+          and (name := a["author"].get("display_name"))
+      ]
+      (folder / f"{key}.json").write_text(json.dumps({
+          "id": work.get("id"),
+          "doi": work.get("doi"),
+          "title": work.get("display_name"),
+          "publication_year": work.get("publication_year"),
+          "authors": authors,
+          "pdf_url": pdf_url,
+      }, ensure_ascii=False), encoding="utf-8")
+
+  meta = json.loads((folder / f"{key}.json").read_text(encoding="utf-8"))
+  key = podarcis.source_key(meta.get("doi") or "") or key  # report the work's own name, not an alias it was found by
+  pdf_path, text_path = folder / f"{key}.pdf", folder / f"{key}.md"
+  if not text_path.is_file():
+    try:
+      text_path.write_text(extract.extract_cmd(pdf_path), encoding="utf-8")
+    except Exception as e:  # keep the PDF even when it has no extractable text (e.g. a scan)
+      logging.warning("Text extraction failed: %s", e)
+  # A footnote may cite the work by another name (an arXiv URL for a journal DOI): link the files under each.
+  for alias in {podarcis.source_key(work_ref), podarcis.source_key(meta.get("pdf_url") or "")} - {None, key}:
+    for ext in ("pdf", "md", "json"):
+      if (folder / f"{key}.{ext}").is_file() and not (folder / f"{alias}.{ext}").exists():
+        os.link(folder / f"{key}.{ext}", folder / f"{alias}.{ext}")
+  print_json({**meta, "pdf": str(pdf_path), "text": str(text_path) if text_path.is_file() else None})
+  if text_path.is_file():
+    print()
+    print(extract.build_outline(text_path.read_text(encoding="utf-8")))
 
 
 def handle_filter(args: argparse.Namespace) -> None:
@@ -671,7 +703,6 @@ def main(argv: Sequence[str] | None = None) -> None:
       "id",
       help="OpenAlex W-number (e.g., W2741809807), work URL, or DOI",
   )
-  parser_pdf.add_argument("output", help="Output file path (e.g., paper.pdf)")
   parser_pdf.set_defaults(func=handle_download_pdf)
 
   # Filter Command

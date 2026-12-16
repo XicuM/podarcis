@@ -1,6 +1,7 @@
 """Wiki and PDF fixtures for Podarcis tests."""
 
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ def isolate_user_config(monkeypatch, tmp_path):
     """Keep the developer's ~/.config/podarcis files out of every test (and CLI subprocess)."""
     monkeypatch.setenv('PODARCIS_CONFIG', str(tmp_path / 'user-config.yaml'))
     monkeypatch.setenv('PODARCIS_NO_UPDATE_CHECK', '1')
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))  # the shared sources folder lives in the temp folder
 
 
 @pytest.fixture
