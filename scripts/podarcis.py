@@ -227,7 +227,7 @@ def resolve_wiki(target: str | None) -> Path:
         )
     raise ValueError(
         f'Specify a wiki name or path (or run inside a wiki). No wiki is registered: set one up first with '
-        f'uv run "{Path(__file__).resolve()}" setup <path> [--remote <url>].'
+        f'uv run "{Path(__file__).resolve()}" setup <name> <path> [--remote <url>].'
     )
 
 
@@ -350,8 +350,8 @@ def wikis_cmd() -> list[dict[str, object]]:
 
 
 def setup_cmd(
+    name: str,
     path: Path,
-    name: str | None = None,
     description: str | None = None,
     read_only: bool = False,
     remote_url: str | None = None,
@@ -378,16 +378,18 @@ def setup_cmd(
         if not top and read_only:
             raise ValueError(f'{wiki_path} is not a Git repo; a read-only wiki cannot get a remote.')
         add_origin = not origin
-    # The slug names the wiki-<slug> skill, so it follows the Agent Skills name rules (lowercase, digits, hyphens).
-    slug = re.sub(r'[^a-z0-9]+', '-', (name or wiki_path.name).lower())[:59].strip('-') or 'wiki'
+    # The name becomes the wiki-<name> skill, so it follows the Agent Skills name rules.
+    if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', name) or len(name) > 59:
+        raise ValueError(f'Invalid wiki name {name!r}: use up to 59 lowercase letters, digits, and single hyphens (e.g. ml-notes).')
+    slug = name
     entries = load_registry()
     stub_dir = Path.home() / '.agents' / 'skills' / f'wiki-{slug}'
     if slug in entries and Path(entries[slug]['path']).expanduser().resolve() != wiki_path:
         raise ValueError(
-            f'Wiki name {slug!r} is already registered to {entries[slug]["path"]}; pass --name to choose another.'
+            f'Wiki name {slug!r} is already registered to {entries[slug]["path"]}; choose another name.'
         )
     if slug not in entries and stub_dir.exists():
-        raise ValueError(f'{stub_dir} exists and is not a Podarcis wiki; pass --name to choose another.')
+        raise ValueError(f'{stub_dir} exists and is not a Podarcis wiki; choose another name.')
     # The description is the skill's trigger text: agents pick the wiki by matching their task against it.
     if description is not None:
         desc = description.strip().rstrip('.') + '.'
@@ -1365,7 +1367,7 @@ def open_cmd(
     if not result['git_installed']:
         steps.append('Stop: ask the user to install git (https://git-scm.com/downloads).')
     elif git is None and not read_only:
-        steps.append(f'Before editing, run: uv run "{script}" setup "{wiki}"')
+        steps.append(f'Before editing, run: uv run "{script}" setup {reg_name or "<name>"} "{wiki}"')
     if sync_result == {'action': 'skipped', 'reason': 'dirty'}:
         steps.append('Sync skipped (uncommitted changes): ask the user before pulling.')
     if sync_result and sync_result['action'] == 'conflict':
@@ -1374,7 +1376,7 @@ def open_cmd(
         steps.append('Read-only: answer from its pages; never edit, garden, commit, or push it, and tell the user so if they ask to.')
     else:
         if git is not None and not git['has_remote']:
-            steps.append(f'No remote: when you finish, offer to connect one with: uv run "{script}" setup "{wiki}" --remote <url>')
+            steps.append(f'No remote: when you finish, offer to connect one with: uv run "{script}" setup {reg_name or "<name>"} "{wiki}" --remote <url>')
         steps.append(f'Before your first edit, read {script.parent.parent / "references" / "writing.md"}.')
     result['next'] = steps
     items = index_cmd(wiki)
@@ -2017,8 +2019,8 @@ def main() -> None:
     p_wikis.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_setup = commands.add_parser('setup', help='Create, clone, or register a wiki in one step')
+    p_setup.add_argument('name', help='Short wiki name, e.g. ml-notes (the skill becomes wiki-<name>)')
     p_setup.add_argument('path', type=Path, help='Local directory for the wiki')
-    p_setup.add_argument('--name', default=None, help='Short wiki slug (defaults to slugified folder name)')
     p_setup.add_argument('--description', default=None, help='One-line wiki description')
     p_setup.add_argument('--remote', dest='remote_url', default=None, help='Git URL of the wiki remote: cloned into a new or empty path, added as origin to an existing one')
     p_setup.add_argument(
@@ -2104,7 +2106,7 @@ def main() -> None:
                 script = Path(__file__).resolve()
                 for v in entries:
                     if v['stale']:
-                        print(f'next: refresh the {v["name"]} skill: uv run "{script}" setup "{v["path"]}" --name {v["name"]}'
+                        print(f'next: refresh the {v["name"]} skill: uv run "{script}" setup {v["name"]} "{v["path"]}"'
                               + (' --read-only' if v['read_only'] else ''))
                 # Wikis registered before 0.7.0 lived under wikis: in config.yaml.
                 cfg_path = args.config.expanduser() if args.config else default_config()
@@ -2116,13 +2118,13 @@ def main() -> None:
                         continue
                     desc = f' --description "{info["description"]}"' if info.get('description') else ''
                     ro = ' --read-only' if info.get('read_only') else ''
-                    print(f'next: migrate {name} from {cfg_path}: uv run "{script}" setup "{info.get("path")}" --name {name}{desc}{ro}')
+                    print(f'next: migrate {name} from {cfg_path}: uv run "{script}" setup {name} "{info.get("path")}"{desc}{ro}')
                 if legacy:
                     print(f'next: once migrated, delete the wikis: key from {cfg_path}')
         elif args.command == 'setup':
             result = setup_cmd(
+                args.name,
                 args.path,
-                name=args.name,
                 description=args.description,
                 read_only=args.read_only,
                 remote_url=args.remote_url,

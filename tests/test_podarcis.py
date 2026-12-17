@@ -481,7 +481,7 @@ def test_setup_create_register_and_clone(tmp_path):
 
     # 1. Create a new wiki
     new_v = tmp_path / 'My Science Wiki'
-    res = podarcis.setup_cmd(new_v)
+    res = podarcis.setup_cmd('my-science-wiki', new_v)
     assert res['mode'] == 'created'
     assert res['name'] == 'my-science-wiki'
     stub = Path.home() / '.agents' / 'skills' / 'wiki-my-science-wiki' / 'SKILL.md'
@@ -501,8 +501,7 @@ def test_setup_create_register_and_clone(tmp_path):
     existing_v.mkdir(parents=True)
     (existing_v / 'index.md').write_text('# Existing wiki\n', encoding='utf-8')
     proc = run_cli(
-        'setup', str(existing_v),
-        '--name', 'custom',
+        'setup', 'custom', str(existing_v),
         '--description', 'Existing wiki',
         '--json',
     )
@@ -524,7 +523,7 @@ def test_setup_create_register_and_clone(tmp_path):
         check=True,
     )
     cloned_v = tmp_path / 'Cloned'
-    clone_res = podarcis.setup_cmd(cloned_v, remote_url=str(new_v))
+    clone_res = podarcis.setup_cmd('cloned', cloned_v, remote_url=str(new_v))
     assert clone_res['mode'] == 'cloned'
     assert clone_res['read_only'] is False
     assert (cloned_v / 'index.md').is_file()
@@ -532,7 +531,7 @@ def test_setup_create_register_and_clone(tmp_path):
 
 def test_setup_read_only(tmp_path):
     src_v = tmp_path / 'TeamWiki'
-    podarcis.setup_cmd(src_v)
+    podarcis.setup_cmd('teamwiki', src_v)
     subprocess.run(['git', '-C', str(src_v), 'add', '.'], check=True)
     subprocess.run(
         [
@@ -545,7 +544,7 @@ def test_setup_read_only(tmp_path):
 
     ro_v = tmp_path / 'TeamWikiRO'
     proc = run_cli(
-        'setup', str(ro_v),
+        'setup', 'teamwikiro', str(ro_v),
         '--remote', str(src_v),
         '--read-only',
         '--json',
@@ -565,11 +564,11 @@ def test_setup_read_only(tmp_path):
 
     # A new read-only wiki with nothing to clone is refused
     with pytest.raises(ValueError, match='needs --remote'):
-        podarcis.setup_cmd(tmp_path / 'EmptyRO', read_only=True)
+        podarcis.setup_cmd('emptyro', tmp_path / 'EmptyRO', read_only=True)
     assert not (tmp_path / 'EmptyRO').exists()
 
     # Re-registering without --read-only clears the flag
-    rw_res = podarcis.setup_cmd(ro_v, read_only=False)
+    rw_res = podarcis.setup_cmd('teamwikiro', ro_v, read_only=False)
     assert rw_res['read_only'] is False
     assert 'podarcis-read-only' not in stub('teamwikiro')['metadata']
 
@@ -902,9 +901,9 @@ def test_check_stale_after_datetime_and_ignores_hidden_dir(wiki):
 def test_setup_rejects_slug_collision(tmp_path):
     v1 = tmp_path / 'work' / 'wiki'
     v2 = tmp_path / 'personal' / 'wiki'
-    podarcis.setup_cmd(v1)
+    podarcis.setup_cmd('wiki', v1)
     with pytest.raises(ValueError, match='already registered'):
-        podarcis.setup_cmd(v2)
+        podarcis.setup_cmd('wiki', v2)
 
 
 def test_check_ignores_nested_and_indented_fences(wiki):
@@ -1241,7 +1240,7 @@ def test_setup_clone_empty_remote_scaffolds_new_wiki(tmp_path):
     remote = tmp_path / 'remote.git'
     subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
     wiki = tmp_path / 'New'
-    res = podarcis.setup_cmd(wiki, remote_url=str(remote))
+    res = podarcis.setup_cmd('new', wiki, remote_url=str(remote))
     assert res['mode'] == 'cloned'
     assert res['git_initialized'] is False
     assert (wiki / 'index.md').is_file()
@@ -1261,15 +1260,15 @@ def test_setup_remote_clones_new_paths_and_attaches_to_existing(tmp_path):
     ).stdout.strip()
 
     # New path: cloned, so origin is set
-    res = podarcis.setup_cmd(tmp_path / 'New', remote_url=url)
+    res = podarcis.setup_cmd('new', tmp_path / 'New', remote_url=url)
     assert res['mode'] == 'cloned' and res['has_remote'] is True
 
     # Existing git wiki without a remote: re-running setup adds it; same URL again is a no-op
     local = tmp_path / 'Local'
-    assert podarcis.setup_cmd(local)['has_remote'] is False
-    res = podarcis.setup_cmd(local, remote_url=url)
+    assert podarcis.setup_cmd('local', local)['has_remote'] is False
+    res = podarcis.setup_cmd('local', local, remote_url=url)
     assert res['mode'] == 'registered' and origin(local) == url
-    assert podarcis.setup_cmd(local, remote_url=url)['has_remote'] is True
+    assert podarcis.setup_cmd('local', local, remote_url=url)['has_remote'] is True
 
     # Not pushed yet (no upstream) until the first `git push -u origin HEAD`
     git = lambda *a: subprocess.run(
@@ -1286,21 +1285,21 @@ def test_setup_remote_clones_new_paths_and_attaches_to_existing(tmp_path):
     plain = tmp_path / 'Plain'
     plain.mkdir()
     (plain / 'existing.txt').write_text('keep', encoding='utf-8')
-    res = podarcis.setup_cmd(plain, remote_url=url)
+    res = podarcis.setup_cmd('plain', plain, remote_url=url)
     assert res['git_initialized'] is True and origin(plain) == url
     assert (plain / 'existing.txt').read_text(encoding='utf-8') == 'keep'
     assert not (plain / 'index.md').exists()
 
     # Rejected, leaving the repo untouched: different origin, or nested in a larger repo
     with pytest.raises(ValueError, match='already has origin'):
-        podarcis.setup_cmd(local, remote_url='https://example.com/other.git')
+        podarcis.setup_cmd('local', local, remote_url='https://example.com/other.git')
     assert origin(local) == url
     outer = tmp_path / 'outer'
     subprocess.run(['git', 'init', '-q', str(outer)], check=True)
     (outer / 'wiki').mkdir()
     (outer / 'wiki' / 'index.md').write_text('# wiki\n', encoding='utf-8')
     with pytest.raises(ValueError, match='inside the Git repo'):
-        podarcis.setup_cmd(outer / 'wiki', remote_url=url)
+        podarcis.setup_cmd('outer', outer / 'wiki', remote_url=url)
     assert subprocess.run(['git', '-C', str(outer), 'remote'], capture_output=True, text=True).stdout == ''
 
 
@@ -1309,20 +1308,20 @@ def test_setup_enforces_git_without_nesting(tmp_path):
     plain = tmp_path / 'Plain'
     plain.mkdir()
     (plain / 'index.md').write_text('# Plain\n', encoding='utf-8')
-    res = podarcis.setup_cmd(plain)
+    res = podarcis.setup_cmd('plain', plain)
     assert res['mode'] == 'registered'
     assert res['git_initialized'] is True
     assert (plain / '.git').is_dir()
 
     # Re-running setup on a versioned wiki is a no-op for Git
-    assert podarcis.setup_cmd(plain)['git_initialized'] is False
+    assert podarcis.setup_cmd('plain', plain)['git_initialized'] is False
 
     # A wiki inside an existing repo reuses it instead of nesting a new one
     for mode, path in [('registered', plain / 'notes'), ('created', plain / 'wiki')]:
         if mode == 'registered':
             path.mkdir()
             (path / 'index.md').write_text('# Notes\n', encoding='utf-8')
-        res = podarcis.setup_cmd(path, name=path.name)
+        res = podarcis.setup_cmd(path.name, path)
         assert res['mode'] == mode
         assert res['git_initialized'] is False
         assert not (path / '.git').exists()
@@ -1332,7 +1331,7 @@ def test_setup_enforces_git_without_nesting(tmp_path):
     ro = tmp_path / 'ReadOnly'
     ro.mkdir()
     (ro / 'index.md').write_text('# RO\n', encoding='utf-8')
-    res = podarcis.setup_cmd(ro, read_only=True)
+    res = podarcis.setup_cmd('readonly', ro, read_only=True)
     assert res['git_initialized'] is False
     assert not (ro / '.git').exists()
 
@@ -1356,7 +1355,7 @@ def test_missing_git_is_reported_not_mistaken_for_no_repo(tmp_path, wiki, monkey
     cfg = tmp_path / 'cfg.yaml'
     assert 'git: not installed' in run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
     assert json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)['git_installed'] is False
-    proc = run_cli('setup', str(tmp_path / 'new'))
+    proc = run_cli('setup', 'new', str(tmp_path / 'new'))
     assert proc.returncode == 1
     assert 'git is not installed' in proc.stderr
 
@@ -2003,7 +2002,7 @@ def test_resolve_wiki_needs_registry_or_marker(tmp_path, monkeypatch):
     docs.mkdir()
     (docs / 'index.md').write_text('# Docs\n', encoding='utf-8')
     monkeypatch.chdir(docs)
-    with pytest.raises(ValueError, match='No wiki is registered: set one up first with .* setup <path>'):
+    with pytest.raises(ValueError, match='No wiki is registered: set one up first with .* setup <name> <path>'):
         podarcis.resolve_wiki(None)
     a, b = register('a', tmp_path / 'a'), register('b', tmp_path / 'b', 'Bees')
     with pytest.raises(ValueError, match=r'Registered wikis: a, b \(Bees\)\. Pick the one whose description fits the topic'):
@@ -2016,7 +2015,7 @@ def test_resolve_wiki_needs_registry_or_marker(tmp_path, monkeypatch):
 
 def test_setup_writes_a_skill_stub_and_links_it_for_claude_code(tmp_path, wiki):
     (Path.home() / '.claude').mkdir(parents=True)
-    podarcis.setup_cmd(wiki, name='Demo Notes', description='Demo topics.')
+    podarcis.setup_cmd('demo-notes', wiki, description='Demo topics.')
     stub_dir = Path.home() / '.agents' / 'skills' / 'wiki-demo-notes'
     fm, _, _ = podarcis.read_front_matter(stub_dir / 'SKILL.md')
     assert fm == {
@@ -2035,15 +2034,20 @@ def test_setup_writes_a_skill_stub_and_links_it_for_claude_code(tmp_path, wiki):
     link.unlink()
     link.symlink_to(tmp_path / 'gone')
     assert podarcis.wikis_cmd()[0]['stale'] is True
-    assert podarcis.setup_cmd(wiki, name='demo-notes')['description'] == f'Demo topics. {podarcis.WIKI_TRIGGER}'
+    assert podarcis.setup_cmd('demo-notes', wiki)['description'] == f'Demo topics. {podarcis.WIKI_TRIGGER}'
     assert link.resolve() == stub_dir.resolve()
+
+    # Names must already be valid skill names: never silently rewritten
+    for bad in ('Demo Notes', 'tmu_wiki', '-x', 'a--b'):
+        with pytest.raises(ValueError, match='Invalid wiki name'):
+            podarcis.setup_cmd(bad, wiki)
 
     # A skill of the same name that is not a wiki stub is never overwritten
     other = Path.home() / '.agents' / 'skills' / 'wiki-other'
     other.mkdir()
     (other / 'SKILL.md').write_text('---\nname: wiki-other\ndescription: Mine.\n---\n', encoding='utf-8')
     with pytest.raises(ValueError, match='is not a Podarcis wiki'):
-        podarcis.setup_cmd(tmp_path / 'other')
+        podarcis.setup_cmd('other', tmp_path / 'other')
 
 
 def test_legacy_config_wikis_warn_and_print_migration(tmp_path, wiki):
@@ -2055,7 +2059,7 @@ def test_legacy_config_wikis_warn_and_print_migration(tmp_path, wiki):
     assert podarcis.load_config(cfg, wiki, warnings=warnings)['search_mode'] == 'academic'
     assert [w['code'] for w in warnings] == ['legacy_wikis']
     out = run_cli('wikis', '--config', str(cfg)).stdout
-    assert f'next: migrate demo from {cfg}: uv run "{SCRIPT}" setup "{wiki}" --name demo --description "Demo" --read-only' in out
+    assert f'next: migrate demo from {cfg}: uv run "{SCRIPT}" setup demo "{wiki}" --description "Demo" --read-only' in out
     assert 'delete the wikis: key' in out
 
 
@@ -2188,12 +2192,12 @@ def _wiki_with_upstream(tmp_path: Path) -> tuple[Path, Path, Path]:
     remote = tmp_path / 'remote.git'
     subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
     seed = tmp_path / 'seed'
-    podarcis.setup_cmd(seed, remote_url=str(remote))
+    podarcis.setup_cmd('seed', seed, remote_url=str(remote))
     _git_run(seed, 'add', '.')
     _git_run(seed, 'commit', '-q', '-m', 'init')
     _git_run(seed, 'push', '-q', '-u', 'origin', 'HEAD')
     clone = tmp_path / 'clone'
-    podarcis.setup_cmd(clone, remote_url=str(remote))
+    podarcis.setup_cmd('clone', clone, remote_url=str(remote))
     return cfg, seed, clone
 
 
@@ -2345,7 +2349,7 @@ def test_open_inlines_short_agents_md_and_truncates_long(tmp_path, wiki):
     assert f'>{podarcis.OPEN_AGENTS_MD_LIMIT} lines; read directly' in text_long
 
 
-SETUP_NEXT = 'Before editing, run: uv run "{script}" setup "{wiki}"'
+SETUP_NEXT = 'Before editing, run: uv run "{script}" setup <name> "{wiki}"'
 WRITING_NEXT = f'Before your first edit, read {SCRIPT.resolve().parent.parent / "references" / "writing.md"}.'
 READ_ONLY_NEXT = 'Read-only: answer from its pages; never edit, garden, commit, or push it, and tell the user so if they ask to.'
 
@@ -2381,7 +2385,7 @@ def test_open_next_offers_remote_only_when_missing(tmp_path, wiki):
     _git_run(wiki, 'init', '-q')
     _git_run(wiki, 'add', '.')
     _git_run(wiki, 'commit', '-q', '-m', 'init')
-    no_remote = f'No remote: when you finish, offer to connect one with: uv run "{SCRIPT.resolve()}" setup "{wiki}" --remote <url>'
+    no_remote = f'No remote: when you finish, offer to connect one with: uv run "{SCRIPT.resolve()}" setup <name> "{wiki}" --remote <url>'
     assert podarcis.open_cmd(wiki, cfg)['next'] == [no_remote, WRITING_NEXT]
 
     cfg, seed, clone = _wiki_with_upstream(tmp_path / 'up')

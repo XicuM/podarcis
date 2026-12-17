@@ -19,7 +19,7 @@ Registered wikis live anywhere on disk. Each one is a `wiki-<name>` skill in `~/
 
 ```bash
 uv run scripts/podarcis.py wikis
-uv run scripts/podarcis.py setup <path> [--remote <url>] [--read-only]
+uv run scripts/podarcis.py setup <name> <path> [--remote <url>] [--description "<topics>"] [--read-only]
 ```
 
 **Configuration.** The user config sets defaults for all wikis, and `<wiki-path>/podarcis.yaml` overrides them per wiki. Read [Configuration](references/setup.md#configuration) before editing either. Two keys govern search on every task:
