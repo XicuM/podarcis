@@ -24,12 +24,13 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.6.0'
+VERSION = '0.7.0'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
 OPEN_INDEX_LIMIT = 100
 OPEN_AGENTS_MD_LIMIT = 150
+WIKI_TRIGGER = 'Use when a task touches these topics: consult this wiki before answering or writing, and cite its pages.'
 SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
 RELEASE_TAG_RE = re.compile(r'/releases/tag/v?(\d+\.\d+\.\d+)(?:[/?#]|$)')
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
@@ -45,7 +46,6 @@ KNOWN_CONFIG_KEYS = frozenset({
     'ignore_warnings',
     'error_on_warnings',
     'openalex_api_key',
-    'wikis',
     'check_updates',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
@@ -118,7 +118,14 @@ def load_config(
         if warnings is not None:
             label = 'podarcis.yaml' if wiki is not None and path == wiki / 'podarcis.yaml' else str(path)
             for key in raw:
-                if key not in KNOWN_CONFIG_KEYS:
+                if key == 'wikis':
+                    warnings.append({
+                        'code': 'legacy_wikis',
+                        'page': label,
+                        'message': f'wikis in {label} is no longer read: each wiki is now a wiki-<name> skill. '
+                                   'Run `podarcis.py wikis` for the setup commands that migrate them, then delete the key.',
+                    })
+                elif key not in KNOWN_CONFIG_KEYS:
                     warnings.append({
                         'code': 'unknown_config_key',
                         'page': label,
@@ -156,10 +163,6 @@ def load_config(
                     f'move it to {config_path} or the OPENALEX_API_KEY environment variable.'
                 )
             cfg['openalex_api_key'] = str(raw['openalex_api_key']).strip() or None
-        if raw.get('wikis') is not None and wiki is not None and path == wiki / 'podarcis.yaml':
-            raise ValueError(
-                f'wikis must not be in {path}; register wikis in {config_path}.'
-            )
         if 'check_updates' in raw and raw['check_updates'] is not None:
             if wiki is not None and path == wiki / 'podarcis.yaml':
                 raise ValueError(f'check_updates must not be in {path}; set it in {config_path}.')
@@ -179,38 +182,25 @@ def load_config(
     return cfg
 
 
-def load_registry(config_path: Path) -> dict[str, dict[str, object]]:
-    """Load wikis mapping from config.yaml into {name: {'path': ..., 'description': ..., 'read_only': ...}}."""
-    if not config_path.is_file():
-        return {}
-    raw = yaml.safe_load(config_path.read_text(encoding='utf-8'))
-    if raw is None:
-        return {}
-    if not isinstance(raw, dict):
-        raise ValueError(f'Config at {config_path} must be a YAML mapping.')
-    wikis_raw = raw.get('wikis')
-    if wikis_raw is None:
-        return {}
-    if not isinstance(wikis_raw, dict):
-        raise ValueError(f'wikis in {config_path} must be a YAML mapping.')
+def load_registry() -> dict[str, dict[str, object]]:
+    """Registered wikis are the wiki-<name> skill stubs in ~/.agents/skills whose metadata carries a podarcis-path."""
     entries: dict[str, dict[str, object]] = {}
-    for name, val in wikis_raw.items():
-        if isinstance(val, str):
-            entries[str(name)] = {'path': val, 'description': '', 'read_only': False}
-        elif isinstance(val, dict) and isinstance(val.get('path'), str):
-            entries[str(name)] = {
-                'path': val['path'],
-                'description': str(val.get('description') or ''),
-                'read_only': bool(val.get('read_only', False)),
+    for stub in sorted((Path.home() / '.agents' / 'skills').glob('wiki-*/SKILL.md')):
+        fm = read_front_matter(stub)[0] or {}
+        meta = fm.get('metadata')
+        if isinstance(meta, dict) and isinstance(meta.get('podarcis-path'), str):
+            entries[stub.parent.name.removeprefix('wiki-')] = {
+                'path': meta['podarcis-path'],
+                'description': str(fm.get('description') or ''),
+                'read_only': str(meta.get('podarcis-read-only', '')).lower() == 'true',
+                'skill': stub,
             }
-        else:
-            raise ValueError(f'Invalid registry entry for {name!r}.')
     return entries
 
 
-def resolve_wiki(target: str | None, config_path: Path) -> Path:
+def resolve_wiki(target: str | None) -> Path:
     """Resolve a registered wiki name, path, or auto-detect from cwd / single-wiki registry."""
-    entries = load_registry(config_path)
+    entries = load_registry()
     if target is not None:
         if target in entries:
             return Path(entries[target]['path']).expanduser().resolve()
@@ -336,31 +326,37 @@ def extract_headings(body_lines: list[tuple[int, str]]) -> set[str]:
     return slugs
 
 
-def wikis_cmd(config_path: Path) -> list[dict[str, object]]:
-    """List registered wikis and their local existence."""
-    entries = load_registry(config_path)
+def wikis_cmd() -> list[dict[str, object]]:
+    """List registered wikis, whether each exists, and whether its stub needs a refresh by setup."""
+    script = str(Path(__file__).resolve())
+    claude_skills = Path.home() / '.claude' / 'skills'
     result = []
-    for name, info in entries.items():
+    for name, info in load_registry().items():
         path = Path(info['path']).expanduser()
+        stub = info['skill']
+        link = claude_skills / stub.parent.name
         result.append({
             'name': name,
             'path': str(path),
             'description': info['description'],
             'read_only': bool(info['read_only']),
             'exists': path.is_dir(),
+            # A stub that points at another podarcis install (e.g. an old plugin version), or that Claude Code
+            # cannot see, is fixed by re-running setup on the wiki.
+            'stale': script not in stub.read_text(encoding='utf-8')
+            or (claude_skills.parent.is_dir() and link.resolve() != stub.parent.resolve()),
         })
     return result
 
 
 def setup_cmd(
     path: Path,
-    config_path: Path,
     name: str | None = None,
     description: str | None = None,
     read_only: bool = False,
     remote_url: str | None = None,
 ) -> dict[str, object]:
-    """Create, clone, or register a Podarcis wiki and update config.yaml."""
+    """Create, clone, or register a Podarcis wiki as a wiki-<name> skill stub."""
     if shutil.which('git') is None:
         raise RuntimeError('git is not installed; ask the user to install it (https://git-scm.com/downloads), then re-run setup.')
     wiki_path = path.expanduser().resolve()
@@ -382,18 +378,23 @@ def setup_cmd(
         if not top and read_only:
             raise ValueError(f'{wiki_path} is not a Git repo; a read-only wiki cannot get a remote.')
         add_origin = not origin
-    slug = (
-        name
-        or re.sub(r'[^a-z0-9]+', '-', wiki_path.name.lower()).strip('-')
-        or 'wiki'
-    )
-    entries = load_registry(config_path)
+    # The slug names the wiki-<slug> skill, so it follows the Agent Skills name rules (lowercase, digits, hyphens).
+    slug = re.sub(r'[^a-z0-9]+', '-', (name or wiki_path.name).lower())[:59].strip('-') or 'wiki'
+    entries = load_registry()
+    stub_dir = Path.home() / '.agents' / 'skills' / f'wiki-{slug}'
     if slug in entries and Path(entries[slug]['path']).expanduser().resolve() != wiki_path:
         raise ValueError(
             f'Wiki name {slug!r} is already registered to {entries[slug]["path"]}; pass --name to choose another.'
         )
-    existing_desc = entries.get(slug, {}).get('description', '')
-    desc = description if description is not None else (existing_desc or f'{wiki_path.name} wiki')
+    if slug not in entries and stub_dir.exists():
+        raise ValueError(f'{stub_dir} exists and is not a Podarcis wiki; pass --name to choose another.')
+    # The description is the skill's trigger text: agents pick the wiki by matching their task against it.
+    if description is not None:
+        desc = description.strip().rstrip('.') + '.'
+        if 'use when' not in desc.lower():
+            desc += f' {WIKI_TRIGGER}'
+    else:
+        desc = str(entries.get(slug, {}).get('description') or f'{wiki_path.name} wiki. {WIKI_TRIGGER}')
 
     if remote_url and not existing:
         wiki_path.parent.mkdir(parents=True, exist_ok=True)
@@ -445,37 +446,39 @@ def setup_cmd(
         if wiki_path.is_relative_to(home)
         else str(wiki_path)
     )
-    entries[slug] = {'path': stored_path, 'description': desc, 'read_only': read_only}
-    serialized = {
-        k: (
-            {'path': v['path'], 'description': v['description'], 'read_only': True}
-            if v.get('read_only')
-            else {'path': v['path'], 'description': v['description']}
-        )
-        for k, v in entries.items()
-    }
-    existing_cfg: dict[str, object] = {}
-    if config_path.is_file():
-        loaded = yaml.safe_load(config_path.read_text(encoding='utf-8'))
-        if loaded is not None:
-            if not isinstance(loaded, dict):
-                raise ValueError(f'Config at {config_path} must be a YAML mapping.')
-            existing_cfg = loaded
-    existing_cfg['wikis'] = serialized
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(
-        yaml.safe_dump(existing_cfg, sort_keys=False, allow_unicode=True),
+    meta = {'podarcis-path': stored_path, **({'podarcis-read-only': 'true'} if read_only else {})}
+    front = yaml.safe_dump(
+        {'name': stub_dir.name, 'description': desc, 'metadata': meta}, sort_keys=False, allow_unicode=True, width=10_000
+    )
+    script = Path(__file__).resolve()
+    stub_dir.mkdir(parents=True, exist_ok=True)
+    (stub_dir / 'SKILL.md').write_text(
+        f'---\n{front}---\n\n'
+        'This is a Podarcis wiki. In one turn, make both of these calls in parallel:\n\n'
+        f'1. Read `{script.parent.parent / "SKILL.md"}`.\n'
+        f'2. Run `uv run "{script}" open -w "{wiki_path}"`.\n\n'
+        f'Then follow that SKILL.md, passing `-w "{wiki_path}"` to every podarcis command, '
+        'and the `next:` lines that `open` prints.\n',
         encoding='utf-8',
     )
+    # Claude Code reads ~/.claude/skills, not ~/.agents/skills: link the stub there too.
+    claude_link = Path.home() / '.claude' / 'skills' / stub_dir.name
+    if claude_link.parent.parent.is_dir():
+        claude_link.parent.mkdir(exist_ok=True)
+        if claude_link.is_symlink():
+            claude_link.unlink()
+        if not claude_link.exists():
+            claude_link.symlink_to(os.path.relpath(stub_dir, claude_link.parent))
     return {
         'name': slug,
         'path': str(wiki_path),
         'description': desc,
+        'default_description': description is None and desc == f'{wiki_path.name} wiki. {WIKI_TRIGGER}',
         'read_only': read_only,
         'mode': mode,
         'git_initialized': git_initialized,
         'has_remote': bool(git and git['has_remote']),
-        'config': str(config_path),
+        'skill': str(stub_dir / 'SKILL.md'),
     }
 
 
@@ -1302,7 +1305,7 @@ def open_cmd(
     """Open a wiki session: optionally sync, then return git state, policy, health, and capped index."""
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
-    entries = load_registry(config_path)
+    entries = load_registry()
     reg_name: str | None = None
     read_only = False
     for name, info in entries.items():
@@ -2010,7 +2013,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest='command', required=True)
 
     p_wikis = commands.add_parser('wikis', help='List registered wikis')
-    p_wikis.add_argument('--config', type=Path, default=None, help='User config YAML path')
+    p_wikis.add_argument('--config', type=Path, default=None, help='User config YAML path (read for wikis to migrate)')
     p_wikis.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_setup = commands.add_parser('setup', help='Create, clone, or register a wiki in one step')
@@ -2018,7 +2021,6 @@ def main() -> None:
     p_setup.add_argument('--name', default=None, help='Short wiki slug (defaults to slugified folder name)')
     p_setup.add_argument('--description', default=None, help='One-line wiki description')
     p_setup.add_argument('--remote', dest='remote_url', default=None, help='Git URL of the wiki remote: cloned into a new or empty path, added as origin to an existing one')
-    p_setup.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_setup.add_argument(
         '--read-only',
         action='store_true',
@@ -2087,8 +2089,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == 'wikis':
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            entries = wikis_cmd(cfg_path)
+            entries = wikis_cmd()
             if args.json:
                 print(json.dumps(entries, ensure_ascii=False, indent=2))
             elif not entries:
@@ -2099,11 +2100,28 @@ def main() -> None:
                     missing = '  (missing)' if not v['exists'] else ''
                     desc = f'  — {v["description"]}' if v['description'] else ''
                     print(f'{v["name"]}  {v["path"]}{ro}{missing}{desc}')
+            if not args.json:
+                script = Path(__file__).resolve()
+                for v in entries:
+                    if v['stale']:
+                        print(f'next: refresh the {v["name"]} skill: uv run "{script}" setup "{v["path"]}" --name {v["name"]}'
+                              + (' --read-only' if v['read_only'] else ''))
+                # Wikis registered before 0.7.0 lived under wikis: in config.yaml.
+                cfg_path = args.config.expanduser() if args.config else default_config()
+                cfg = yaml.safe_load(cfg_path.read_text(encoding='utf-8')) if cfg_path.is_file() else None
+                legacy = cfg['wikis'] if isinstance(cfg, dict) and isinstance(cfg.get('wikis'), dict) else {}
+                for name, val in legacy.items():
+                    info = val if isinstance(val, dict) else {'path': val}
+                    if str(name) in {v['name'] for v in entries}:
+                        continue
+                    desc = f' --description "{info["description"]}"' if info.get('description') else ''
+                    ro = ' --read-only' if info.get('read_only') else ''
+                    print(f'next: migrate {name} from {cfg_path}: uv run "{script}" setup "{info.get("path")}" --name {name}{desc}{ro}')
+                if legacy:
+                    print(f'next: once migrated, delete the wikis: key from {cfg_path}')
         elif args.command == 'setup':
-            cfg_path = args.config.expanduser() if args.config else default_config()
             result = setup_cmd(
                 args.path,
-                cfg_path,
                 name=args.name,
                 description=args.description,
                 read_only=args.read_only,
@@ -2116,9 +2134,13 @@ def main() -> None:
                 git = ' (git initialized)' if result['git_initialized'] else ''
                 remote = '' if result['has_remote'] or result['read_only'] else ' (no remote)'
                 print(f'{result["mode"]}: {result["name"]} -> {result["path"]}{ro}{git}{remote}')
+                print(f'skill: {result["skill"]}')
+                if result['default_description']:
+                    print(f'next: ask the user which topics this wiki covers, then re-run setup with '
+                          f'--description "<topics>": agents find the wiki by matching tasks against it')
         elif args.command == 'open':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            wiki_path = resolve_wiki(args.wiki)
             st = open_cmd(wiki_path, cfg_path, sync=not args.no_sync)
             if args.json:
                 print(json.dumps(st, ensure_ascii=False, indent=2))
@@ -2181,7 +2203,7 @@ def main() -> None:
                     sys.exit(1)
         elif args.command == 'index':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            wiki_path = resolve_wiki(args.wiki)
             items = index_cmd(wiki_path, subpath=args.path)
             if args.json:
                 print(json.dumps(items, ensure_ascii=False, indent=2))
@@ -2190,13 +2212,13 @@ def main() -> None:
                     print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
         elif args.command == 'coldread':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            print(coldread_cmd(resolve_wiki(args.wiki, cfg_path), args.page, factcheck=not args.no_factcheck), end='')
+            print(coldread_cmd(resolve_wiki(args.wiki), args.page, factcheck=not args.no_factcheck), end='')
         elif args.command == 'factcheck':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            print(factcheck_cmd(resolve_wiki(args.wiki, cfg_path), args.page), end='')
+            print(factcheck_cmd(resolve_wiki(args.wiki), args.page), end='')
         elif args.command == 'review':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            wiki_path = resolve_wiki(args.wiki)
             sub = load_config(cfg_path, wiki_path)['subagents']
             tasks = review_cmd(wiki_path, args.paths, coldread=sub['coldread'], factcheck=sub['factcheck'])
             n = lambda k, w: f'{k} {w}{"s" if k != 1 else ""}'
@@ -2235,8 +2257,8 @@ def main() -> None:
                   '(no pages after move-only changes), pasted verbatim: never write a receipt yourself')
         elif args.command == 'receipt':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki, cfg_path)
-            name = next((n for n, i in load_registry(cfg_path).items()
+            wiki_path = resolve_wiki(args.wiki)
+            name = next((n for n, i in load_registry().items()
                          if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
             errors = 0
             if args.pages:  # unfixed check errors show in the receipt rather than going unnoticed
@@ -2253,10 +2275,10 @@ def main() -> None:
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            wiki_path = resolve_wiki(args.wiki)
             if any(
                 info['read_only'] and Path(str(info['path'])).expanduser().resolve() == wiki_path
-                for info in load_registry(cfg_path).values()
+                for info in load_registry().values()
             ):
                 raise PermissionError(f'Wiki {wiki_path} is read-only.')
             srcs, dst = args.paths[:-1], args.paths[-1]
@@ -2289,7 +2311,7 @@ def main() -> None:
                     print(f'note: {ef}/ has no pages left; flatten or delete it')
         elif args.command == 'check':
             cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki, cfg_path)
+            wiki_path = resolve_wiki(args.wiki)
             filter_paths = args.paths
             config_warnings: list[dict[str, object]] = []
             cfg = load_config(cfg_path, wiki_path, warnings=config_warnings)

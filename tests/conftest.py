@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 
 @pytest.fixture(autouse=True)
 def isolate_user_config(monkeypatch, tmp_path):
-    """Keep the developer's ~/.config/podarcis files out of every test (and CLI subprocess)."""
+    """Keep the developer's ~/.config/podarcis files and wiki skills out of every test (and CLI subprocess)."""
     monkeypatch.setenv('PODARCIS_CONFIG', str(tmp_path / 'user-config.yaml'))
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))  # wiki skill stubs go to ~/.agents/skills
     monkeypatch.setenv('PODARCIS_NO_UPDATE_CHECK', '1')
     monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))  # the shared sources folder lives in the temp folder
 

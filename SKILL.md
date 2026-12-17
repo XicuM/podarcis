@@ -15,7 +15,7 @@ In the commands below, `scripts/...` paths are relative to the directory contain
 
 ## Wikis and setup
 
-Registered wikis live anywhere on disk and are mapped under `wikis:` in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). List or set up wikis in one command (see [the setup recipe](references/setup.md)):
+Registered wikis live anywhere on disk. Each one is a `wiki-<name>` skill in `~/.agents/skills` (linked into `~/.claude/skills` for Claude Code) whose description names the wiki's topics, so agents in any project can find it. List or set up wikis in one command (see [the setup recipe](references/setup.md)):
 
 ```bash
 uv run scripts/podarcis.py wikis

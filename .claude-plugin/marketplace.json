@@ -8,7 +8,7 @@
     {
       "name": "podarcis",
       "description": "Build, query, and maintain Markdown wikis and knowledge bases (Open Knowledge Format) with cited synthesis and deterministic validation. Requires uv and git.",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "source": "./",
       "strict": false,
       "license": "Apache-2.0",

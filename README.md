@@ -83,7 +83,7 @@ Podarcis reads some sources itself and uses your agent's own tools for the rest:
 
 ## Your Wikis
 
-A wiki is a plain folder, registered in `~/.config/podarcis/config.yaml`. Open it directly in Obsidian (every wiki is a valid vault), VS Code, or GitHub:
+A wiki is a plain folder, registered as a `wiki-<name>` skill in `~/.agents/skills` so that agents in any project see its topics and consult it when a task touches them. Open it directly in Obsidian (every wiki is a valid vault), VS Code, or GitHub:
 
 ```text
 my-wiki/
@@ -113,7 +113,6 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`, or `[title_h1]` to stop requiring a `# <title>` H1 after the frontmatter); never suppresses errors. |
 | `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI). |
 | `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
-| `wikis` | `{}` | Registered wiki names mapped to local paths (and optional `description`, `read_only`); user config only, managed by `podarcis.py setup` and refused in `podarcis.yaml`. |
 | `check_updates` | `true` | Check GitHub releases once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.

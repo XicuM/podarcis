@@ -14,13 +14,13 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
      (Or `git clone https://github.com/XicuM/podarcis.git` into your agent's skills directory.)
    - Commands below use `scripts/...` paths relative to that installed skill directory.
 
-1. **Ask at most one question** for anything the user has not already given: the local path for the wiki and an optional Git remote URL. Do not ask for a slug or description unless the user wants custom ones (`setup` infers defaults from the folder name).
+1. **Ask at most one question** for anything the user has not already given: the local path for the wiki, an optional Git remote URL, and the topics the wiki covers. Agents in other projects find the wiki only by matching their task against these topics, so pass them as `--description` (`setup` adds the "Use when…" sentence). Do not ask for a slug unless the user wants a custom one (`setup` derives it from the folder name).
 
 2. **Run one setup command:**
    ```bash
    uv run scripts/podarcis.py setup <path> [--remote <url>] [--name <slug>] [--description "<desc>"] [--read-only]
    ```
-   `setup` registers the wiki in `~/.config/podarcis/config.yaml` and picks what to do from `<path>` and `--remote`:
+   `setup` registers the wiki as the skill `~/.agents/skills/wiki-<name>/SKILL.md` (linked into `~/.claude/skills` when `~/.claude` exists) and picks what to do from `<path>` and `--remote`:
 
    | `<path>` | Without `--remote` | With `--remote <url>` |
    |---|---|---|
@@ -30,6 +30,8 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
    - **Git:** `setup` runs `git init` on writable wikis unless `<path>` is already inside a Git repo (nested wikis reuse the enclosing repo, and `--remote` refuses to alter its remote). After scaffolding a new wiki or empty remote, commit the initial scaffold files so the working tree starts clean; never push automatically (ask if a remote was connected).
    - **`--remote`:** Never pushes, is a no-op when `origin` already matches `<url>`, and can be re-run later (`setup <path> --remote <url>`) to connect an already registered wiki.
    - **`--read-only`:** The agent only pulls and reads the wiki; a new read-only wiki requires `--remote`.
+   - **Re-running `setup`** on a registered wiki rewrites its skill and link, keeping the description unless `--description` is given. `wikis` prints the command when a skill is stale (it points at another Podarcis install, or Claude Code cannot see it) and the commands that migrate wikis from a `wikis:` key in a `config.yaml` written before 0.7.0.
+   - **Unregister** a wiki by deleting its `wiki-<name>` folder and its `~/.claude/skills` link; the wiki's own files are untouched.
 
 ## Optional follow-ups
 
@@ -48,4 +50,4 @@ User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_
 - `types`: allowed frontmatter `type` values (exact match).
 - `ignore_warnings` / `error_on_warnings`: YAML lists of warning codes to suppress or promote to errors (also supported per page in frontmatter, additive to wiki settings).
 
-User-config-only keys (keep them out of `podarcis.yaml`, which is committed): `wikis` (managed by `setup`), `openalex_api_key` (fallback when `OPENALEX_API_KEY` is unset; never print or repeat it), and `check_updates` (`true` by default; disable with `false` or `PODARCIS_NO_UPDATE_CHECK=1`).
+User-config-only keys (keep them out of `podarcis.yaml`, which is committed): `openalex_api_key` (fallback when `OPENALEX_API_KEY` is unset; never print or repeat it), and `check_updates` (`true` by default; disable with `false` or `PODARCIS_NO_UPDATE_CHECK=1`).
