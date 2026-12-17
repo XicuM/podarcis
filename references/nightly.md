@@ -51,12 +51,12 @@ Enabled tasks: synthesize, refresh, simplify, garden
 
 - **synthesize:** List the saved sources in this file with their recorded fetch method. A file is new if no page cites its URL and `.nightly-skipped` does not list it. Read new files and integrate them into existing pages, or create pages. Append each file you read but do not integrate to `.nightly-skipped` as `<url>  # <reason>`. At most 5 files per night; leave the rest for the next run.
 - **refresh:** For pages with `stale_after_expired`, re-read the cited upstream source and update the page and its `stale_after` date.
-- **simplify:** The Audit structure step of the Garden workflow: Summary style, merge duplicates, rewrite dense text. Do not touch pages under `decisions/`.
-- **garden:** The Survey, Fix errors, and Resolve warnings steps of the Garden workflow: fix what `podarcis.py check` reports, errors and warnings.
+- **simplify:** The Audit structure task of Gardening in SKILL.md: Summary style, merge duplicates, rewrite dense text. Do not touch pages under `decisions/`.
+- **garden:** The Survey and Resolve warnings tasks of Gardening in SKILL.md: fix what `podarcis.py check` reports, errors and warnings.
 
 Nobody answers questions at night: where a rule says to ask the user, skip that change and list the question in the merge request.
 
-Before publishing, cold-read and fact-check what `podarcis.py review` lists (the Workflow's Verify step), then run `podarcis.py check --errors-only` and fix the errors, at most 5 rounds. Never discard work to make it pass.
+Before publishing, cold-read and fact-check what `podarcis.py review` lists (as the Method in SKILL.md requires before reporting back), then run `podarcis.py check --errors-only` and fix the errors, at most 5 rounds. Never discard work to make it pass.
 
 Publish: if anything changed, push a branch `nightly/<date>` and open a merge request that deletes its branch on merge; never push to `main`. Title it `🦎 Podarcis nightly <date>: <what changed, in a few words>`. Its description is the report: first any errors `check` still reports, then per task what changed and why, what was skipped and why, what the cold reads and fact checks still flag per page, and the number of check rounds. End it with the line `podarcis.py receipt [-s <sources>] <pages changed>` prints, followed by ` · [Podarcis](https://github.com/XicuM/podarcis)`.
 ```

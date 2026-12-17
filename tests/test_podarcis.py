@@ -195,7 +195,8 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     assert 'not reviewed (switched off in config subagents; report these as unreviewed): beta.md (cold read, fact check), gamma.md (cold read, fact check)' in out
     assert 'Next:' not in out and 'Nothing to review.' not in out
     (wiki / 'podarcis.yaml').unlink()
-    assert 'receipt' not in out
+    assert f'Made-With: Podarcis {podarcis.VERSION}' in out  # unreviewed pages still get committed
+    assert 'pasted verbatim: never write a receipt yourself' in out and 'push' not in out  # no remote, no push step
     header = f'> 🦎  _**Podarcis {podarcis.VERSION}** | '
     wname = wiki.resolve().name
     out = run_cli('receipt', '-w', str(wiki), '-s', '3', 'gamma.md', 'topic/delta.md').stdout
@@ -204,10 +205,20 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     assert out_no_src.startswith(f'{header}{wname} · Consulted: 2 pages · Status: ')
     assert podarcis.receipt_cmd(wiki, 'w', [], sources=1).startswith(f'{header}w · Consulted: 1 source · Status: ')
     assert podarcis.receipt_cmd(wiki, 'w', []).startswith(f'{header}w') and ' page' not in podarcis.receipt_cmd(wiki, 'w', [])
+    assert ' · Status: 1 check error, ' in podarcis.receipt_cmd(wiki, 'w', [], errors=1)
+    assert ' · Status: 1 check error, ' in run_cli('receipt', '-w', str(wiki), 'gamma.md').stdout  # gamma.md is not in index.md yet
+    (wiki / 'gamma.md').write_text((wiki / 'gamma.md').read_text(encoding='utf-8') + '\n[Broken](./missing.md)\n', encoding='utf-8')
+    assert ' · Status: 2 check errors, ' in run_cli('receipt', '-w', str(wiki), 'gamma.md').stdout
+    assert 'check error' not in run_cli('receipt', '-w', str(wiki), 'topic/delta.md').stdout  # only the pages passed
+    (wiki / 'gamma.md').write_text((wiki / 'gamma.md').read_text(encoding='utf-8').replace('\n[Broken](./missing.md)\n', ''), encoding='utf-8')
     remote = wiki.parent / 'remote.git'
     subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
     subprocess.run(['git', '-C', str(wiki), 'remote', 'add', 'origin', str(remote)], check=True)
+    out = run_cli('review', '-w', str(wiki)).stdout  # a remote with no upstream yet: push without pulling
+    assert f'`git -C "{wiki.resolve()}" push -u origin HEAD`' in out and 'pull --rebase' not in out
     subprocess.run(['git', '-C', str(wiki), 'push', '-q', '-u', 'origin', 'HEAD'], check=True)
+    out = run_cli('review', '-w', str(wiki)).stdout
+    assert f'`git -C "{wiki.resolve()}" pull --rebase --autostash && git -C "{wiki.resolve()}" push -u origin HEAD`' in out
     subprocess.run(['git', '-C', str(wiki), 'commit', '--allow-empty', '-qm', 'ahead'], check=True)
     assert podarcis.receipt_cmd(wiki, 'w', []).endswith(' · Status: 1 commit to push, 6 uncommitted files_')
 
@@ -1972,6 +1983,7 @@ def test_check_changed_scopes_warnings_not_errors(wiki):
 
     clean = json.loads(run_cli('check', '-w', str(wiki), '--changed', '--json').stdout)
     assert clean['warnings'] == []
+    assert 'next:' not in run_cli('check', '-w', str(wiki), '--changed').stdout  # nothing changed, nothing to follow up
 
     # Break a link in an unchanged page by deleting beta.md, and add an untracked page with warnings.
     (wiki / 'beta.md').unlink()
@@ -1984,6 +1996,17 @@ def test_check_changed_scopes_warnings_not_errors(wiki):
     scoped = json.loads(run_cli('check', '-w', str(wiki), '--changed', 'gamma.md', '--json').stdout)['warnings']
     assert scoped and {w['page'] for w in scoped} == {'gamma.md'}
 
+    # Follow-ups name the next step: errors first, then warnings in your passages and review.
+    out = run_cli('check', '-w', str(wiki), '--changed').stdout
+    assert 'next: fix every error above' in out and 'run:' not in out
+    assert 'next:' not in run_cli('check', '-w', str(wiki), '--changed', '--summary').stdout
+    (wiki / 'index.md').write_text('# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Gamma](./gamma.md)\n', encoding='utf-8')
+    (wiki / 'alpha.md').write_text((wiki / 'alpha.md').read_text(encoding='utf-8').replace('./beta.md#overview', './gamma.md'), encoding='utf-8')
+    out = run_cli('check', '-w', str(wiki), '--changed', 'gamma.md').stdout
+    assert 'next: fix every error' not in out and 'next: fix the warnings in passages you wrote' in out
+    assert out.rstrip().endswith(f'review -w "{wiki}" "gamma.md"')
+    assert 'passages you wrote' not in run_cli('check', '-w', str(wiki), 'gamma.md').stdout  # gardening fixes every warning
+
 
 def test_resolve_wiki_needs_registry_or_marker(tmp_path, monkeypatch):
     cfg = tmp_path / 'config.yaml'
@@ -1991,8 +2014,12 @@ def test_resolve_wiki_needs_registry_or_marker(tmp_path, monkeypatch):
     docs.mkdir()
     (docs / 'index.md').write_text('# Docs\n', encoding='utf-8')
     monkeypatch.chdir(docs)
-    with pytest.raises(ValueError, match='Specify a wiki'):
+    with pytest.raises(ValueError, match='No wiki is registered: set one up first with .* setup <path>'):
         podarcis.resolve_wiki(None, cfg)
+    cfg.write_text(f'wikis:\n  a: {tmp_path / "a"}\n  b:\n    path: {tmp_path / "b"}\n    description: Bees\n', encoding='utf-8')
+    with pytest.raises(ValueError, match=r'Registered wikis: a, b \(Bees\)\. Pick the one whose description fits the topic'):
+        podarcis.resolve_wiki(None, cfg)
+    cfg.unlink()
     (docs / 'podarcis.yaml').write_text('# Podarcis wiki\n', encoding='utf-8')
     assert podarcis.resolve_wiki(None, cfg) == docs.resolve()
 

@@ -115,7 +115,7 @@ A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmat
 
 ![Podarcis Architecture](docs/assets/architecture.png)
 
-You never run Podarcis's scripts yourself. For every request, your agent follows the skill's [workflow](SKILL.md#workflow):
+You never run Podarcis's scripts yourself. Your agent applies the skill's [method](SKILL.md#method): checkpoints that fire whenever their situation comes up, so a lookup can turn into a fix at any point. A typical edit runs:
 
 ```mermaid
 flowchart TD

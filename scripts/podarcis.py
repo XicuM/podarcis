@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.5.4'
+VERSION = '0.6.0'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
@@ -232,9 +232,13 @@ def resolve_wiki(target: str | None, config_path: Path) -> Path:
             for name in sorted(entries)
         )
         raise ValueError(
-            f'Specify a wiki name or path (or run inside a wiki). Registered wikis: {listed}.'
+            f'Specify a wiki with -w (or run inside a wiki). Registered wikis: {listed}. '
+            'Pick the one whose description fits the topic, asking the user only when two fit equally.'
         )
-    raise ValueError('Specify a wiki name or path (or run inside a wiki).')
+    raise ValueError(
+        f'Specify a wiki name or path (or run inside a wiki). No wiki is registered: set one up first with '
+        f'uv run "{Path(__file__).resolve()}" setup <path> [--remote <url>].'
+    )
 
 
 class StrictLoader(yaml.SafeLoader):
@@ -789,6 +793,13 @@ Next:
 2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, remove or re-source a `contradicted` or `not_found` one, cite or remove a `needs_source` sentence, and narrow an `overreach` one to what the evidence supports, marked as an inference, or remove it. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims and any `Outside this edit` notes for your report.
 3. Re-run `check` on the pages you fixed. One round of fixes is enough, unless you cited a new source or rewrote a flagged claim beyond what its verdict asked: then spawn one more fresh reviewer for that page with the message "Run `uv run <this script> factcheck -w <wiki> <page>` and follow its output."
 4. In your final report, list what the last reads still flag, any claims not fact-checked, and any pages not reviewed.
+5. Commit, as below.
+"""
+
+COMMIT_STEP = f"""\
+next: commit only the files you changed, even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit`), keeping the user's Git identity as the author and ending the message with these trailers (skip the first if your harness already adds one):
+  Co-Authored-By: <model name and version> <vendor noreply email>
+  Made-With: Podarcis {VERSION}
 """
 
 
@@ -830,8 +841,8 @@ def review_cmd(
     return tasks
 
 
-def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0) -> str:
-    """Build the line that ends a report: wiki name, consulted pages and source, and git state."""
+def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0, errors: int = 0) -> str:
+    """Build the line that ends a report: wiki name, consulted pages and sources, then check errors on them and git state."""
     if sources < 0:
         raise ValueError(f'Source count cannot be negative: {sources}.')
     wiki = wiki.resolve()
@@ -849,7 +860,7 @@ def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0) -> st
     parts = [name]
     if consulted:
         parts.append(f'Consulted: {", ".join(consulted)}')
-    git_parts = []
+    git_parts = [f'{errors} check error{"s" if errors != 1 else ""}'] if errors else []
     info = _git_info(wiki)
     if info and info['has_upstream']:
         ahead = subprocess.run(['git', '-C', str(wiki), 'rev-list', '--count', '@{u}..HEAD'],
@@ -2207,12 +2218,37 @@ def main() -> None:
                 print(REVIEW_STEPS, end='')
             elif not disabled:
                 print('Nothing to review.')
+            try:
+                dirty = bool(_git_changed(wiki_path))
+            except ValueError:
+                dirty = False
+            if dirty:  # nothing to commit after the commit itself
+                print(COMMIT_STEP, end='')
+            # Push commands for this wiki's git state, so the agent need not recall what `open` showed.
+            info = _git_info(wiki_path)
+            if info and info['has_remote']:
+                git = f'git -C "{wiki_path}"'
+                pull = f'{git} pull --rebase --autostash && ' if info['has_upstream'] else ''
+                print(f'next: push only if the user asked or AGENTS.md defines a publish workflow (follow that instead): '
+                      f'`{pull}{git} push -u origin HEAD`. Never force-push; stop and ask on conflicts')
+            print('next: end your final report with the line `receipt [-s <external sources consulted>] <pages you changed>` prints '
+                  '(no pages after move-only changes), pasted verbatim: never write a receipt yourself')
         elif args.command == 'receipt':
             cfg_path = args.config.expanduser() if args.config else default_config()
             wiki_path = resolve_wiki(args.wiki, cfg_path)
             name = next((n for n, i in load_registry(cfg_path).items()
                          if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
-            print(receipt_cmd(wiki_path, name, args.pages, args.sources))
+            errors = 0
+            if args.pages:  # unfixed check errors show in the receipt rather than going unnoticed
+                cfg = load_config(cfg_path, wiki_path)
+                report = check_cmd(
+                    wiki_path, int(cfg['max_lines']), int(cfg['max_sections']), cfg['allowed_sources'],
+                    max_pages_per_dir=int(cfg['max_pages_per_dir']), search_mode=str(cfg['search_mode']),
+                    max_list_item_words=int(cfg['max_list_item_words']), ignore_warnings=cfg['ignore_warnings'],
+                    error_on_warnings=cfg['error_on_warnings'], types=cfg['types'],
+                )
+                errors = len(_filter_report(report, wiki_path, args.pages)['errors'])
+            print(receipt_cmd(wiki_path, name, args.pages, args.sources, errors))
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')
@@ -2297,6 +2333,21 @@ def main() -> None:
                     for warn in report['warnings']:
                         print(_format_issue('WARN', warn))
                 _print_summary_text(_summarize_report(report))
+                # Follow-ups, printed only when they apply, carry the verification rules instead of SKILL.md.
+                if report['errors']:
+                    print('next: fix every error above, including pre-existing ones (any error fails CI), then re-run check')
+                else:
+                    if args.changed and report['warnings'] and not args.errors_only:
+                        print('next: fix the warnings in passages you wrote; leave the others for gardening and list them in your report. '
+                              'Leave one only when fixing it would make the page worse, say why, and ask before suppressing it')
+                    try:
+                        dirty = bool(_git_changed(wiki_path))
+                    except ValueError:
+                        dirty = False
+                    if dirty:
+                        w = f' -w "{args.wiki}"' if args.wiki else ''
+                        scope = ''.join(f' "{p}"' for p in filter_paths)
+                        print(f'next: when your edits are done, run: uv run "{Path(__file__).resolve()}" review{w}{scope}')
             if not report['ok']:
                 sys.exit(1)
     except BrokenPipeError:
