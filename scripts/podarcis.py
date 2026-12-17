@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.5.3'
+VERSION = '0.5.4'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
@@ -818,7 +818,7 @@ def review_cmd(
 
 
 def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0) -> str:
-    """Build the line that ends a report: version, consulted pages and sources, wiki name, and git state."""
+    """Build the line that ends a report: wiki name, consulted pages and source, and git state."""
     if sources < 0:
         raise ValueError(f'Source count cannot be negative: {sources}.')
     wiki = wiki.resolve()
@@ -833,8 +833,9 @@ def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0) -> st
         consulted.append(f'{len(pages)} page{"s" if len(pages) != 1 else ""}')
     if sources:
         consulted.append(f'{sources} source{"s" if sources != 1 else ""}')
-    parts = [', '.join(consulted)] if consulted else []
-    parts.append(name)
+    parts = [name]
+    if consulted:
+        parts.append(f'Consulted: {", ".join(consulted)}')
     git_parts = []
     info = _git_info(wiki)
     if info and info['has_upstream']:
@@ -845,8 +846,8 @@ def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0) -> st
     if info and info['dirty_count']:
         git_parts.append(f'{info["dirty_count"]} uncommitted file{"s" if info["dirty_count"] != 1 else ""}')
     if git_parts:
-        parts.append(', '.join(git_parts))
-    return f'> 🦎  **Podarcis {VERSION}** | ' + ' · '.join(parts)
+        parts.append(f'Status: {", ".join(git_parts)}')
+    return f'> 🦎  _**Podarcis {VERSION}** | ' + ' · '.join(parts) + '_'
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
