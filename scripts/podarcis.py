@@ -237,6 +237,19 @@ def resolve_wiki(target: str | None, config_path: Path) -> Path:
     raise ValueError('Specify a wiki name or path (or run inside a wiki).')
 
 
+class StrictLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate mapping keys, as Obsidian does."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise yaml.YAMLError(f'duplicate key {key!r}')
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
 def read_front_matter(path: Path) -> tuple[dict | None, bool, int]:
     """Stream lines only until the closing '---' to parse YAML frontmatter."""
     with path.open(encoding='utf-8', errors='replace') as stream:
@@ -255,7 +268,7 @@ def read_front_matter(path: Path) -> tuple[dict | None, bool, int]:
         if not closed:
             return None, False, 0
     try:
-        data = yaml.safe_load(''.join(yaml_lines))
+        data = yaml.load(''.join(yaml_lines), Loader=StrictLoader)
     except yaml.YAMLError:
         return None, True, line_no
     if not isinstance(data, dict):
@@ -1490,6 +1503,11 @@ def check_cmd(
             if len(h1s) > 1:
                 warnings.append({'code': 'title_h1', 'page': rel, 'line': h1s[1][0],
                                  'message': f'Page has {len(h1s)} H1 headings; keep only the title H1.'})
+
+        if path.name == 'index.md' and has_fm:
+            errors.append({'code': 'index_frontmatter', 'page': rel, 'message': 'index.md must not have YAML frontmatter; open with the "# Title" H1.'})
+        elif is_reserved and has_fm and meta is None:
+            errors.append({'code': 'frontmatter_invalid', 'page': rel, 'message': 'Invalid YAML frontmatter.'})
 
         if not is_reserved:
             if not has_fm:

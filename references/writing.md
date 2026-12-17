@@ -8,7 +8,7 @@ Follow these rules for every wiki edit. For a complete, validator-clean page, se
 - Name concept pages in `snake_case` (`<concept>.md`).
 - When a folder exceeds `max_pages_per_dir` direct concept pages, group related pages into `<subtopic>/` folders.
 - `assets/` is optional and tracked: SVG, PNG, or WebP figures referenced by pages, at the root or co-located in a topic folder.
-- Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` at any depth) need no concept frontmatter. `log.md` is an optional OKF changelog.
+- Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` at any depth) need no concept frontmatter, and `index.md` must have none (it opens with its `# Title` H1). `log.md` is an optional OKF changelog.
 
 ## OKF page format
 
