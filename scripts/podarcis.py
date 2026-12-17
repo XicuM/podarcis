@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.5.2'
+VERSION = '0.5.3'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
@@ -817,33 +817,36 @@ def review_cmd(
     return tasks
 
 
-def receipt_cmd(wiki: Path, name: str, pages: list[str]) -> str:
-    """Build the line that ends a report: version, wiki, the given pages and the distinct sources they cite, and git state."""
+def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0) -> str:
+    """Build the line that ends a report: version, consulted pages and sources, wiki name, and git state."""
+    if sources < 0:
+        raise ValueError(f'Source count cannot be negative: {sources}.')
     wiki = wiki.resolve()
     pages = [p for p in pages if Path(p).name not in RESERVED]
-    sources = set()
     for page in pages:
         path = Path(page).expanduser()
         path = (path if path.is_absolute() else wiki / path).resolve()
         if not path.is_file() or not path.is_relative_to(wiki):
             raise FileNotFoundError(f'Page not found in wiki: {page}.')
-        for line in path.read_text(encoding='utf-8').splitlines():
-            if m := FOOTNOTE_DEF_RE.match(line):
-                urls = re.findall(r'\]\(([^)\s]+)\)', m.group(2)) + HTTP_URL_RE.findall(m.group(2))
-                if urls:  # a DOI and its PDF are one source
-                    sources.add(next((k for k in map(source_key, urls) if k), urls[0]))
-    out = f'> 🦎 Podarcis {VERSION} | **{name}**'
+    consulted = []
     if pages:
-        out += f' · {len(pages)} page{"s" if len(pages) != 1 else ""}'
-        out += f', {len(sources)} source{"s" if len(sources) != 1 else ""}' if sources else ''
+        consulted.append(f'{len(pages)} page{"s" if len(pages) != 1 else ""}')
+    if sources:
+        consulted.append(f'{sources} source{"s" if sources != 1 else ""}')
+    parts = [', '.join(consulted)] if consulted else []
+    parts.append(name)
+    git_parts = []
     info = _git_info(wiki)
     if info and info['has_upstream']:
         ahead = subprocess.run(['git', '-C', str(wiki), 'rev-list', '--count', '@{u}..HEAD'],
                                capture_output=True, text=True, check=False).stdout.strip()
-        out += f' · {ahead} commit{"s" if ahead != "1" else ""} to push' if ahead not in ('', '0') else ''
+        if ahead not in ('', '0'):
+            git_parts.append(f'{ahead} commit{"s" if ahead != "1" else ""} to push')
     if info and info['dirty_count']:
-        out += f' · {info["dirty_count"]} uncommitted file{"s" if info["dirty_count"] != 1 else ""}'
-    return out
+        git_parts.append(f'{info["dirty_count"]} uncommitted file{"s" if info["dirty_count"] != 1 else ""}')
+    if git_parts:
+        parts.append(', '.join(git_parts))
+    return f'> 🦎  **Podarcis {VERSION}** | ' + ' · '.join(parts)
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
@@ -2030,8 +2033,9 @@ def main() -> None:
     p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_review.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
-    p_receipt = commands.add_parser('receipt', help='Print the line that ends a report: pages used, sources they cite, git state')
+    p_receipt = commands.add_parser('receipt', help='Print the line that ends a report: consulted pages and sources, wiki name, git state')
     p_receipt.add_argument('pages', nargs='*', help='The pages your answer linked, or the pages you changed')
+    p_receipt.add_argument('-s', '--sources', type=int, default=0, help='Number of external sources consulted (default: 0)')
     p_receipt.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_receipt.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
@@ -2189,7 +2193,7 @@ def main() -> None:
             wiki_path = resolve_wiki(args.wiki, cfg_path)
             name = next((n for n, i in load_registry(cfg_path).items()
                          if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
-            print(receipt_cmd(wiki_path, name, args.pages))
+            print(receipt_cmd(wiki_path, name, args.pages, args.sources))
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')

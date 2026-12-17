@@ -196,10 +196,20 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     assert 'Next:' not in out and 'Nothing to review.' not in out
     (wiki / 'podarcis.yaml').unlink()
     assert 'receipt' not in out
-    receipt = f'> 🦎 Podarcis {podarcis.VERSION} | **{wiki.resolve().name}**'
-    out = run_cli('receipt', '-w', str(wiki), 'gamma.md', 'topic/delta.md').stdout  # delta's footnote has no link
-    assert out.startswith(receipt + ' · 2 pages, 1 source · ') and out.endswith(' uncommitted files\n')
-    assert podarcis.receipt_cmd(wiki, 'w', []).startswith('> 🦎 Podarcis') and ' page' not in podarcis.receipt_cmd(wiki, 'w', [])
+    header = f'> 🦎  **Podarcis {podarcis.VERSION}** | '
+    wname = wiki.resolve().name
+    out = run_cli('receipt', '-w', str(wiki), '-s', '3', 'gamma.md', 'topic/delta.md').stdout
+    assert out.startswith(f'{header}2 pages, 3 sources · {wname} · ') and out.endswith(' uncommitted files\n')
+    out_no_src = run_cli('receipt', '-w', str(wiki), 'gamma.md', 'topic/delta.md').stdout  # cited footnotes are not counted
+    assert out_no_src.startswith(f'{header}2 pages · {wname} · ')
+    assert podarcis.receipt_cmd(wiki, 'w', [], sources=1).startswith(f'{header}1 source · w')
+    assert podarcis.receipt_cmd(wiki, 'w', []).startswith(f'{header}w') and ' page' not in podarcis.receipt_cmd(wiki, 'w', [])
+    remote = wiki.parent / 'remote.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'remote', 'add', 'origin', str(remote)], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'push', '-q', '-u', 'origin', 'HEAD'], check=True)
+    subprocess.run(['git', '-C', str(wiki), 'commit', '--allow-empty', '-qm', 'ahead'], check=True)
+    assert podarcis.receipt_cmd(wiki, 'w', []).endswith(' · 1 commit to push, 6 uncommitted files')
 
     # Changing only a footnote's locator makes the claim new again, with no new prose to cold-read.
     (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')

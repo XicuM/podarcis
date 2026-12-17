@@ -58,7 +58,7 @@ Nobody answers questions at night: where a rule says to ask the user, skip that 
 
 Before publishing, cold-read and fact-check what `podarcis.py review` lists (the Workflow's Verify step), then run `podarcis.py check --errors-only` and fix the errors, at most 5 rounds. Never discard work to make it pass.
 
-Publish: if anything changed, push a branch `nightly/<date>` and open a merge request that deletes its branch on merge; never push to `main`. Title it `🦎 Podarcis nightly <date>: <what changed, in a few words>`. Its description is the report: first any errors `check` still reports, then per task what changed and why, what was skipped and why, what the cold reads and fact checks still flag per page, and the number of check rounds. End it with the line `podarcis.py receipt <pages changed>` prints, followed by ` · [Podarcis](https://github.com/XicuM/podarcis)`.
+Publish: if anything changed, push a branch `nightly/<date>` and open a merge request that deletes its branch on merge; never push to `main`. Title it `🦎 Podarcis nightly <date>: <what changed, in a few words>`. Its description is the report: first any errors `check` still reports, then per task what changed and why, what was skipped and why, what the cold reads and fact checks still flag per page, and the number of check rounds. End it with the line `podarcis.py receipt [-s <sources>] <pages changed>` prints, followed by ` · [Podarcis](https://github.com/XicuM/podarcis)`.
 ```
 
 `garden` runs last so it also fixes what the earlier tasks introduced.

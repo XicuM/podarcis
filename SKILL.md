@@ -35,7 +35,7 @@ Follow the steps below in order, skipping any that do not apply. If a step is bl
 
 Steps 1–3 ground an answer, wiki update, or downstream deliverable (report, artifact, slides, or another skill) in cited wiki pages and sources rather than memory. Continue through steps 4–6 whenever you are adding or updating durable knowledge in a writable wiki; skip them when the wiki already covers the topic, the wiki is read-only, or the findings are one-off (cite sources inline, and offer to add them if appropriate).
 
-- **Citing in outputs:** In chat or `.md` reports/artifacts, link every wiki page you rely on with standard Markdown links (no `[[wikilinks]]` — relative paths inside the wiki, absolute `file://` paths outside it) and end with `uv run scripts/podarcis.py receipt [-w "<wiki>"] <pages>`. In self-contained or external deliverables (e.g., slides, PDFs), carry forward the primary citations from the pages' footnotes instead of local wiki paths.
+- **Citing in outputs:** In chat or `.md` reports/artifacts, link every wiki page you rely on with standard Markdown links (no `[[wikilinks]]` — relative paths inside the wiki, absolute `file://` paths outside it) and end with `uv run scripts/podarcis.py receipt [-w "<wiki>"] [-s <sources>] <pages>` (where `<sources>` is the count of external sources you consulted, if any). In self-contained or external deliverables (e.g., slides, PDFs), carry forward the primary citations from the pages' footnotes instead of local wiki paths.
 
 1. **Open & sync:** Run `uv run scripts/podarcis.py open [-w "<wiki>"]` (pass `--no-sync` for read-only inspection). Without `-w`, it detects the current wiki or opens the sole registered wiki. When several wikis are registered, it lists them: pick the one whose description fits the topic, ask only when two fit equally, and re-run with `-w`. When none is registered, set one up first. Follow the `next:` lines `open` prints.
 2. **Map existing knowledge:** Before creating or editing pages, check the page list from `open` (or run `podarcis.py index [-w "<wiki>"] [subpath]` / `rg` when `open` summarizes by folder) and read the relevant pages. If the wiki does not cover what was asked, say so and either research it (within `search_mode`) or offer to add it.
@@ -53,7 +53,7 @@ Steps 1–3 ground an answer, wiki update, or downstream deliverable (report, ar
      Made-With: Podarcis <version>
      ```
    - **Push on request:** Push only when the user asks, or when `<wiki-path>/AGENTS.md` defines a publish workflow (such as a merge request). Before a direct push, run `git -C "<wiki-path>" pull --rebase --autostash` if `open` showed `remote: yes` (skip it on `remote: yes, not pushed yet`), then `git -C "<wiki-path>" push -u origin HEAD`. Never force-push; stop and ask on conflicts.
-   - **Receipt:** After committing (and pushing, if you did), end your final report with the line printed by `uv run scripts/podarcis.py receipt [-w "<wiki>"] <pages you changed>`. Pass no pages after move-only changes.
+   - **Receipt:** After committing (and pushing, if you did), end your final report with the line printed by `uv run scripts/podarcis.py receipt [-w "<wiki>"] [-s <sources>] <pages you changed>` (passing the number of external sources consulted via `-s`, if any). Pass no pages after move-only changes.
 
 ## Saved sources
 
