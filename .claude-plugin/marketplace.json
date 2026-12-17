@@ -1,0 +1,22 @@
+{
+  "name": "podarcis",
+  "owner": {
+    "name": "XicuM"
+  },
+  "description": "Podarcis: an agent skill for cited, validated Markdown knowledge-base wikis.",
+  "plugins": [
+    {
+      "name": "podarcis",
+      "description": "Build, query, and maintain Markdown wikis and knowledge bases (Open Knowledge Format) with cited synthesis and deterministic validation. Requires uv and git.",
+      "version": "0.6.0",
+      "source": "./",
+      "strict": false,
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/XicuM/podarcis",
+      "repository": "https://github.com/XicuM/podarcis",
+      "skills": [
+        "./"
+      ]
+    }
+  ]
+}

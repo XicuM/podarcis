@@ -39,6 +39,12 @@ Podarcis is an AI agent skill for building and maintaining personal and team **[
 npx skills add XicuM/podarcis -g
 ```
 
+In Claude Code, you can install it as a plugin instead:
+
+```
+/plugin install podarcis --marketplace XicuM/podarcis
+```
+
 Once installed, just talk to your agent in plain English:
 
 | Task | Example prompt | What your agent does |
@@ -60,6 +66,7 @@ Your agent tells you when a new release is out (checked once a day; turn off wit
 
 ```bash
 npx skills update          # if installed via npx skills
+claude plugin update podarcis@podarcis   # if installed as a Claude Code plugin
 git -C <skill-dir> pull    # if installed via git clone
 ```
 
