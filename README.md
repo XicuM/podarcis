@@ -49,13 +49,13 @@ Once installed, just talk to your agent in plain English:
 
 | Task | Example prompt | What your agent does |
 | --- | --- | --- |
-| **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml"* | Creates and registers the folder with `index.md`, `AGENTS.md`, `podarcis.yaml`, and Git. |
+| **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml for my machine learning notes"* | Creates the folder with `index.md`, `AGENTS.md`, `podarcis.yaml`, and Git, and registers it as a [skill](#every-wiki-is-a-skill) so agents in any project can consult it. |
 | **Join a team wiki** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the wiki's health. |
 | **Follow a wiki read-only** | *"Add ~/wikis/lab as a read-only wiki"* | Only pulls and reads it; never edits, commits, or pushes. |
 | **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks and reviews the result, and commits locally. |
 | **Compare sources** | *"Synthesize these three papers on LoRA into one page comparing them"* | Digests each source separately (in parallel subagents if available), then writes one coherent, cited page. |
 | **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the wiki and saves the source in the wiki's `AGENTS.md` for next time. |
-| **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. |
+| **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. You rarely need to name the wiki: a question on its topics usually finds it. |
 | **Garden** | *"Garden my ml wiki: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
 | **Restrict sources** | *"In the lab wiki, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
 | **Maintain it nightly** | *"Set up nightly maintenance for the lab wiki"* | Configures an unattended agent that synthesizes new sources and gardens the wiki each night, opening a merge request for you to review ([guide](references/nightly.md)). |
@@ -83,7 +83,7 @@ Podarcis reads some sources itself and uses your agent's own tools for the rest:
 
 ## Your Wikis
 
-A wiki is a plain folder, registered as a `wiki-<name>` skill in `~/.agents/skills` so that agents in any project see its topics and consult it when a task touches them. Open it directly in Obsidian (every wiki is a valid vault), VS Code, or GitHub:
+A wiki is a plain folder. Open it directly in Obsidian (every wiki is a valid vault), VS Code, or GitHub:
 
 ```text
 my-wiki/
@@ -95,6 +95,21 @@ my-wiki/
 ```
 
 For Obsidian users, enabling **Core plugins → Web viewer → Open external links in Web viewer** lets you inspect DOI, Google Drive, and GitLab citations right inside the app.
+
+### Every wiki is a skill
+
+Registering a wiki makes it a skill of its own: `~/.agents/skills/wiki-<name>/SKILL.md`, linked into `~/.claude/skills` for Claude Code. Its description is built from the `topics:` in the wiki's `podarcis.yaml`, so everyone who clones a team wiki gets the same ones. For example, `topics: transformer architectures, attention, fine-tuning (LoRA), evaluation` gives:
+
+```yaml
+name: wiki-ml
+description: Cited knowledge base on transformer architectures, attention, fine-tuning (LoRA), evaluation. Load it whenever a task involves any of these topics, even if the user does not mention it, and check it before answering from memory or searching the web.
+```
+
+Agents list their skills at the start of every session, so an agent working in any project, in any harness that reads skills, knows which wikis exist and what they cover. When a task touches a wiki's topics, it consults that wiki without being asked: a question about LoRA while coding can pull in your ml wiki. The skill itself is a few lines that point the agent to Podarcis and the wiki's path.
+
+- **The topics do the routing.** Vague topics ("my notes") mean the wiki is never picked; tell your agent which topics a wiki covers when you set it up.
+- **Every session sees every registered wiki's name and topics**, not its content. To keep a wiki out of other sessions, remove it (`wiki remove`, which keeps its files) and point the agent at its path when you need it.
+- **Your agent manages them for you**: *"rename my ml wiki to research"*, *"the lab wiki moved to ~/work/lab"*, *"the finance wiki also covers pensions"*, or *"stop listing my personal wiki"* run `wiki rename`, `wiki set`, or `wiki remove` ([recipe](references/setup.md#managing-registered-wikis)).
 
 ## Configuration
 
@@ -109,6 +124,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `subagents` | `{coldread: true, factcheck: true}` | Reviewer subagents `podarcis.py review` asks for: a cold read of the new text on each page, and a fact check of each page with new claims or new uncited sentences. Set either to `false`, for example when the agent runs on a weak model; `review` then lists those pages as unreviewed. A wiki can override one switch and inherit the other. |
 | `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
 | `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
+| `topics` | none | What the wiki covers; becomes its [skill](#every-wiki-is-a-skill) description. `podarcis.yaml` only, set by `wiki add` or `wiki set --topics`. |
 | `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |
 | `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`, or `[title_h1]` to stop requiring a `# <title>` H1 after the frontmatter); never suppresses errors. |
 | `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI). |

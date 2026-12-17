@@ -15,11 +15,11 @@ In the commands below, `scripts/...` paths are relative to the directory contain
 
 ## Wikis and setup
 
-Registered wikis live anywhere on disk. Each one is a `wiki-<name>` skill in `~/.agents/skills` (linked into `~/.claude/skills` for Claude Code) whose description names the wiki's topics, so agents in any project can find it. List or set up wikis in one command (see [the setup recipe](references/setup.md)):
+Registered wikis live anywhere on disk. Each one is a `wiki-<name>` skill in `~/.agents/skills` (linked into `~/.claude/skills` for Claude Code) whose description names the wiki's topics, so agents in any project can find it. List or add wikis in one command (see [the setup recipe](references/setup.md)):
 
 ```bash
 uv run scripts/podarcis.py wiki list
-uv run scripts/podarcis.py wiki setup <name> <path> [--remote <url>] [--description "<topics>"] [--read-only]
+uv run scripts/podarcis.py wiki add <name> <path> [--topics "<topics>"] [--remote <url>] [--read-only]
 ```
 
 **Configuration.** The user config sets defaults for all wikis, and `<wiki-path>/podarcis.yaml` overrides them per wiki. Read [Configuration](references/setup.md#configuration) before editing either. Two keys govern search on every task:
