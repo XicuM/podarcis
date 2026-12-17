@@ -129,8 +129,10 @@ def test_coldread_refuses_broken_links(wiki):
 def commit_all(wiki):
     git = lambda *a: subprocess.run(['git', '-C', str(wiki), *a], check=True, capture_output=True)
     git('init', '-q')
+    git('config', 'user.name', 't')
+    git('config', 'user.email', 't@t')
     git('add', '-A')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init')
+    git('commit', '-qm', 'init')
 
 
 NEW_PROSE = (
