@@ -62,7 +62,7 @@ Once installed, just talk to your agent in plain English:
 
 ### Updating
 
-Your agent tells you when a new release is out (checked once a day; turn off with `check_updates: false` in `~/.config/podarcis/config.yaml`). To update:
+Your agent tells you once when a new release is out, and its footer notes the first session after you update (checked once a day; turn off with `check_updates: false` in `~/.config/podarcis/config.yaml`). To update:
 
 ```bash
 npx skills update          # if installed via npx skills

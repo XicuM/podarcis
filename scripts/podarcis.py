@@ -1028,10 +1028,12 @@ def review_cmd(
 FOOTER_HOWTO = 'fill in the counts (e.g. "3 pages, 1 source"; drop a zero count) and paste it as the last line'
 
 
-def footer_line(name: str, errors: int = 0) -> str:
+def footer_line(name: str, errors: int = 0, updated_from: str | None = None) -> str:
     """The branded line that ends an answer; the agent fills in the pages and sources it consulted."""
     status = f' · Status: {errors} check error{"s" if errors != 1 else ""}' if errors else ''
-    return f'> 🦎  _**Podarcis {VERSION}** | {name} · Consulted: <pages>, <sources>{status}_'
+    notes = RELEASES_LATEST_URL.replace('/latest', f'/tag/v{VERSION}')
+    updated = f' (updated from {updated_from}, [what\'s new]({notes}))' if updated_from else ''
+    return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{status}_'
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
@@ -1428,7 +1430,8 @@ def _check_for_update(
     skill_dir: Path | None = None,
     now: float | None = None,
 ) -> dict[str, str] | None:
-    """Return update info dict if a newer GitHub release is available (24h cache), else None."""
+    """Return what to tell the user, else None: 'updated_from' on the first open after Podarcis got newer, and
+    'latest'/'command' once per newer GitHub release (checked every 24h), so a declined update is not offered again."""
     if os.environ.get('PODARCIS_NO_UPDATE_CHECK', '').strip().lower() in ('1', 'true', 'yes'):
         return None
     cache_path = config_path.parent / 'update_check.json'
@@ -1440,31 +1443,35 @@ def _check_for_update(
                 cached = raw
     except (OSError, ValueError):
         cached = {}
+    state = dict(cached)
 
     ts = time.time() if now is None else now
     checked_at = cached.get('checked_at')
     latest = cached.get('latest') if isinstance(cached.get('latest'), str) else None
     if not (isinstance(checked_at, (int, float)) and ts - float(checked_at) < UPDATE_CHECK_TTL):
-        fetched = _fetch_latest_version()
-        if fetched is not None:
-            latest = fetched
+        latest = _fetch_latest_version() or latest
+        state.update({'checked_at': ts, 'latest': latest})
+
+    info: dict[str, str] = {}
+    current_v = _parse_semver(VERSION)
+    seen = cached.get('seen') if isinstance(cached.get('seen'), str) else None
+    seen_v = _parse_semver(seen) if seen else None
+    if seen_v and current_v and seen_v < current_v:
+        info['updated_from'] = seen
+    state['seen'] = VERSION
+    latest_v = _parse_semver(latest) if latest else None
+    if latest_v and current_v and latest_v > current_v and cached.get('offered') != latest:
+        resolved_dir = skill_dir or Path(__file__).resolve().parent.parent
+        info.update({'current': VERSION, 'latest': latest, 'command': _update_command(resolved_dir)})
+        state['offered'] = latest
+
+    if state != cached:
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(
-                json.dumps({'checked_at': ts, 'latest': latest}),
-                encoding='utf-8',
-            )
+            cache_path.write_text(json.dumps(state), encoding='utf-8')
         except OSError:
             pass
-
-    if not latest:
-        return None
-    latest_v = _parse_semver(latest)
-    current_v = _parse_semver(VERSION)
-    if latest_v is None or current_v is None or latest_v <= current_v:
-        return None
-    resolved_dir = skill_dir or Path(__file__).resolve().parent.parent
-    return {'current': VERSION, 'latest': latest, 'command': _update_command(resolved_dir)}
+    return info or None
 
 
 def open_cmd(
@@ -1565,7 +1572,7 @@ def open_cmd(
         if git is not None and not git['has_remote']:
             steps.append(f'No remote: when you finish, offer to connect one with: git -C "{wiki}" remote add origin <url>')
     result['next'] = steps
-    result['footer'] = footer_line(reg_name or wiki.name)
+    result['footer'] = footer_line(reg_name or wiki.name, updated_from=(result['update'] or {}).get('updated_from'))
     items = index_cmd(wiki)
     if len(items) <= OPEN_INDEX_LIMIT:
         result['index'] = items
@@ -2420,11 +2427,11 @@ def main() -> None:
                         f'run \'podarcis.py index -w <wiki> <subfolder>\''
                     )
                 print(f'footer: end every answer that uses this wiki with this line; {FOOTER_HOWTO}:\n{st["footer"]}')
-                if st.get('update'):
-                    u = st['update']
+                u = st.get('update') or {}
+                if 'latest' in u:
                     print(
-                        f'update: {u["current"]} → {u["latest"]} available (run: {u["command"]}); '
-                        'mention it to the user and offer to run it, never silently'
+                        f'update: {u["current"]} → {u["latest"]} available (run: {u["command"]}); after answering, '
+                        'mention it in one line and offer to run it; never run it unasked, and do not ask again'
                     )
                 if st.get('sync', {}).get('action') == 'conflict':
                     sys.exit(1)

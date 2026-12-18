@@ -2204,25 +2204,41 @@ def test_update_check_detects_newer_release_and_caches(tmp_path, wiki, monkeypat
     assert res == {'current': podarcis.VERSION, 'latest': '99.0.0', 'command': 'npx skills update'}
     assert calls == 1
 
-    # Fresh cache (<24h) must not hit network again
-    res_cached = podarcis._check_for_update(cfg, skill_dir=skill_snapshot, now=1000.0 + 3600)
-    assert res_cached == res
+    # Offered once per release: a fresh cache (<24h) neither hits the network nor offers 99.0.0 again
+    assert podarcis._check_for_update(cfg, skill_dir=skill_snapshot, now=1000.0 + 3600) is None
     assert calls == 1
 
-    # Git-cloned skill dir suggests git pull
+    # A newer release is offered again; a git-cloned skill dir suggests git pull, and open prints it once
+    monkeypatch.setattr(podarcis, '_fetch_latest_version', lambda timeout=1.5: '99.1.0')
     skill_git = tmp_path / 'git_skill'
     (skill_git / '.git').mkdir(parents=True)
-    res_git = podarcis._check_for_update(cfg, skill_dir=skill_git, now=1000.0 + 3600)
-    assert res_git == {'current': podarcis.VERSION, 'latest': '99.0.0', 'command': f'git -C {skill_git} pull'}
-
-    # open_cmd and plain-text status output surface the update
-    st = podarcis.open_cmd(wiki, cfg)
-    assert st['update']['latest'] == '99.0.0'
+    res_git = podarcis._check_for_update(cfg, skill_dir=skill_git, now=1000.0 + 2 * 86400)
+    assert res_git == {'current': podarcis.VERSION, 'latest': '99.1.0', 'command': f'git -C {skill_git} pull'}
+    (cfg.parent / 'update_check.json').write_text(json.dumps({'checked_at': 0, 'seen': podarcis.VERSION}))
     monkeypatch.setattr(sys, 'argv', ['podarcis.py', 'open', '-w', str(wiki), '--config', str(cfg)])
     podarcis.main()
     out = capsys.readouterr().out
-    assert f'update: {podarcis.VERSION} → 99.0.0 available (run:' in out
-    assert '); mention it to the user and offer to run it, never silently\n' in out
+    assert f'update: {podarcis.VERSION} → 99.1.0 available (run:' in out
+    assert 'after answering, mention it in one line and offer to run it; never run it unasked' in out
+    podarcis.main()
+    assert 'update:' not in capsys.readouterr().out
+
+
+def test_open_footer_marks_first_open_after_an_update(tmp_path, wiki, monkeypatch):
+    monkeypatch.delenv('PODARCIS_NO_UPDATE_CHECK', raising=False)
+    monkeypatch.setattr(podarcis, '_fetch_latest_version', lambda timeout=1.5: None)
+    cfg = tmp_path / 'cfg' / 'config.yaml'
+    # First install: nothing to announce, but the running version is recorded
+    assert podarcis.open_cmd(wiki, cfg)['update'] is None
+    state = cfg.parent / 'update_check.json'
+    assert json.loads(state.read_text())['seen'] == podarcis.VERSION
+    # After an update, the first open says so in the footer, with a link to the release notes; later opens do not
+    state.write_text(json.dumps({**json.loads(state.read_text()), 'seen': '0.0.1'}))
+    st = podarcis.open_cmd(wiki, cfg)
+    assert st['update'] == {'updated_from': '0.0.1'}
+    notes = f'https://github.com/XicuM/podarcis/releases/tag/v{podarcis.VERSION}'
+    assert f'**Podarcis {podarcis.VERSION}** (updated from 0.0.1, [what\'s new]({notes})) | ' in st['footer']
+    assert '(updated from' not in podarcis.open_cmd(wiki, cfg)['footer']
 
 
 def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, monkeypatch, capsys):
