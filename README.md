@@ -42,7 +42,8 @@ npx skills add XicuM/podarcis -g
 In Claude Code, you can install it as a plugin instead:
 
 ```
-/plugin install podarcis --marketplace XicuM/podarcis
+/plugin marketplace add XicuM/podarcis
+/plugin install podarcis@podarcis
 ```
 
 Once installed, just talk to your agent in plain English:
