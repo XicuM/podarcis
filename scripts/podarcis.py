@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.8.0'
+VERSION = '0.9.0'
 RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
