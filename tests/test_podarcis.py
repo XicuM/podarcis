@@ -197,21 +197,14 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     assert 'Next:' not in out and 'Nothing to review.' not in out
     (wiki / 'podarcis.yaml').unlink()
     assert f'Made-With: Podarcis {podarcis.VERSION}' in out  # unreviewed pages still get committed
-    assert 'pasted verbatim: never write a receipt yourself' in out and 'push' not in out  # no remote, no push step
+    assert 'push' not in out  # no remote, no push step
     header = f'> 🦎  _**Podarcis {podarcis.VERSION}** | '
     wname = wiki.resolve().name
-    out = run_cli('receipt', '-w', str(wiki), '-s', '3', 'gamma.md', 'topic/delta.md').stdout
-    assert out.startswith(f'{header}{wname} · Consulted: 2 pages, 3 sources · Status: ') and out.endswith(' uncommitted files_\n')
-    out_no_src = run_cli('receipt', '-w', str(wiki), 'gamma.md', 'topic/delta.md').stdout  # cited footnotes are not counted
-    assert out_no_src.startswith(f'{header}{wname} · Consulted: 2 pages · Status: ')
-    assert podarcis.receipt_cmd(wiki, 'w', [], sources=1).startswith(f'{header}w · Consulted: 1 source · Status: ')
-    assert podarcis.receipt_cmd(wiki, 'w', []).startswith(f'{header}w') and ' page' not in podarcis.receipt_cmd(wiki, 'w', [])
-    assert ' · Status: 1 check error, ' in podarcis.receipt_cmd(wiki, 'w', [], errors=1)
-    assert ' · Status: 1 check error, ' in run_cli('receipt', '-w', str(wiki), 'gamma.md').stdout  # gamma.md is not in index.md yet
-    (wiki / 'gamma.md').write_text((wiki / 'gamma.md').read_text(encoding='utf-8') + '\n[Broken](./missing.md)\n', encoding='utf-8')
-    assert ' · Status: 2 check errors, ' in run_cli('receipt', '-w', str(wiki), 'gamma.md').stdout
-    assert 'check error' not in run_cli('receipt', '-w', str(wiki), 'topic/delta.md').stdout  # only the pages passed
-    (wiki / 'gamma.md').write_text((wiki / 'gamma.md').read_text(encoding='utf-8').replace('\n[Broken](./missing.md)\n', ''), encoding='utf-8')
+    assert out.endswith(f'\n{header}{wname} · Consulted: <pages>, <sources> · Status: 1 check error_\n')  # gamma.md is not in index.md yet
+    assert out.splitlines()[-2].startswith('next: end your final report with this line; fill in the counts')
+    assert podarcis.footer_line('w') == f'{header}w · Consulted: <pages>, <sources>_'
+    assert podarcis.footer_line('w', errors=2).endswith(' · Status: 2 check errors_')
+    assert 'check error' not in run_cli('review', '-w', str(wiki), 'topic/delta.md').stdout  # only the pages passed
     remote = wiki.parent / 'remote.git'
     subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
     subprocess.run(['git', '-C', str(wiki), 'remote', 'add', 'origin', str(remote)], check=True)
@@ -220,8 +213,6 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     subprocess.run(['git', '-C', str(wiki), 'push', '-q', '-u', 'origin', 'HEAD'], check=True)
     out = run_cli('review', '-w', str(wiki)).stdout
     assert f'`git -C "{wiki.resolve()}" pull --rebase --autostash && git -C "{wiki.resolve()}" push -u origin HEAD`' in out
-    subprocess.run(['git', '-C', str(wiki), 'commit', '--allow-empty', '-qm', 'ahead'], check=True)
-    assert podarcis.receipt_cmd(wiki, 'w', []).endswith(' · Status: 1 commit to push, 6 uncommitted files_')
 
     # Changing only a footnote's locator makes the claim new again, with no new prose to cold-read.
     (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')
@@ -2369,6 +2360,16 @@ def test_status_sync_skips_without_git_remote_or_upstream(tmp_path, wiki):
     assert no_upstream['sync'] == {'action': 'skipped', 'reason': 'no_upstream'}
 
 
+def test_open_failed_fetch_is_not_a_conflict(tmp_path):
+    cfg, _seed, clone = _wiki_with_upstream(tmp_path)
+    _git_run(clone, 'remote', 'set-url', 'origin', str(tmp_path / 'missing.git'))
+    proc = run_cli('open', '-w', str(clone), '--config', str(cfg))
+    assert proc.returncode == 0
+    assert 'sync: failed' in proc.stdout
+    assert 'next: Sync failed (see the sync line): answer from the local copy' in proc.stdout
+    assert 'conflict' not in proc.stdout
+
+
 def test_status_sync_conflict_exits_1_without_aborting(tmp_path):
     cfg, seed, clone = _wiki_with_upstream(tmp_path)
     (seed / 'index.md').write_text('# Seed Wiki\n', encoding='utf-8')
@@ -2419,19 +2420,18 @@ def test_open_inlines_short_agents_md_and_truncates_long(tmp_path, wiki):
 
 
 SETUP_NEXT = 'Before editing, add it (this also versions it): uv run "{script}" wiki add <name> "{wiki}" --topics "<topics>"'
-WRITING_NEXT = f'Before your first edit, read {SCRIPT.resolve().parent.parent / "references" / "writing.md"}.'
 READ_ONLY_NEXT = 'Read-only: answer from its pages; never edit, garden, commit, or push it, and tell the user so if they ask to.'
 
 
 def test_open_next_without_git_asks_for_setup_between_health_and_index(tmp_path, wiki):
     cfg = tmp_path / 'config.yaml'
     st = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
-    assert st['next'] == [SETUP_NEXT.format(script=SCRIPT.resolve(), wiki=wiki), WRITING_NEXT]
+    assert st['next'] == [SETUP_NEXT.format(script=SCRIPT.resolve(), wiki=wiki)]
     text = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
     lines = text.splitlines()
     health = next(i for i, line in enumerate(lines) if line.startswith('health:'))
-    assert lines[health + 1:health + 3] == [f'next: {step}' for step in st['next']]
-    assert lines[health + 3] == 'index:'
+    assert lines[health + 1:health + 2] == [f'next: {step}' for step in st['next']]
+    assert lines[health + 2] == 'index:'
 
 
 def test_open_next_when_git_is_not_installed(tmp_path, wiki, monkeypatch):
@@ -2455,10 +2455,10 @@ def test_open_next_offers_remote_only_when_missing(tmp_path, wiki):
     _git_run(wiki, 'add', '.')
     _git_run(wiki, 'commit', '-q', '-m', 'init')
     no_remote = f'No remote: when you finish, offer to connect one with: git -C "{wiki}" remote add origin <url>'
-    assert podarcis.open_cmd(wiki, cfg)['next'] == [no_remote, WRITING_NEXT]
+    assert podarcis.open_cmd(wiki, cfg)['next'] == [no_remote]
 
     cfg, seed, clone = _wiki_with_upstream(tmp_path / 'up')
-    assert podarcis.open_cmd(clone, cfg)['next'] == [WRITING_NEXT]
+    assert podarcis.open_cmd(clone, cfg)['next'] == []
 
 
 def test_resolve_wiki_multi_wiki_error_includes_descriptions(tmp_path, monkeypatch):

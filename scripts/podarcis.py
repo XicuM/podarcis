@@ -954,37 +954,13 @@ def review_cmd(
     return tasks
 
 
-def receipt_cmd(wiki: Path, name: str, pages: list[str], sources: int = 0, errors: int = 0) -> str:
-    """Build the line that ends a report: wiki name, consulted pages and sources, then check errors on them and git state."""
-    if sources < 0:
-        raise ValueError(f'Source count cannot be negative: {sources}.')
-    wiki = wiki.resolve()
-    pages = [p for p in pages if Path(p).name not in RESERVED]
-    for page in pages:
-        path = Path(page).expanduser()
-        path = (path if path.is_absolute() else wiki / path).resolve()
-        if not path.is_file() or not path.is_relative_to(wiki):
-            raise FileNotFoundError(f'Page not found in wiki: {page}.')
-    consulted = []
-    if pages:
-        consulted.append(f'{len(pages)} page{"s" if len(pages) != 1 else ""}')
-    if sources:
-        consulted.append(f'{sources} source{"s" if sources != 1 else ""}')
-    parts = [name]
-    if consulted:
-        parts.append(f'Consulted: {", ".join(consulted)}')
-    git_parts = [f'{errors} check error{"s" if errors != 1 else ""}'] if errors else []
-    info = _git_info(wiki)
-    if info and info['has_upstream']:
-        ahead = subprocess.run(['git', '-C', str(wiki), 'rev-list', '--count', '@{u}..HEAD'],
-                               capture_output=True, text=True, check=False).stdout.strip()
-        if ahead not in ('', '0'):
-            git_parts.append(f'{ahead} commit{"s" if ahead != "1" else ""} to push')
-    if info and info['dirty_count']:
-        git_parts.append(f'{info["dirty_count"]} uncommitted file{"s" if info["dirty_count"] != 1 else ""}')
-    if git_parts:
-        parts.append(f'Status: {", ".join(git_parts)}')
-    return f'> 🦎  _**Podarcis {VERSION}** | ' + ' · '.join(parts) + '_'
+FOOTER_HOWTO = 'fill in the counts (e.g. "3 pages, 1 source"; drop a zero count) and paste it as the last line'
+
+
+def footer_line(name: str, errors: int = 0) -> str:
+    """The branded line that ends an answer; the agent fills in the pages and sources it consulted."""
+    status = f' · Status: {errors} check error{"s" if errors != 1 else ""}' if errors else ''
+    return f'> 🦎  _**Podarcis {VERSION}** | {name} · Consulted: <pages>, <sources>{status}_'
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
@@ -1305,7 +1281,11 @@ def _git_pull_rebase(wiki: Path, git_info: dict | None, git_installed: bool) -> 
     )
     if res.returncode == 0:
         return {'action': 'pulled', 'detail': (res.stdout or res.stderr).strip()}
-    return {'action': 'conflict', 'detail': (res.stderr or res.stdout).strip()}
+    # Only a rebase left in progress is a conflict; a fetch that fails (offline, sandbox, no VPN) leaves the local copy usable.
+    git_dir = Path(subprocess.run(['git', '-C', str(wiki), 'rev-parse', '--absolute-git-dir'],
+                                  capture_output=True, text=True, check=False).stdout.strip() or wiki / '.git')
+    in_rebase = any((git_dir / name).exists() for name in ('rebase-merge', 'rebase-apply'))
+    return {'action': 'conflict' if in_rebase else 'failed', 'detail': (res.stderr or res.stdout).strip()}
 
 
 def _summarize_report(report: dict[str, object]) -> dict[str, object]:
@@ -1489,6 +1469,8 @@ def open_cmd(
         steps.append('Sync skipped (uncommitted changes): ask the user before pulling.')
     if sync_result and sync_result['action'] == 'conflict':
         steps.append('Stop: ask the user how to resolve the sync conflict before doing anything else.')
+    if sync_result and sync_result['action'] == 'failed':
+        steps.append('Sync failed (see the sync line): answer from the local copy and tell the user it may be behind the remote.')
     if topics_missing:
         steps.append('No topics in podarcis.yaml: ask its maintainers to add them.' if read_only else
                      f'No topics in podarcis.yaml: ask the user what this wiki covers, then run: uv run "{script}" wiki set {reg_name} --topics "<topics>"')
@@ -1497,8 +1479,8 @@ def open_cmd(
     else:
         if git is not None and not git['has_remote']:
             steps.append(f'No remote: when you finish, offer to connect one with: git -C "{wiki}" remote add origin <url>')
-        steps.append(f'Before your first edit, read {script.parent.parent / "references" / "writing.md"}.')
     result['next'] = steps
+    result['footer'] = footer_line(reg_name or wiki.name)
     items = index_cmd(wiki)
     if len(items) <= OPEN_INDEX_LIMIT:
         result['index'] = items
@@ -2193,11 +2175,6 @@ def main() -> None:
     p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_review.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
-    p_receipt = commands.add_parser('receipt', help='Print the line that ends a report: consulted pages and sources, wiki name, git state')
-    p_receipt.add_argument('pages', nargs='*', help='The pages your answer linked, or the pages you changed')
-    p_receipt.add_argument('-s', '--sources', type=int, default=0, help='Number of external sources consulted (default: 0)')
-    p_receipt.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_receipt.add_argument('--config', type=Path, default=None, help='User config YAML path')
 
     p_fact = commands.add_parser('factcheck', help="Print a fact-checker's brief for one page (run by the checker subagent)")
     p_fact.add_argument('page', help='Wiki-relative or absolute page path')
@@ -2316,6 +2293,7 @@ def main() -> None:
                         f'index: {sum(st["index_folders"].values())} pages across folders ({folders}); '
                         f'run \'podarcis.py index -w <wiki> <subfolder>\''
                     )
+                print(f'footer: end every answer that uses this wiki with this line; {FOOTER_HOWTO}:\n{st["footer"]}')
                 if st.get('update'):
                     u = st['update']
                     print(
@@ -2376,15 +2354,11 @@ def main() -> None:
                 pull = f'{git} pull --rebase --autostash && ' if info['has_upstream'] else ''
                 print(f'next: push only if the user asked or AGENTS.md defines a publish workflow (follow that instead): '
                       f'`{pull}{git} push -u origin HEAD`. Never force-push; stop and ask on conflicts')
-            print('next: end your final report with the line `receipt [-s <external sources consulted>] <pages you changed>` prints '
-                  '(no pages after move-only changes), pasted verbatim: never write a receipt yourself')
-        elif args.command == 'receipt':
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki)
             name = next((n for n, i in load_registry().items()
                          if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
+            changed = args.paths or (_git_changed(wiki_path) if dirty else [])
             errors = 0
-            if args.pages:  # unfixed check errors show in the receipt rather than going unnoticed
+            if changed:  # unfixed check errors show in the footer rather than going unnoticed
                 cfg = load_config(cfg_path, wiki_path)
                 report = check_cmd(
                     wiki_path, int(cfg['max_lines']), int(cfg['max_sections']), cfg['allowed_sources'],
@@ -2392,8 +2366,8 @@ def main() -> None:
                     max_list_item_words=int(cfg['max_list_item_words']), ignore_warnings=cfg['ignore_warnings'],
                     error_on_warnings=cfg['error_on_warnings'], types=cfg['types'],
                 )
-                errors = len(_filter_report(report, wiki_path, args.pages)['errors'])
-            print(receipt_cmd(wiki_path, name, args.pages, args.sources, errors))
+                errors = len(_filter_report(report, wiki_path, changed)['errors'])
+            print(f'next: end your final report with this line; {FOOTER_HOWTO}:\n{footer_line(name, errors)}')
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')
