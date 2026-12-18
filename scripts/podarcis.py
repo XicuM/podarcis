@@ -567,7 +567,7 @@ def wiki_add_cmd(
         # Written once and then owned by the wiki, so it only points to the skill: how Podarcis works lives in
         # SKILL.md, which updates with Podarcis, and never in a file that every old wiki keeps a copy of.
         (wiki_path / 'AGENTS.md').write_text(
-            'This is a [Podarcis](https://github.com/XicuM/podarcis) wiki: Markdown pages that cite their sources. '
+            'This is a Podarcis wiki: Markdown pages that cite their sources. '
             'Before reading, editing, or checking pages, load the `podarcis` skill and follow it. '
             'If it is not installed, ask the user to install it from https://github.com/XicuM/podarcis.\n\n'
             '<!-- Rules for this wiki go below (saved sources, conventions, nightly maintenance); '
