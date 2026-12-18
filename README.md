@@ -201,3 +201,9 @@ uv run --with pytest --with pyyaml --with polite-http --with pymupdf --with pymu
 ## License
 
 Podarcis is licensed under [Apache-2.0](LICENSE); third-party notices are in [NOTICE.md](NOTICE.md).
+
+---
+
+## 🦎 Salvem ses Sargantanes!
+
+Podarcis is named after the genus of Mediterranean wall lizards. The Ibiza wall lizard (*Podarcis pityusensis*), endemic to Ibiza and Formentera, is threatened with extinction by invasive snakes. Learn about and support its conservation at **[Protegim ses Sargantanes](https://protegimsessargantanes.org/en/home-english/)**.
