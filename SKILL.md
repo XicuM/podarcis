@@ -7,7 +7,7 @@ compatibility: Requires uv and git (uv provides Python 3.11+).
 
 # Podarcis
 
-Podarcis builds and maintains **Open Knowledge Format (OKF)** Markdown wikis across any number of personal or team wikis. Sources are read ephemerally (via MCP or a temporary directory), synthesized into single-concept pages with canonical URL citations, and verified with `podarcis.py check`.
+Podarcis builds and maintains **Open Knowledge Format (OKF)** Markdown wikis across any number of personal or team wikis. Sources are read via MCP or from copies outside the wiki (papers stay cached by DOI for fact-checkers), never committed, synthesized into single-concept pages with canonical URL citations, and verified with `podarcis.py check`.
 
 **Prerequisites.** Run every script with `uv run`, which supplies its dependencies (no `pip install`). If `uv` or `git` is missing, or the first `uv run` cannot download dependencies, stop and tell the user what it needs ([setup](references/setup.md)).
 

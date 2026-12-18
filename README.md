@@ -20,7 +20,7 @@ Podarcis is an AI agent skill for building and maintaining personal and team **[
 
 ## Why Podarcis?
 
-- **No repo bloat:** Papers, slide decks, and internal docs are read and discarded after synthesis. Only clean Markdown is committed to Git.
+- **No repo bloat:** Papers, slide decks, and internal docs are read from copies outside the wiki, and papers stay cached there so reviewers can re-check citations. Only clean Markdown is committed to Git.
 - **Honest, verifiable citations:** Every claim cites a canonical URL or DOI, tagged `(p. 4, full-text)`, `(abstract-only)`, or `(accessed YYYY-MM-DD)`, so you always know what was actually read.
 - **Wikipedia-style coherence:** Single-concept pages and a clear line between cited facts and inferences keep the wiki from rotting as it grows.
 - **Plain Git + Markdown:** Works natively with Obsidian, VS Code, GitHub, and any agent that supports skills (Claude Code, Codex, OpenCode, …). Teammates just `git clone` a wiki and start contributing.
@@ -76,7 +76,7 @@ Podarcis reads some sources itself and uses your agent's own tools for the rest:
 
 | Source | How it is read | Setup |
 | --- | --- | --- |
-| Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs | None. Optional [OpenAlex](https://openalex.org) API key: add `openalex_api_key: <key>` to `~/.config/podarcis/config.yaml`. |
+| Papers (DOI, arXiv, OpenAlex) | Built in: `openalex_cli.py` searches OpenAlex and downloads open-access PDFs into a local cache, keyed by DOI, that fact-checkers reuse. For a paywalled paper, give your agent the PDF and it caches it under the DOI. | None. Optional [OpenAlex](https://openalex.org) API key: add `openalex_api_key: <key>` to `~/.config/podarcis/config.yaml`. |
 | Local files (PDF, PPTX, DOCX, XLSX, CSV/TSV, MD, TXT) | Built in: `extract.py` | None. Figures and scanned pages are rendered to PNG on demand, so agents that read images can check them visually. There is no OCR. |
 | Web pages | Your agent's web search and fetch tools | None. Allowed or blocked by `search_mode`. |
 | Google Drive, GitLab, Confluence, Notion, … | Not built in: any MCP server or CLI your agent has (e.g. a Drive MCP server, `glab`) | Connect it in your agent (see its MCP docs, e.g. `claude mcp add` in Claude Code). Then ask your agent to remember the source; it saves it in the wiki's `AGENTS.md` so teammates' agents use it too. |
@@ -130,6 +130,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI, or `[missing_type, frontmatter_missing]` to require OKF frontmatter on every page). |
 | `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
 | `check_updates` | `true` | Check GitHub releases once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
+| `source_cache_mb` | `2048` | Size cap of the paper cache in `~/.cache/podarcis/sources` (`$XDG_CACHE_HOME`); `open` deletes the least recently used papers above it. Papers without a free public copy (such as PDFs you supplied) are never deleted and don't count toward it. Lower it on shared servers. User config only, refused in `podarcis.yaml`. Deleting the folder is safe. |
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.
 

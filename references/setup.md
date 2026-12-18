@@ -61,4 +61,4 @@ User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_
 - `types`: allowed frontmatter `type` values (exact match).
 - `ignore_warnings` / `error_on_warnings`: YAML lists of warning codes to suppress or promote to errors (also supported per page in frontmatter, additive to wiki settings).
 
-User-config-only keys (keep them out of `podarcis.yaml`, which is committed): `openalex_api_key` (fallback when `OPENALEX_API_KEY` is unset; never print or repeat it), and `check_updates` (`true` by default; disable with `false` or `PODARCIS_NO_UPDATE_CHECK=1`).
+User-config-only keys (keep them out of `podarcis.yaml`, which is committed): `openalex_api_key` (fallback when `OPENALEX_API_KEY` is unset; never print or repeat it), `check_updates` (`true` by default; disable with `false` or `PODARCIS_NO_UPDATE_CHECK=1`), and `source_cache_mb` (size cap of the freely downloadable papers in the cache, `2048` by default).

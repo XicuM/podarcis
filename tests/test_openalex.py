@@ -3,6 +3,8 @@
 import argparse
 import json
 import logging
+import os
+import time
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
@@ -244,6 +246,9 @@ def test_download_reuses_the_shared_copy(monkeypatch, pdf, capsys):
     assert _printed(capsys.readouterr().out) == first
     assert _download(monkeypatch, pdf, None, lambda url: True) == []
     assert _printed(capsys.readouterr().out) == first
+    os.utime(first['pdf'], (0, 0))  # a cache hit marks the paper as used
+    openalex.handle_download_pdf(argparse.Namespace(id='10.1234/X', api_key=None))
+    assert os.stat(first['pdf']).st_mtime > time.time() - 60
 
 
 def test_download_uses_a_supplied_local_pdf(monkeypatch, pdf, capsys):

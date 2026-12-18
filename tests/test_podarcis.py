@@ -1,8 +1,10 @@
 """Tests for Podarcis CLI: setup, wikis, index, check, and extract."""
 
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import docx
@@ -262,12 +264,34 @@ def test_source_key_names_papers_by_doi(ref, key):
     assert podarcis.source_key(ref) == key
 
 
-def test_sources_dir_must_be_private(tmp_path):
+def test_sources_dir_is_a_private_user_cache(tmp_path):
     folder = podarcis.sources_dir()
-    assert folder.parent == tmp_path and folder.stat().st_mode & 0o777 == 0o700
-    folder.chmod(0o777)
-    with pytest.raises(PermissionError, match='not a private folder'):
-        podarcis.sources_dir()
+    assert folder == tmp_path / 'cache' / 'podarcis' / 'sources' and folder.stat().st_mode & 0o777 == 0o700
+
+
+def test_prune_sources_drops_least_recently_used_papers_but_keeps_unfree_ones():
+    folder = podarcis.sources_dir()
+
+    def paper(key, age_days, pdf_url, size=1000):
+        (folder / f'{key}.pdf').write_bytes(b'x' * size)
+        (folder / f'{key}.md').write_text('text', encoding='utf-8')
+        (folder / f'{key}.json').write_text(json.dumps({'pdf_url': pdf_url}), encoding='utf-8')
+        t = time.time() - age_days * 86400
+        for ext in ('pdf', 'md', 'json'):
+            os.utime(folder / f'{key}.{ext}', (t, t))
+
+    paper('10.1_old', 30, 'https://example.org/old.pdf')
+    os.link(folder / '10.1_old.pdf', folder / 'w1.pdf')  # an alias name of the same paper
+    paper('10.1_paywalled', 60, None)  # no free copy: the user supplied it
+    paper('10.1_mid', 20, 'https://example.org/mid.pdf')
+    paper('10.1_new', 1, 'https://example.org/new.pdf')
+    assert podarcis.prune_sources(10**9) == []
+    # 10.1_old's PDF is freed only once its alias w1 goes too; the paywalled paper is older but stays, and its size
+    # does not count against the cap, so two free papers fit in 2200 bytes.
+    assert sorted(podarcis.prune_sources(2200)) == ['10.1_old', 'w1']
+    assert podarcis.prune_sources(2200) == []
+    assert sorted(podarcis.prune_sources(0)) == ['10.1_mid', '10.1_new']
+    assert sorted(f.name for f in folder.iterdir()) == ['10.1_paywalled.json', '10.1_paywalled.md', '10.1_paywalled.pdf']
 
 
 def test_factcheck_points_to_local_copies(wiki):
@@ -289,6 +313,10 @@ def test_factcheck_points_to_local_copies(wiki):
     brief = podarcis.factcheck_cmd(wiki, 'delta.md')
     assert f'(p. 2, full-text)\n   Local copy: {text}, {pdf}\n' in brief
     assert brief.count('Local copy:') == 1
+
+    os.utime(pdf, (0, 0))  # listing a local copy marks it as used
+    podarcis.factcheck_cmd(wiki, 'delta.md')
+    assert pdf.stat().st_mtime > time.time() - 60
 
 
 def test_check_glossary_skips_title_h1_and_flags_format_and_duplicates(wiki):
@@ -625,6 +653,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'error_on_warnings': [],
         'openalex_api_key': None,
         'check_updates': True,
+        'source_cache_mb': 2048,
     }
 
     (wiki / 'alpha.md').write_text(
@@ -2241,6 +2270,19 @@ def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, mon
         podarcis.load_config(cfg, wiki)
 
 
+def test_source_cache_mb_is_user_config_only(tmp_path, wiki):
+    cfg = tmp_path / 'user.yaml'
+    cfg.write_text('source_cache_mb: 100\n', encoding='utf-8')
+    assert podarcis.load_config(cfg, wiki)['source_cache_mb'] == 100
+    (wiki / 'podarcis.yaml').write_text('source_cache_mb: 10\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='source_cache_mb must not be in'):
+        podarcis.load_config(cfg, wiki)
+    (wiki / 'podarcis.yaml').unlink()
+    cfg.write_text('source_cache_mb: lots\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='whole number of megabytes'):
+        podarcis.load_config(cfg, wiki)
+
+
 def _git_run(path: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ['git', '-C', str(path), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', *args],
@@ -2632,3 +2674,8 @@ def test_check_unknown_status(wiki):
     for value, expected in (('draft', []), ('stable', []), ('deprecated', []), ('active', ['unknown_status'])):
         (wiki / 'alpha.md').write_text(alpha.replace('type: concept\n', f'type: concept\nstatus: {value}\n'), encoding='utf-8')
         assert [w['code'] for w in podarcis.check_cmd(wiki)['warnings']] == expected, value
+
+
+def test_sources_dir_ignores_relative_xdg_cache_home(monkeypatch, tmp_path):
+    monkeypatch.setenv('XDG_CACHE_HOME', 'relative/cache')
+    assert podarcis.sources_dir() == tmp_path / 'home' / '.cache' / 'podarcis' / 'sources'

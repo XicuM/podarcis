@@ -1,7 +1,6 @@
 """Wiki and PDF fixtures for Podarcis tests."""
 
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -15,7 +14,7 @@ def isolate_user_config(monkeypatch, tmp_path):
     monkeypatch.setenv('PODARCIS_CONFIG', str(tmp_path / 'user-config.yaml'))
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))  # wiki skill stubs go to ~/.agents/skills
     monkeypatch.setenv('PODARCIS_NO_UPDATE_CHECK', '1')
-    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))  # the shared sources folder lives in the temp folder
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path / 'cache'))  # the source cache, shared with fact-checkers
 
 
 @pytest.fixture

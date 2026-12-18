@@ -1,10 +1,10 @@
-# Sources and ephemeral ingestion
+# Sources
 
-Podarcis treats sources as **ephemeral validation inputs**, not permanent files in Git. Read via MCP or extract into a temporary directory, synthesize into the wiki, and cite canonical URLs. Under `search_mode: none`, use only local files (`extract.py`) and internal sources.
+Sources never enter the wiki or Git: read them via MCP or from copies outside the wiki, synthesize into the wiki, and cite canonical URLs. Papers stay in the user's cache (`~/.cache/podarcis/sources`) so fact-checkers can reopen them; extract anything else into a fresh `mktemp -d` directory. Under `search_mode: none`, use only local files (`extract.py`) and internal sources.
 
 ## Academic papers (OpenAlex + PDF extraction)
 
-Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). `download-pdf` caches each paper's PDF and paged Markdown text (`## Page N`) in a DOI-keyed folder under the system temp directory, so later calls and fact-checkers reuse the same files. Put other temporary files, such as rendered pages, in a fresh directory from `mktemp -d`:
+Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). `download-pdf` caches each paper's PDF and paged Markdown text (`## Page N`), so later calls and fact-checkers reuse the same files. Put rendered pages and other scratch files in a fresh `mktemp -d` directory:
 
 ```bash
 uv run scripts/openalex_cli.py filter works --search 'research question' --per-page 5 \

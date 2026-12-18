@@ -447,7 +447,7 @@ def _write_atomic(path: Path, content: str) -> None:
 
 
 def handle_download_pdf(args: argparse.Namespace) -> None:
-  """Fetches a work's open-access PDF into the shared sources folder and extracts its text.
+  """Fetches a work's open-access PDF into the user's source cache and extracts its text.
 
   Files are named after the work's DOI (or W-number) in podarcis.sources_dir(), so a later call, or a
   fact-checker reviewing the citation, reuses them instead of downloading again. Tries the OpenAlex content
@@ -574,6 +574,9 @@ def handle_download_pdf(args: argparse.Namespace) -> None:
           os.link(folder / f"{key}.{ext}", folder / f"{alias}.{ext}")
         except FileExistsError:
           pass
+  for ext in ("pdf", "md", "json"):  # mark the paper as used, so podarcis.prune_sources keeps it longest
+    if (folder / f"{key}.{ext}").is_file():
+      os.utime(folder / f"{key}.{ext}")
   print_json({**meta, "pdf": str(pdf_path), "text": str(text_path) if text_path.is_file() else None})
   if text_path.is_file():
     print()

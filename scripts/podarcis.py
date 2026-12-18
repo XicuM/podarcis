@@ -6,7 +6,6 @@
 
 import argparse
 import datetime
-import getpass
 import json
 import os
 import posixpath
@@ -14,7 +13,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -51,6 +49,7 @@ KNOWN_CONFIG_KEYS = frozenset({
     'error_on_warnings',
     'openalex_api_key',
     'check_updates',
+    'source_cache_mb',
     'topics',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
@@ -109,6 +108,7 @@ def load_config(
         'error_on_warnings': [],
         'openalex_api_key': None,
         'check_updates': True,
+        'source_cache_mb': 2048,
     }
     paths = [config_path]
     if wiki is not None:
@@ -170,6 +170,12 @@ def load_config(
             if not isinstance(raw['check_updates'], bool):
                 raise ValueError(f'check_updates in {path} must be a boolean (true/false).')
             cfg['check_updates'] = raw['check_updates']
+        if raw.get('source_cache_mb') is not None:  # the cache belongs to the machine, not to a wiki
+            if wiki is not None and path == wiki / 'podarcis.yaml':
+                raise ValueError(f'source_cache_mb must not be in {path}; set it in {config_path}.')
+            if isinstance(raw['source_cache_mb'], bool) or not isinstance(raw['source_cache_mb'], int) or raw['source_cache_mb'] < 0:
+                raise ValueError(f'source_cache_mb in {path} must be a whole number of megabytes (0 or more).')
+            cfg['source_cache_mb'] = raw['source_cache_mb']
         if raw.get('subagents') is not None:  # merged key by key, so a wiki can override one switch
             sub = raw['subagents']
             if not isinstance(sub, dict) or not set(sub) <= {'coldread', 'factcheck'} or not all(isinstance(v, bool) for v in sub.values()):
@@ -681,18 +687,57 @@ def read_glossary(path: Path) -> tuple[list[dict[str, object]], list[tuple[int, 
 
 
 def sources_dir() -> Path:
-    """Return the per-user folder of downloaded sources, shared by a writer and its fact-checkers.
+    """Return the user's cache of downloaded sources, shared by a writer and its fact-checkers.
 
-    It lives in the system temporary folder, so sources stay ephemeral, and must be private to the user, since a
-    fact-checker trusts what it finds there.
+    It lives in the user's cache folder, outside every wiki, and is created readable only by its owner: it can hold
+    paywalled PDFs the user supplied. `prune_sources` keeps it under `source_cache_mb`.
     """
-    path = Path(tempfile.gettempdir()) / f'podarcis-sources-{getpass.getuser()}'
-    path.mkdir(mode=0o700, exist_ok=True)
-    if hasattr(os, 'getuid'):
-        st = path.lstat()
-        if not path.is_dir() or path.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o022:
-            raise PermissionError(f'{path} is not a private folder of yours; remove it and retry.')
+    xdg = os.environ.get('XDG_CACHE_HOME', '')
+    path = (Path(xdg) if os.path.isabs(xdg) else Path.home() / '.cache') / 'podarcis' / 'sources'  # XDG: ignore a relative value
+    if not path.is_dir():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, exist_ok=True)
     return path
+
+
+def prune_sources(max_bytes: int) -> list[str]:
+    """Delete the least recently used papers from sources_dir() until its free papers take at most max_bytes; return their names.
+
+    A paper's files share its name (`<key>.pdf`, `.md`, `.json`), and alias names are hard links to them, so space is
+    counted once per file and freed when its last name goes. A paper whose record has no `pdf_url` has no free public
+    copy (the user supplied it, or the paid content server served it), so it is never deleted and does not count
+    against max_bytes: otherwise, once such papers alone exceeded it, every prune would empty the free ones.
+    """
+    files = [f for f in sources_dir().iterdir() if f.is_file()]
+    stats = {f: f.stat() for f in files}
+    names: dict[str, list[Path]] = {}
+    for f in files:
+        names.setdefault(f.stem, []).append(f)
+    keep: set[int] = set()
+    for f in files:
+        if f.suffix == '.json':
+            try:
+                if json.loads(f.read_text(encoding='utf-8')).get('pdf_url') is None:
+                    keep.update(stats[g].st_ino for g in names[f.stem])
+            except (OSError, ValueError, AttributeError):
+                pass
+    links = Counter(st.st_ino for st in stats.values())
+    size = {st.st_ino: st.st_size for st in stats.values()}
+    total = sum(n for ino, n in size.items() if ino not in keep)
+    removed: list[str] = []
+    for name, group in sorted(names.items(), key=lambda kv: max(stats[f].st_mtime for f in kv[1])):
+        if total <= max_bytes:
+            break
+        if any(stats[f].st_ino in keep for f in group):
+            continue
+        for f in group:
+            f.unlink(missing_ok=True)
+            ino = stats[f].st_ino
+            links[ino] -= 1
+            if not links[ino]:
+                total -= size[ino]
+        removed.append(name)
+    return removed
 
 
 def source_key(ref: str) -> str | None:
@@ -1018,6 +1063,9 @@ def factcheck_cmd(wiki: Path, page: str) -> str:
             for k in keys:
                 found = [str(f) for f in (sources_dir() / f'{k}.md', sources_dir() / f'{k}.pdf') if f.is_file()]
                 if found:
+                    for ext in ('pdf', 'md', 'json'):  # mark the paper as used, so prune_sources keeps it longest
+                        if (sources_dir() / f'{k}.{ext}').is_file():
+                            os.utime(sources_dir() / f'{k}.{ext}')
                     lines.append(f'   Local copy: {", ".join(found)}')
                     break
         items.append('\n'.join(lines))
@@ -1478,6 +1526,10 @@ def open_cmd(
         'health': _summarize_report(report),
         'update': _check_for_update(config_path) if cfg['check_updates'] else None,
     }
+    try:
+        prune_sources(int(cfg['source_cache_mb']) * 2**20)
+    except OSError:
+        pass  # a full or read-only cache must not stop a session
     if agents_path.is_file():
         agents_text = agents_path.read_text(encoding='utf-8', errors='replace')
         if len(agents_text.splitlines()) <= OPEN_AGENTS_MD_LIMIT:
