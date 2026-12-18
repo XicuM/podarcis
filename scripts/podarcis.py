@@ -53,6 +53,8 @@ KNOWN_CONFIG_KEYS = frozenset({
     'topics',
 })
 SEARCH_MODES = frozenset({'none', 'academic', 'open'})
+# Source documents, which Podarcis reads from outside the wiki and never commits (images stay: pages use them).
+SOURCE_SUFFIXES = frozenset({'.pdf', '.epub', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx', '.odt', '.odp', '.ods'})
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
 FOOTNOTE_DEF_RE = re.compile(r'^\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$')
 FOOTNOTE_REF_RE = re.compile(r'\[\^([A-Za-z0-9_-]+)\]')
@@ -2095,6 +2097,18 @@ def check_cmd(
                 'code': 'orphan_page',
                 'page': p.relative_to(wiki).as_posix(),
                 'message': 'Subfolder index.md has no incoming links from outside its folder.',
+            })
+
+    for root, dirs, names in os.walk(wiki):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.'))  # skip .git and other hidden folders
+        for f in (Path(root) / n for n in sorted(names) if not n.startswith('.')):
+            if f.suffix.lower() not in SOURCE_SUFFIXES:
+                continue
+            warnings.append({
+                'code': 'files_in_wiki',
+                'page': f.relative_to(wiki).as_posix(),
+                'message': 'Source documents stay outside the wiki: cite their canonical URL (for a paper, cache it with '
+                           'openalex_cli.py download-pdf, using --file for a local copy) and delete this file.',
             })
 
     for asset_dir in sorted(wiki.rglob('assets')):

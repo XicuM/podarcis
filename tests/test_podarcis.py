@@ -2283,6 +2283,22 @@ def test_source_cache_mb_is_user_config_only(tmp_path, wiki):
         podarcis.load_config(cfg, wiki)
 
 
+def test_check_warns_about_files_in_the_wiki(wiki):
+    (wiki / 'papers').mkdir()
+    (wiki / 'papers' / 'Paper.PDF').write_bytes(b'%PDF-1.4\n')
+    (wiki / 'deck.pptx').write_bytes(b'')
+    (wiki / '.hidden').mkdir()
+    (wiki / '.hidden' / 'x.pdf').write_bytes(b'')
+    (wiki / 'assets').mkdir(exist_ok=True)
+    (wiki / 'assets' / 'fig.png').write_bytes(b'')
+    flagged = [w['page'] for w in podarcis.check_cmd(wiki, 300, 6, [])['warnings'] if w['code'] == 'files_in_wiki']
+    assert flagged == ['deck.pptx', 'papers/Paper.PDF']
+    quiet = podarcis.check_cmd(wiki, 300, 6, [], ignore_warnings=['files_in_wiki'])
+    assert not any(w['code'] == 'files_in_wiki' for w in quiet['warnings'] + quiet['errors'])
+    strict = podarcis.check_cmd(wiki, 300, 6, [], error_on_warnings=['files_in_wiki'])
+    assert [e['page'] for e in strict['errors'] if e['code'] == 'files_in_wiki'] == flagged and not strict['ok']
+
+
 def _git_run(path: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ['git', '-C', str(path), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', *args],
