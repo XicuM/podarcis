@@ -52,7 +52,7 @@ Enabled tasks: synthesize, refresh, simplify, garden
 - **synthesize:** List the saved sources in this file with their recorded fetch method. A file is new if no page cites its URL and `.nightly-skipped` does not list it. Read new files and integrate them into existing pages, or create pages. Append each file you read but do not integrate to `.nightly-skipped` as `<url>  # <reason>`. At most 5 files per night; leave the rest for the next run.
 - **refresh:** For pages with `stale_after_expired`, re-read the cited upstream source and update the page and its `stale_after` date.
 - **simplify:** The Audit structure task of Gardening in SKILL.md: Summary style, merge duplicates, rewrite dense text. Do not touch pages under `decisions/`.
-- **garden:** The Survey and Resolve warnings tasks of Gardening in SKILL.md: fix what `podarcis.py check` reports, errors and warnings.
+- **garden:** The Survey, Resolve warnings, and Review drafts tasks of Gardening in SKILL.md: fix what `podarcis.py check` reports, errors and warnings, and review at most 5 drafts per night.
 
 Nobody answers questions at night: where a rule says to ask the user, skip that change and list the question in the merge request.
 

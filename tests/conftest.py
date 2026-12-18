@@ -23,7 +23,7 @@ def wiki(tmp_path):
     v = tmp_path / 'wiki'
     v.mkdir(parents=True)
     (v / 'index.md').write_text(
-        '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n',
+        '---\nokf_version: "0.3"\n---\n\n# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n',
         encoding='utf-8',
     )
     (v / 'alpha.md').write_text(

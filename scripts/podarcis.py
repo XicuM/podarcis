@@ -74,6 +74,7 @@ CODE_BLOB_URL_RE = re.compile(
     re.I,
 )
 COMMIT_SHA_RE = re.compile(r'^[0-9a-f]{7,64}$', re.I)
+STATUS_RE = re.compile(r'^status:[ \t]*["\']?([\w-]+)', re.M)
 REL_MD_LINK_RE = re.compile(r'\[[^\]]+\]\((?:\./|\.\./|[a-zA-Z0-9_/-]+\.md)')
 FIGURE_TERMS_RE = re.compile(r'\b(?:original|internal|public[ -]domain|CC0|CC[ -]BY)\b', re.I)
 # A sentence ends at . ! or ? (plus any footnote markers) before a capitalized start; common abbreviations do not end one.
@@ -539,7 +540,7 @@ def wiki_add_cmd(
     # Scaffold new wikis, including a clone of an empty remote (only .git inside).
     if mode != 'registered' and all(p.name == '.git' for p in wiki_path.iterdir()):
         (wiki_path / 'index.md').write_text(
-            f'# {wiki_path.name}\n', encoding='utf-8'
+            f'---\nokf_version: "0.3"\n---\n\n# {wiki_path.name}\n', encoding='utf-8'
         )
         (wiki_path / 'podarcis.yaml').write_text(
             '# Podarcis wiki: https://github.com/XicuM/podarcis\n'
@@ -592,6 +593,12 @@ def wiki_add_cmd(
     }
 
 
+def index_line(item: dict[str, str]) -> str:
+    """One page in the index: path, type (and status unless stable), title, and description."""
+    tag = ' · '.join(x for x in (item['type'] or '?', item['status'] if item['status'] != 'stable' else '') if x)
+    return f'{item["path"]} — [{tag}] {item["title"]}: {item["description"]}'
+
+
 def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
     """Index concept pages in the wiki, optionally filtered to a relative subpath."""
     if not wiki.is_dir():
@@ -618,6 +625,7 @@ def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
         items.append({
             'path': rel,
             'type': str(meta.get('type') or ''),
+            'status': str(meta.get('status') or ''),
             'title': title,
             'description': desc,
         })
@@ -722,7 +730,7 @@ def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
             target = urllib.parse.unquote(raw).partition('#')[0]
             if not target or re.match(r'^[a-z][a-z0-9+.-]*:', target, re.I):
                 continue
-            resolved = (path.parent / target).resolve()
+            resolved = ((wiki / target.lstrip('/')) if target.startswith('/') else (path.parent / target)).resolve()
             if resolved.is_dir():
                 resolved = resolved / 'index.md'
             if resolved.suffix.lower() != '.md' or resolved == path or resolved in linked:
@@ -775,7 +783,7 @@ def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
     except ValueError:  # not a Git work tree: no last commit to find new claims against
         change = {}
     parts += [f'--- PAGE: {rel} ---', page_text]
-    if change.get('new') and not change.get('is_new'):  # on an edited page the writer owns only its new text
+    if change.get('new') and not change.get('whole'):  # on an edited page the writer owns only its new text
         parts += ['--- NEW OR CHANGED TEXT ---', '\n'.join(f'- {s["text"]}' for s in change['new'])]
     parts.append('--- END ---')
     claims = change.get('claims', []) if factcheck else []
@@ -851,7 +859,12 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
     or footnote definitions are new, the new sentences (new), and those of them that cite nothing (uncited). A page is
     new when its path is not in the last commit and most of its prose is new, so a moved page is not. Each claim source carries its key: the footnote's first link target or bare URL,
     or None when it has neither (a fact-checker could not open it).
+
+    A draft (`status: draft` now, or at the last commit and promoted since) has never passed review, so all of its prose
+    counts as new and `whole` names why the whole page is reviewed ('new page' or 'draft'); `changed` says whether the
+    file differs from the last commit.
     """
+    status = lambda text: text.startswith('---') and (m := STATUS_RE.search(text.split('\n---', 1)[0])) and m.group(1)
     git = lambda *a, **kw: subprocess.run(['git', '-C', str(wiki), *a], capture_output=True, check=False, **kw)
     prefix = git('rev-parse', '--show-prefix', text=True)
     if prefix.returncode != 0:
@@ -863,12 +876,14 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
     ]
     base_text: set[str] = set()
     base_claims: set[tuple[str, tuple[str, ...]]] = set()
+    head_texts: dict[str, str] = {}
     out = git('cat-file', '--batch', input=''.join(f'HEAD:{prefix.stdout.strip()}{n}\n' for n in names).encode()).stdout
     pos = 0
     for name in names:
         header_end = out.index(b'\n', pos)
         size = int(out[pos:header_end].split()[2])
-        sentences, defs = _sentences(out[header_end + 1:header_end + 1 + size].decode('utf-8', 'replace'), name)
+        head_texts[name] = out[header_end + 1:header_end + 1 + size].decode('utf-8', 'replace')
+        sentences, defs = _sentences(head_texts[name], name)
         pos = header_end + size + 2
         for s in sentences:
             base_text.add(s['text'])
@@ -878,23 +893,28 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
     for path in iter_markdown_files(wiki):
         if path.name in RESERVED:
             continue
-        sentences, defs = _sentences(path.read_text(encoding='utf-8', errors='replace'), path.relative_to(wiki).as_posix())
+        rel = path.relative_to(wiki).as_posix()
+        text = path.read_text(encoding='utf-8', errors='replace')
+        sentences, defs = _sentences(text, rel)
+        draft = status(text) == 'draft' or status(head_texts.get(rel, '')) == 'draft'
+        seen_text, seen_claims = (set(), set()) if draft else (base_text, base_claims)
         claims = []
         for s in sentences:
             sources = tuple(defs.get(r, '') for r in s['refs'])
-            if s['refs'] and (s['text'], sources) not in base_claims:
+            if s['refs'] and (s['text'], sources) not in seen_claims:
                 keys = [re.search(r'\]\(([^)\s]+)\)', d) or HTTP_URL_RE.search(d) for d in sources]
                 claims.append({**s, 'sources': [
                     {'ref': r, 'text': d, 'key': k and k.group(k.lastindex or 0)} for r, d, k in zip(s['refs'], sources, keys)
                 ]})
-        rel = path.relative_to(wiki).as_posix()
-        new_words = sum(len(t.split()) for t in {s['text'] for s in sentences} - base_text)
+        new_words = sum(len(t.split()) for t in {s['text'] for s in sentences} - seen_text)
+        is_new = rel not in names and new_words * 2 > sum(len(s['text'].split()) for s in sentences)
         changes[rel] = {
-            'is_new': rel not in names and new_words * 2 > sum(len(s['text'].split()) for s in sentences),
+            'whole': 'new page' if is_new else 'draft' if draft else None,
+            'changed': head_texts.get(rel) != text,
             'new_words': new_words,
-            'new': [s for s in sentences if s['text'] not in base_text],
+            'new': [s for s in sentences if s['text'] not in seen_text],
             'claims': claims,
-            'uncited': [s for s in sentences if not s['refs'] and s['text'] not in base_text],
+            'uncited': [s for s in sentences if not s['refs'] and s['text'] not in seen_text],
             'glossary': read_glossary(path) is not None,
         }
     return changes
@@ -905,8 +925,9 @@ Next:
 1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per page above, never a separate one for a fact check that page's message already hands on, all in parallel, each given only its message (the quoted line) verbatim, on a small, fast model if you can choose one: the page must survive a weaker reader. Never run those commands yourself, and ask each reviewer for its results only, never for the command's output: that output holds the reviewers' rubrics, which must stay out of the writer's context.
 2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, remove or re-source a `contradicted` or `not_found` one, cite or remove a `needs_source` sentence, and narrow an `overreach` one to what the evidence supports, marked as an inference, or remove it. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims and any `Outside this edit` notes for your report.
 3. Re-run `check` on the pages you fixed. One round of fixes is enough, unless you cited a new source or rewrote a flagged claim beyond what its verdict asked: then spawn one more fresh reviewer for that page with the message "Run `uv run <this script> factcheck -w <wiki> <page>` and follow its output."
-4. In your final report, list what the last reads still flag, any claims not fact-checked, and any pages not reviewed.
-5. Commit, as below.
+4. Settle each listed page's frontmatter `status`: `stable` (or no `status` line, which means the same) when nothing its reviewers flagged in it is left open, `unreachable` claims included, else `draft`. Claims not fact-checked because their footnote has no link and `Outside this edit` notes do not count as open. Mark any page you could not review `draft`.
+5. In your final report, list each page left `draft` with what stays open on it, and any claims not fact-checked.
+6. Commit, as below.
 """
 
 COMMIT_STEP = f"""\
@@ -926,12 +947,15 @@ def review_cmd(
     source, or a new uncited sentence outside a glossary, is fact-checked: by the same subagent after its cold read, or alone. Claims
     whose footnotes have no link cannot be opened, so they are listed as unchecked. coldread and factcheck switch the
     two reads off (config `subagents`); pages left unreviewed that way are listed as disabled. With paths, only pages
-    at or under them are listed, so uncommitted edits that are not yours stay out of the review.
+    at or under them are listed, so uncommitted edits that are not yours stay out of the review; drafts there are listed
+    for a whole review even when unchanged, which is how a draft gets reviewed for promotion.
     """
     wiki = wiki.resolve()
     script = Path(__file__).resolve()
     tasks: list[dict[str, object]] = []
     for page, change in _review_changes(wiki).items():
+        if not change['changed'] and not paths:
+            continue
         claims = change['claims']
         if not change['new_words'] and not claims:
             continue
@@ -941,7 +965,7 @@ def review_cmd(
         cold, fact = wants_cold and coldread, wants_fact and factcheck
         run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
         if cold:  # the cold-read brief hands on the fact check unless it is switched off
-            tasks.append({'page': page, 'task': 'coldread', 'is_new': change['is_new'], 'new_words': change['new_words'], 'claims': checkable if fact else 0,
+            tasks.append({'page': page, 'task': 'coldread', 'whole': change['whole'], 'new_words': change['new_words'], 'claims': checkable if fact else 0,
                           'uncited': len(change['uncited']) if fact else 0, 'message': run('coldread' if fact else 'coldread --no-factcheck')})
         elif fact:
             tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'uncited': len(change['uncited']), 'message': run('factcheck')})
@@ -1070,6 +1094,13 @@ def mv_cmd(wiki: Path, src: str | list[str], dst: str, section: str | None = Non
             if re.match(r'^(?:[a-z][a-z0-9+.-]*:|#)', target, re.I):
                 return m.group(0)
             file_part, hash_, frag = target.partition('#')
+            if file_part.startswith('/'):
+                old_abs = (wiki / file_part.lstrip('/')).resolve()
+                if not old_abs.is_relative_to(wiki) or new_path(old_abs) == old_abs:
+                    return m.group(0)
+                new = '/' + new_path(old_abs).relative_to(wiki).as_posix() + ('/' if file_part.endswith('/') else '') + hash_ + frag
+                count += 1
+                return m.group(1) + (urllib.parse.quote(new, safe='/#') if raw != target else new)
             old_abs = (old_dir / file_part).resolve()
             new_rel = os.path.relpath(new_path(old_abs), new_dir)
             if os.path.normpath(new_rel) == os.path.normpath(file_part):
@@ -1550,6 +1581,7 @@ def check_cmd(
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
+    wiki = wiki.resolve()
     sources = [s.strip() for s in (allowed_sources or []) if s.strip()]
     all_md = [p for p in iter_markdown_files(wiki) if p.name not in {'AGENTS.md', 'README.md'}]
     errors: list[dict[str, object]] = []
@@ -1599,7 +1631,6 @@ def check_cmd(
     incoming: dict[Path, set[Path]] = {p: set() for p in (*concept_paths, *sub_index_paths)}
     referenced_assets: set[Path] = set()
     url_occurrences: list[tuple[str, int, str, str]] = []
-    today = datetime.date.today()
 
     for path in all_md:
         rel = path.relative_to(wiki).as_posix()
@@ -1622,20 +1653,25 @@ def check_cmd(
                 warnings.append({'code': 'title_h1', 'page': rel, 'line': h1s[1][0],
                                  'message': f'Page has {len(h1s)} H1 headings; keep only the title H1.'})
 
-        if path.name == 'index.md' and has_fm:
-            errors.append({'code': 'index_frontmatter', 'page': rel, 'message': 'index.md must not have YAML frontmatter; open with the "# Title" H1.'})
+        # OKF 0.3 §8.1: only the wiki-root index.md may carry bundle metadata (okf_version, title, description, license),
+        # and producers SHOULD declare okf_version there.
+        if path == wiki / 'index.md' and not (isinstance(meta, dict) and str(meta.get('okf_version') or '').strip()):
+            warnings.append({'code': 'missing_okf_version', 'page': rel,
+                             'message': 'Root index.md lacks okf_version; open it with ---, okf_version: "0.3", --- lines.'})
+        if path.name == 'index.md' and has_fm and path.parent != wiki:
+            errors.append({'code': 'index_frontmatter', 'page': rel, 'message': 'Subfolder index.md must not have YAML frontmatter; open with the "# Title" H1.'})
         elif is_reserved and has_fm and meta is None:
             errors.append({'code': 'frontmatter_invalid', 'page': rel, 'message': 'Invalid YAML frontmatter.'})
 
         if not is_reserved:
             if not has_fm:
-                errors.append({'code': 'frontmatter_missing', 'page': rel, 'message': 'Missing YAML frontmatter.'})
+                warnings.append({'code': 'frontmatter_missing', 'page': rel, 'message': 'Missing YAML frontmatter, so OKF does not treat this page as a concept.'})
             elif meta is None:
                 errors.append({'code': 'frontmatter_invalid', 'page': rel, 'message': 'Invalid YAML frontmatter.'})
             else:
                 ptype = meta.get('type')
                 if not isinstance(ptype, str) or not ptype.strip():
-                    errors.append({'code': 'missing_type', 'page': rel, 'message': 'OKF frontmatter requires non-empty type.'})
+                    warnings.append({'code': 'missing_type', 'page': rel, 'message': 'Frontmatter lacks a non-empty type, so OKF does not treat this page as a concept.'})
                 elif types and ptype.strip() not in types:
                     warnings.append({'code': 'unknown_type', 'page': rel,
                                      'message': f'type {ptype.strip()!r} is not in podarcis.yaml types: {", ".join(types)}.'})
@@ -1643,19 +1679,43 @@ def check_cmd(
                     warnings.append({'code': 'missing_title', 'page': rel, 'message': 'Frontmatter lacks title.'})
                 if not str(meta.get('description') or '').strip():
                     warnings.append({'code': 'missing_description', 'page': rel, 'message': 'Frontmatter lacks description.'})
+                # OKF 0.3 §5: an RFC 3339 full-date (start of that day, UTC) or a date-time with an offset;
+                # null or empty means absent, and an unparseable value is never fresh.
                 stale_after = meta.get('stale_after')
-                if stale_after is not None:
+                if stale_after not in (None, ''):
                     try:
                         if isinstance(stale_after, datetime.datetime):
-                            exp = stale_after.date()
-                        elif isinstance(stale_after, datetime.date):
                             exp = stale_after
+                        elif isinstance(stale_after, datetime.date):
+                            exp = datetime.datetime.combine(stale_after, datetime.time(), datetime.timezone.utc)
+                        elif re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(stale_after)):
+                            exp = datetime.datetime.combine(datetime.date.fromisoformat(str(stale_after)), datetime.time(), datetime.timezone.utc)
                         else:
-                            exp = datetime.date.fromisoformat(str(stale_after))
-                        if exp < today:
-                            warnings.append({'code': 'stale_after_expired', 'page': rel, 'message': f'stale_after {exp.isoformat()} has passed.'})
+                            exp = datetime.datetime.fromisoformat(str(stale_after).replace('z', 'Z'))
+                        if exp.tzinfo is None:
+                            raise ValueError('date-time without offset')
+                        if exp <= datetime.datetime.now(datetime.timezone.utc):
+                            warnings.append({'code': 'stale_after_expired', 'page': rel, 'message': f'stale_after {stale_after} has passed.'})
                     except ValueError:
                         warnings.append({'code': 'invalid_stale_after', 'page': rel, 'message': f'Invalid stale_after date: {stale_after}.'})
+                # OKF 0.3 §5.4: any other status value is not stable, so OKF tools filtering to current knowledge drop the page.
+                if meta.get('status') not in (None, '', 'draft', 'stable', 'deprecated'):
+                    warnings.append({'code': 'unknown_status', 'page': rel,
+                                     'message': f'status {meta.get("status")!r} is not draft, stable, or deprecated.'})
+                # OKF 0.3 §5.4: superseded_by is one path or URL to the replacement, meaningful only on a deprecated page.
+                superseded_by = meta.get('superseded_by')
+                if superseded_by not in (None, ''):
+                    if meta.get('status') != 'deprecated':
+                        warnings.append({'code': 'superseded_not_deprecated', 'page': rel,
+                                         'message': 'superseded_by is set but status is not deprecated.'})
+                    target = urllib.parse.unquote(str(superseded_by)).partition('#')[0]
+                    if not re.match(r'^[a-z][a-z0-9+.-]*:', target, re.I):
+                        resolved = ((wiki / target.lstrip('/')) if target.startswith('/') else (path.parent / target)).resolve()
+                        if not resolved.is_file() or resolved.suffix.lower() != '.md':
+                            errors.append({'code': 'broken_link', 'page': rel,
+                                           'message': f'superseded_by {superseded_by} is not a page.'})
+                        elif resolved in incoming and resolved != path:
+                            incoming[resolved].add(path)
 
             if len(lines) > max_lines:
                 warnings.append({'code': 'page_too_long', 'page': rel, 'message': f'{len(lines)} lines exceeds {max_lines}.'})
@@ -1858,7 +1918,7 @@ def check_cmd(
                 if re.match(r'^(?:https?://|data:)', target, re.I):
                     continue
                 file_part = target.partition('#')[0].split('?', 1)[0]
-                resolved = (path.parent / file_part).resolve()
+                resolved = ((wiki / file_part.lstrip('/')) if file_part.startswith('/') else (path.parent / file_part)).resolve()
                 if not resolved.is_file():
                     errors.append({
                         'code': 'broken_link',
@@ -1888,7 +1948,7 @@ def check_cmd(
                         errors.append({'code': 'broken_anchor', 'page': rel, 'line': ln, 'message': f'Broken anchor #{slug}.'})
                     continue
                 file_part, _, frag = target.partition('#')
-                resolved = (path.parent / file_part).resolve()
+                resolved = ((wiki / file_part.lstrip('/')) if file_part.startswith('/') else (path.parent / file_part)).resolve()
                 if not resolved.exists():
                     errors.append({'code': 'broken_link', 'page': rel, 'line': ln, 'message': f'Broken link {raw_target}.'})
                     continue
@@ -2284,7 +2344,7 @@ def main() -> None:
                     if st['index']:
                         print('index:')
                         for item in st['index']:
-                            print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
+                            print(index_line(item))
                     else:
                         print('index: (empty)')
                 if st.get('index_truncated'):
@@ -2310,7 +2370,7 @@ def main() -> None:
                 print(json.dumps(items, ensure_ascii=False, indent=2))
             else:
                 for item in items:
-                    print(f'{item["path"]} — [{item["type"] or "?"}] {item["title"]}: {item["description"]}')
+                    print(index_line(item))
         elif args.command == 'coldread':
             cfg_path = args.config.expanduser() if args.config else default_config()
             print(coldread_cmd(resolve_wiki(args.wiki), args.page, factcheck=not args.no_factcheck), end='')
@@ -2327,7 +2387,7 @@ def main() -> None:
                 checks = ' and '.join(x for x in (t['claims'] and n(t['claims'], 'claim'), t['uncited'] and n(t['uncited'], 'uncited sentence')) if x) if t['task'] in ('coldread', 'factcheck') else ''
                 if t['task'] == 'coldread':
                     then = f', then fact check of {checks}' if checks else ''
-                    what = 'this new page' if t['is_new'] else f'{n(t["new_words"], "new word")}'
+                    what = f'this {t["whole"]}' if t['whole'] else f'{n(t["new_words"], "new word")}'
                     print(f'{t["page"]} — one reviewer: cold read of {what}{then}. Its whole message:\n> {t["message"]}')
                 elif t['task'] == 'factcheck':
                     print(f'{t["page"]} — one reviewer: fact check of {checks}. Its whole message:\n> {t["message"]}')

@@ -6,23 +6,26 @@ Follow these rules for every wiki edit. For a complete, validator-clean page, se
 
 - Every folder containing wiki pages needs an `index.md` that links its pages and child folders and is linked from its parent `index.md`.
 - Name concept pages in `snake_case` (`<concept>.md`).
-- Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` at any depth) need no concept frontmatter, and `index.md` must have none (it opens with its `# Title` H1). `log.md` is an optional OKF changelog.
+- Reserved filenames (`index.md`, `_index.md`, `log.md`, `README.md`, `AGENTS.md` at any depth) need no concept frontmatter. A subfolder `index.md` has none (it opens with its `# Title` H1); the wiki-root `index.md` may carry OKF bundle metadata (`okf_version`, `title`, `description`, `license`), which edits must keep. `log.md` is an optional OKF changelog.
+- In-wiki links may be relative (`../x.md`) or start at the wiki root (`/folder/x.md`); prefer relative.
 
 ## OKF page format
 
-Every non-reserved `.md` file must follow the [Open Knowledge Format (OKF) specification](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) with YAML frontmatter and a non-empty `type`. Podarcis uses `title` and `description` for `podarcis.py index`, and omits YAML `sources:` in favor of footnotes as the single source of truth:
+Every non-reserved `.md` file should follow the [Open Knowledge Format (OKF) specification](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) with YAML frontmatter and a non-empty `type` (without one, OKF does not treat the file as a concept and `check` warns `frontmatter_missing` or `missing_type`; add them to `error_on_warnings` to require them). Podarcis uses `title` and `description` for `podarcis.py index`, and omits YAML `sources:` in favor of footnotes as the single source of truth:
 
 ```markdown
 ---
 type: concept                # concept, protocol, decision, metric, ...
 title: Gene regulation
 description: Transcriptional and post-transcriptional mechanisms controlling gene expression.
-status: active               # optional: active, draft, deprecated
-stale_after: 2027-01-15      # optional YYYY-MM-DD for fast-moving internal docs
+status: draft                # OKF lifecycle: draft, stable (default when absent), or deprecated
+stale_after: 2027-01-15      # optional review date (YYYY-MM-DD or date-time with offset) for fast-moving internal docs
 ---
 ```
 
 `type` is an open vocabulary. Reuse a type the wiki already uses (`open` shows the `types` allowlist if set) and add a new lowercase type only when none fits; if `types` is set, ask the user before extending it. Every page opens with a single `# <title>` H1 matching `title`, and no two pages may share a title.
+
+`status: draft` marks a page that has not passed review. Give it to every page you create and to every page you rewrite substantially; `podarcis.py review` says when a page may leave it. Never remove `draft` or set another status on your own.
 
 ## Footnote citations
 

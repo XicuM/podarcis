@@ -66,7 +66,7 @@ def test_index_json_and_text_skips_reserved(wiki, tmp_path):
     (wiki / 'README.md').write_text('# Readme\n', encoding='utf-8')
     (wiki / 'AGENTS.md').write_text('# Agents\n', encoding='utf-8')
     (wiki / 'no_desc.md').write_text(
-        '---\ntype: protocol\n---\n\nFirst body sentence.\n',
+        '---\ntype: protocol\nstatus: draft\n---\n\nFirst body sentence.\n',
         encoding='utf-8',
     )
 
@@ -76,6 +76,7 @@ def test_index_json_and_text_skips_reserved(wiki, tmp_path):
     assert items[2] == {
         'path': 'no_desc.md',
         'type': 'protocol',
+        'status': 'draft',
         'title': 'no desc',
         'description': 'First body sentence.',
     }
@@ -84,6 +85,7 @@ def test_index_json_and_text_skips_reserved(wiki, tmp_path):
     proc = run_cli('index', '-w', 'sci')
     assert proc.returncode == 0
     assert 'alpha.md — [concept] Alpha: First concept in the wiki.' in proc.stdout
+    assert 'no_desc.md — [protocol · draft] no desc: First body sentence.' in proc.stdout
 
 
 def test_coldread_brief_shows_prose_and_linked_descriptions(wiki):
@@ -342,14 +344,14 @@ def test_check_errors_and_exit_code(wiki):
     assert report['ok'] is False
     codes = {e['code'] for e in report['errors']}
     assert codes == {
-        'frontmatter_missing',
         'frontmatter_invalid',
-        'missing_type',
         'footnote_undefined',
         'footnote_unused',
         'broken_link',
         'broken_anchor',
     }
+    # OKF 0.3 §3.2: a .md file without frontmatter or type is not a concept; validators warn.
+    assert {'frontmatter_missing', 'missing_type'} <= {w['code'] for w in report['warnings']}
 
     proc = run_cli('check', '-w', str(wiki), '--json')
     assert proc.returncode == 1
@@ -579,13 +581,13 @@ def test_check_summary_flag(wiki):
         'abstract_only': 1,
     }
 
-    (wiki / 'bad.md').write_text('# No FM\n', encoding='utf-8')
+    (wiki / 'bad.md').write_text('---\nfoo: [unclosed\n---\n', encoding='utf-8')
     proc_fail = run_cli('check', '-w', str(wiki), '--summary', '--json')
     assert proc_fail.returncode == 1
     summary_fail = json.loads(proc_fail.stdout)
     assert summary_fail['ok'] is False
     assert summary_fail['errors'] == 1
-    assert summary_fail['error_codes'] == {'frontmatter_missing': 1}
+    assert summary_fail['error_codes'] == {'frontmatter_invalid': 1}
 
 
 def test_config_precedence_and_allowed_sources(tmp_path, wiki):
@@ -829,7 +831,7 @@ def test_check_recursive_subfolder_index(wiki):
 
     # Link topic/index.md from root index.md -> completely clean.
     (wiki / 'index.md').write_text(
-        '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
+        '---\nokf_version: "0.3"\n---\n\n# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
         encoding='utf-8',
     )
     r3 = podarcis.check_cmd(wiki)
@@ -851,7 +853,7 @@ def test_check_folder_too_crowded(wiki):
         links.append(f'- [P{i}](./p{i}.md)')
     (topic / 'index.md').write_text('# Topic\n\n' + '\n'.join(links) + '\n', encoding='utf-8')
     (wiki / 'index.md').write_text(
-        '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
+        '---\nokf_version: "0.3"\n---\n\n# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
         encoding='utf-8',
     )
 
@@ -877,7 +879,7 @@ def test_check_stale_after_datetime_and_ignores_hidden_dir(wiki):
         'type: concept\n'
         'title: Alpha\n'
         'description: First concept.\n'
-        'stale_after: 2020-01-01T00:00:00\n'
+        'stale_after: 2020-01-01T00:00:00Z\n'
         '---\n\n# Alpha\n\n'
         'Alpha body.\n',
         encoding='utf-8',
@@ -984,7 +986,7 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, wiki, monkeypatch)
         encoding='utf-8',
     )
     (wiki / 'broken_dir').mkdir()
-    (wiki / 'broken_dir' / 'bad.md').write_text('# Missing frontmatter\n', encoding='utf-8')
+    (wiki / 'broken_dir' / 'bad.md').write_text('---\nfoo: [unclosed\n---\n', encoding='utf-8')
 
     v_proc = run_cli('wiki', 'list')
     assert v_proc.returncode == 0
@@ -994,7 +996,7 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, wiki, monkeypatch)
     assert st_proc.returncode == 0
     assert 'wiki: demo [read-only]' in st_proc.stdout
     assert 'policy: search_mode=academic | allowed_sources=doi.org' in st_proc.stdout
-    assert '2 errors (abstract_only_citation=1, frontmatter_missing=1)' in st_proc.stdout
+    assert '2 errors (abstract_only_citation=1, frontmatter_invalid=1)' in st_proc.stdout
 
     st_json = json.loads(run_cli('open', '-w', 'demo', '--config', str(user_cfg), '--json').stdout)
     assert st_json['read_only'] is True
@@ -1012,7 +1014,7 @@ def test_cli_status_path_filters_and_cwd_autodetect(tmp_path, wiki, monkeypatch)
 
     chk_err = run_cli('check', '-w', 'demo', '--config', str(user_cfg), '--errors-only')
     assert chk_err.returncode == 1
-    assert 'ERROR broken_dir/bad.md [frontmatter_missing]' in chk_err.stdout
+    assert 'ERROR broken_dir/bad.md [frontmatter_invalid]' in chk_err.stdout
     assert 'WARN ' not in chk_err.stdout
 
     # Auto-detect wiki from cwd when [wiki] is omitted
@@ -1210,7 +1212,7 @@ def test_check_edge_cases_anchors_stale_and_index_json(wiki):
         encoding='utf-8',
     )
     (wiki / 'index.md').write_text(
-        '# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Has Space](./has%20space.md)\n',
+        '---\nokf_version: "0.3"\n---\n\n# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Has Space](./has%20space.md)\n',
         encoding='utf-8',
     )
 
@@ -1397,7 +1399,7 @@ def test_check_images_and_assets(wiki):
 
     long_alt = ' '.join(['word'] * 26)
     (wiki / 'index.md').write_text(
-        '# Index\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
+        '---\nokf_version: "0.3"\n---\n\n# Index\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Topic](./topic/index.md)\n',
         encoding='utf-8',
     )
     (wiki / 'topic' / 'index.md').write_text(
@@ -1596,7 +1598,7 @@ def test_check_wikipedia_style_prose_lists_and_headings(wiki):
         encoding='utf-8',
     )
     (wiki / 'index.md').write_text(
-        '# Test Wiki\n\n'
+        '---\nokf_version: "0.3"\n---\n\n# Test Wiki\n\n'
         '- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n- [Gamma](./gamma.md)\n'
         '- [Delta](./delta.md)\n- [Epsilon](./epsilon.md)\n- [Zeta](./zeta.md)\n'
         '- [Eta](./eta.md)\n',
@@ -2266,8 +2268,8 @@ def test_status_index_normal_and_empty(tmp_path, wiki):
     st = json.loads(run_cli('open', '-w', str(wiki), '--config', str(cfg), '--json').stdout)
     assert st['index_truncated'] is False
     assert st['index'] == [
-        {'path': 'alpha.md', 'type': 'concept', 'title': 'Alpha', 'description': 'First concept in the wiki.'},
-        {'path': 'beta.md', 'type': 'concept', 'title': 'Beta', 'description': 'Second concept in the wiki.'},
+        {'path': 'alpha.md', 'type': 'concept', 'status': '', 'title': 'Alpha', 'description': 'First concept in the wiki.'},
+        {'path': 'beta.md', 'type': 'concept', 'status': '', 'title': 'Beta', 'description': 'Second concept in the wiki.'},
     ]
     text = run_cli('open', '-w', str(wiki), '--config', str(cfg)).stdout
     assert 'index:\n' in text
@@ -2528,3 +2530,105 @@ def test_read_glossary_ignores_fenced_code_blocks(tmp_path):
     assert entries[0]['aliases'] == ['gadget']
     assert '```markdown' in entries[0]['lines']
     assert '# Not a term' in entries[0]['lines']
+
+
+def test_check_stale_after_okf_forms(wiki):
+    page = '---\ntype: concept\ntitle: Alpha\ndescription: First concept.\nstale_after: {}\n---\n\n# Alpha\n\nAlpha body.\n'
+    cases = {
+        '"2999-09-23T00:00:00Z"': [],
+        '"2999-09-23"': [],
+        '""': [],
+        '~': [],
+        '"2020-01-01T00:00:00+02:00"': ['stale_after_expired'],
+        '2020-01-01T00:00:00': ['invalid_stale_after'],
+        '"2999-09-23T00:00:00"': ['invalid_stale_after'],
+    }
+    for value, expected in cases.items():
+        (wiki / 'alpha.md').write_text(page.format(value), encoding='utf-8')
+        report = podarcis.check_cmd(wiki)
+        assert [w['code'] for w in report['warnings']] == expected, value
+
+
+def test_check_root_index_frontmatter_and_root_relative_links(wiki):
+    idx = wiki / 'index.md'
+    idx.write_text('---\nokf_version: "0.3"\ndescription: Demo bundle.\n---\n\n' + idx.read_text(encoding='utf-8')
+                   + '\n- [Sub](/sub/index.md)\n', encoding='utf-8')
+    (wiki / 'sub').mkdir()
+    (wiki / 'sub' / 'index.md').write_text('---\nokf_version: "0.3"\n---\n\n# Sub\n\n- [Gamma](/sub/gamma.md)\n',
+                                           encoding='utf-8')
+    (wiki / 'sub' / 'gamma.md').write_text(
+        '---\ntype: concept\ntitle: Gamma\ndescription: Third.\n---\n\n# Gamma\n\n'
+        'See [alpha](/alpha.md), a [sibling wiki](../../outside.md) and a [missing one](../../gone.md).\n',
+        encoding='utf-8',
+    )
+    (wiki.parent / 'outside.md').touch()  # links to sibling folders (e.g. another wiki) are checked on disk
+
+    report = podarcis.check_cmd(wiki)
+    errors = [(e['code'], e['page']) for e in report['errors']]
+    assert ('index_frontmatter', 'index.md') not in errors
+    assert ('index_frontmatter', 'sub/index.md') in errors
+    assert [e['message'] for e in report['errors'] if e['code'] == 'broken_link'] == ['Broken link ../../gone.md.']
+    assert not [w for w in report['warnings'] if w['code'] == 'orphan_page' and w['page'].startswith('sub/')]
+
+
+def test_mv_keeps_root_relative_links(wiki):
+    (wiki / 'gamma.md').write_text(
+        '---\ntype: concept\ntitle: Gamma\ndescription: Third.\n---\n\n# Gamma\n\n'
+        'See [alpha](/alpha.md#alpha) and [beta](/beta.md).\n',
+        encoding='utf-8',
+    )
+    podarcis.mv_cmd(wiki, ['alpha.md'], 'moved/alpha.md')
+    text = (wiki / 'gamma.md').read_text(encoding='utf-8')
+    assert '[alpha](/moved/alpha.md#alpha)' in text
+    assert '[beta](/beta.md)' in text
+
+
+def test_check_superseded_by(wiki):
+    head = '---\ntype: concept\ntitle: Old\ndescription: Retired.\n{}---\n\n# Old\n\nRetired.\n'
+    cases = {
+        'status: deprecated\nsuperseded_by: /alpha.md\n': ([], []),
+        'status: deprecated\nsuperseded_by: alpha.md\n': ([], []),
+        'status: deprecated\nsuperseded_by: https://example.org/new\n': ([], []),
+        'superseded_by: alpha.md\n': ([], ['superseded_not_deprecated']),
+        'status: deprecated\nsuperseded_by: /nope.md\n': (['broken_link'], []),
+        'status: deprecated\nsuperseded_by: ../gone.md\n': (['broken_link'], []),
+    }
+    for fm, (errs, warns) in cases.items():
+        (wiki / 'old.md').write_text(head.format(fm), encoding='utf-8')
+        report = podarcis.check_cmd(wiki, ignore_warnings=['orphan_page'])
+        assert [e['code'] for e in report['errors']] == errs, fm
+        assert [w['code'] for w in report['warnings']] == warns, fm
+
+
+def test_check_missing_okf_version(wiki):
+    (wiki / 'index.md').write_text('# Test Wiki\n\n- [Alpha](./alpha.md)\n- [Beta](./beta.md)\n', encoding='utf-8')
+    assert [w['code'] for w in podarcis.check_cmd(wiki)['warnings']] == ['missing_okf_version']
+
+
+def test_review_drafts_whole(wiki):
+    alpha = (wiki / 'alpha.md').read_text(encoding='utf-8')
+    (wiki / 'alpha.md').write_text(alpha.replace('type: concept\n', 'type: concept\nstatus: draft\n'), encoding='utf-8')
+    commit_all(wiki)
+    assert podarcis.review_cmd(wiki) == []  # an untouched draft is not reviewed unasked...
+    named = podarcis.review_cmd(wiki, paths=['alpha.md'])  # ...but naming it reviews all of it
+    assert [(t['page'], t['task'], t['whole']) for t in named] == [('alpha.md', 'coldread', 'draft')]
+    assert named[0]['claims'] == 2
+    assert '--- NEW OR CHANGED TEXT ---' not in podarcis.coldread_cmd(wiki, 'alpha.md')
+
+    # Editing a draft, or promoting it with a one-line status edit, reviews the whole page too.
+    (wiki / 'alpha.md').write_text(alpha.replace('type: concept\n', 'type: concept\nstatus: stable\n'), encoding='utf-8')
+    tasks = podarcis.review_cmd(wiki)
+    assert [(t['page'], t['whole'], t['claims']) for t in tasks] == [('alpha.md', 'draft', 2)]
+    assert 'cold read of this draft, then fact check of 2 claims' in run_cli('review', '-w', str(wiki)).stdout
+
+    # Once stable is committed, an edit is reviewed as a diff again.
+    commit_all(wiki)
+    (wiki / 'alpha.md').write_text(alpha.replace('Alpha is a foundational concept.', 'Alpha is a basic concept.'), encoding='utf-8')
+    assert [t['whole'] for t in podarcis.review_cmd(wiki)] == [None]
+
+
+def test_check_unknown_status(wiki):
+    alpha = (wiki / 'alpha.md').read_text(encoding='utf-8')
+    for value, expected in (('draft', []), ('stable', []), ('deprecated', []), ('active', ['unknown_status'])):
+        (wiki / 'alpha.md').write_text(alpha.replace('type: concept\n', f'type: concept\nstatus: {value}\n'), encoding='utf-8')
+        assert [w['code'] for w in podarcis.check_cmd(wiki)['warnings']] == expected, value

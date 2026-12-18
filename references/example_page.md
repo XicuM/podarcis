@@ -7,7 +7,7 @@ A complete, validator-clean `concept` page (`gene_regulation.md`) that follows e
 type: concept
 title: Gene regulation
 description: Transcriptional and post-transcriptional mechanisms that control when, where, and how much RNA or protein a cell produces.
-status: active
+status: draft
 ---
 
 # Gene regulation
