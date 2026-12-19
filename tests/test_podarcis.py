@@ -2285,6 +2285,12 @@ def test_open_footer_marks_first_open_after_an_update(tmp_path, wiki, monkeypatc
     assert '(updated from' not in podarcis.open_cmd(wiki, cfg)['footer']
 
 
+def test_update_check_finds_version_in_this_script():
+    # The update check reads only the first 2 KiB of this file on main: a VERSION it cannot find there offers no update, silently.
+    head = SCRIPT.read_bytes()[:2048].decode('utf-8', errors='replace')
+    assert podarcis.VERSION_LINE_RE.search(head).group(1) == podarcis.VERSION
+
+
 def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, monkeypatch, capsys):
     monkeypatch.delenv('PODARCIS_NO_UPDATE_CHECK', raising=False)
     cfg = tmp_path / 'cfg' / 'config.yaml'
