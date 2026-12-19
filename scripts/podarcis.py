@@ -39,7 +39,7 @@ SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
 VERSION_LINE_RE = re.compile(r"^VERSION = '(\d+\.\d+\.\d+)'$", re.MULTILINE)
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
 KNOWN_CONFIG_KEYS = frozenset({
-    'max_lines',
+    'max_words',
     'max_sections',
     'max_pages_per_dir',
     'max_list_item_words',
@@ -69,6 +69,7 @@ PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:work
 LANDING_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
+PDF_LINK_RE = re.compile(r'\[PDF\]\((https?://[^\s)>\]]+)\)', re.I)
 CODE_BLOB_URL_RE = re.compile(
     r'https?://(?:'
     r'[^/\s]+/[^\s?#]+?/-/(?:blob|tree|raw)/'
@@ -98,7 +99,7 @@ def load_config(
 ) -> dict[str, object]:
     """Load user defaults and optional per-wiki podarcis.yaml overrides."""
     cfg: dict[str, object] = {
-        'max_lines': 300,
+        'max_words': 8000,
         'max_sections': 6,
         'max_pages_per_dir': 10,
         'max_list_item_words': 40,
@@ -134,7 +135,7 @@ def load_config(
                         'page': label,
                         'message': f'Unknown config key {key!r} in {label}.',
                     })
-        for key in ('max_lines', 'max_sections', 'max_pages_per_dir', 'max_list_item_words'):
+        for key in ('max_words', 'max_sections', 'max_pages_per_dir', 'max_list_item_words'):
             if key in raw and raw[key] is not None:
                 cfg[key] = int(raw[key])
         if 'search_mode' in raw and raw['search_mode'] is not None:
@@ -1518,7 +1519,7 @@ def open_cmd(
             _write_wiki_skill(reg_name, wiki, read_only)
     report = check_cmd(
         wiki,
-        int(cfg['max_lines']),
+        int(cfg['max_words']),
         int(cfg['max_sections']),
         cfg['allowed_sources'],
         max_pages_per_dir=int(cfg['max_pages_per_dir']),
@@ -1635,7 +1636,7 @@ def _source_matches(url: str, pattern: str) -> bool:
 
 def check_cmd(
     wiki: Path,
-    max_lines: int = 300,
+    max_words: int = 8000,
     max_sections: int = 6,
     allowed_sources: list[str] | None = None,
     check_urls: bool = False,
@@ -1788,8 +1789,14 @@ def check_cmd(
                         elif resolved in incoming and resolved != path:
                             incoming[resolved].add(path)
 
-            if len(lines) > max_lines:
-                warnings.append({'code': 'page_too_long', 'page': rel, 'message': f'{len(lines)} lines exceeds {max_lines}.'})
+            # Wikipedia's size rule (WP:SIZERULE) counts readable prose: no headings, lists, tables, captions or references.
+            prose_words = sum(
+                len(text.split()) for _, text in body_numbered
+                if not re.match(r'^\s*(?:#|\||\*Figure|\[\^)', text) and not LIST_ITEM_RE.match(text)
+            )
+            if prose_words > max_words:
+                warnings.append({'code': 'page_too_long', 'page': rel,
+                                 'message': f'{prose_words} words of prose exceeds {max_words}.'})
 
             h2_lines = [(ln, text) for ln, text in body_numbered if re.match(r'^##\s+', text)]
             counted_h2 = [(ln, text) for ln, text in h2_lines if not SEE_ALSO_RE.match(text.strip())]
@@ -1961,8 +1968,12 @@ def check_cmd(
                                 'message': f'Footnote [^{fid}] code URL {url!r} uses ref {m_code.group(1)!r} instead of a commit SHA.',
                             })
                     if sources:
+                        # A [PDF](...) link is a copy of the cited work, not a source of its own.
+                        pdf_urls = set(PDF_LINK_RE.findall(fbody))
                         for raw_url in HTTP_URL_RE.findall(fbody):
                             url = raw_url.rstrip('.,;:')
+                            if url in pdf_urls:
+                                continue
                             if not any(_source_matches(url, pat) for pat in url_sources):
                                 warnings.append({
                                     'code': 'disallowed_source',
@@ -2515,7 +2526,7 @@ def main() -> None:
             if changed:  # unfixed check errors show in the footer rather than going unnoticed
                 cfg = load_config(cfg_path, wiki_path)
                 report = check_cmd(
-                    wiki_path, int(cfg['max_lines']), int(cfg['max_sections']), cfg['allowed_sources'],
+                    wiki_path, int(cfg['max_words']), int(cfg['max_sections']), cfg['allowed_sources'],
                     max_pages_per_dir=int(cfg['max_pages_per_dir']), search_mode=str(cfg['search_mode']),
                     max_list_item_words=int(cfg['max_list_item_words']), ignore_warnings=cfg['ignore_warnings'],
                     error_on_warnings=cfg['error_on_warnings'], types=cfg['types'],
@@ -2565,7 +2576,7 @@ def main() -> None:
             cfg = load_config(cfg_path, wiki_path, warnings=config_warnings)
             report = check_cmd(
                 wiki_path,
-                int(cfg['max_lines']),
+                int(cfg['max_words']),
                 int(cfg['max_sections']),
                 cfg['allowed_sources'],
                 check_urls=args.check_urls,

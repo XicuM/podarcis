@@ -118,7 +118,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `max_lines` | `300` | Warn (`page_too_long`) when a concept page exceeds this many lines. |
+| `max_words` | `8000` | Warn (`page_too_long`) when a concept page's readable prose (excluding headings, lists, tables, captions, code and footnotes) exceeds this many words, Wikipedia's split threshold. |
 | `max_sections` | `6` | Warn (`too_many_sections`) when a concept page exceeds this many `##` sections (excluding `## See also`). |
 | `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages. |
 | `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words. |

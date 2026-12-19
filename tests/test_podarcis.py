@@ -417,7 +417,7 @@ def test_check_warnings_and_graph_health(tmp_path):
             encoding='utf-8',
         )
 
-    report = podarcis.check_cmd(v, max_lines=10, max_sections=4)
+    report = podarcis.check_cmd(v, max_words=10, max_sections=4)
     assert report['ok'] is True
     wcodes = {w['code'] for w in report['warnings']}
     assert {
@@ -623,7 +623,7 @@ def test_check_summary_flag(wiki):
 def test_config_precedence_and_allowed_sources(tmp_path, wiki):
     user_cfg = tmp_path / 'config.yaml'
     user_cfg.write_text(
-        'max_lines: 5\n'
+        'max_words: 5\n'
         'max_sections: 3\n'
         'search_mode: academic\n'
         'subagents:\n'
@@ -633,7 +633,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         encoding='utf-8',
     )
     (wiki / 'podarcis.yaml').write_text(
-        'max_lines: 500\n'
+        'max_words: 500\n'
         'subagents: {factcheck: false}\n'
         'allowed_sources:\n'
         '  - company.com\n'
@@ -643,7 +643,7 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
 
     cfg = podarcis.load_config(user_cfg, wiki)
     assert cfg == {
-        'max_lines': 500,
+        'max_words': 500,
         'max_sections': 3,
         'max_pages_per_dir': 10,
         'max_list_item_words': 40,
@@ -698,7 +698,7 @@ def test_unknown_config_key_warns(tmp_path, wiki):
     user_cfg = tmp_path / 'config.yaml'
     user_cfg.write_text('bogus_user_key: 1\n', encoding='utf-8')
     (wiki / 'podarcis.yaml').write_text(
-        'max_lines: 200\n'
+        'max_words: 200\n'
         'sources:\n'
         '  gitlab: []\n',
         encoding='utf-8',
@@ -769,6 +769,26 @@ def test_allowed_sources_prefixes_and_regex(tmp_path, wiki):
     )
     with pytest.raises(ValueError, match='Invalid regex in allowed_sources'):
         podarcis.load_config(tmp_path / 'missing.yaml', wiki)
+
+
+def test_allowed_sources_ignores_pdf_links(wiki):
+    """A [PDF](...) copy of an allowed citation is not checked against allowed_sources; other links still are."""
+    (wiki / 'podarcis.yaml').write_text('allowed_sources:\n  - doi.org\n', encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: PDF links.\n'
+        '---\n\n# Alpha\n\n'
+        'Ok[^ok] and bad[^bad].\n\n'
+        '[^ok]: [DOI](https://doi.org/10.1234/x) · [PDF](https://repository.example.edu/x.pdf) (p. 1, full-text)\n'
+        '[^bad]: [DOI](https://doi.org/10.1234/y) · [Mirror](https://mirror.example.net/y.pdf) (p. 1, full-text)\n',
+        encoding='utf-8',
+    )
+    report = json.loads(run_cli('check', '-w', str(wiki), '--json').stdout)
+    messages = [w['message'] for w in report['warnings'] if w['code'] == 'disallowed_source']
+    assert len(messages) == 1
+    assert 'mirror.example.net' in messages[0]
 
 
 def test_allowed_sources_local_folders(tmp_path, wiki):
