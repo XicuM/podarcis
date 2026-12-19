@@ -4,10 +4,10 @@ Sources never enter the wiki or Git: read them via MCP or from copies outside th
 
 ## Academic papers (OpenAlex + PDF extraction)
 
-Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). `fetch` caches the PDF and paged Markdown text (`## Page N`) of every paper it is given, printing one JSON line of paths and metadata each (plus an outline when given one paper), so later calls and fact-checkers reuse the same files. Put rendered pages and other scratch files in a fresh `mktemp -d` directory:
+Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). Search a research question by meaning with `--semantic` (at most 50 results), and exact titles or phrases with `--search`. `fetch` caches the PDF and paged Markdown text (`## Page N`) of every paper it is given, printing one JSON line of paths and metadata each (plus an outline when given one paper), so later calls and fact-checkers reuse the same files. Put rendered pages and other scratch files in a fresh `mktemp -d` directory:
 
 ```bash
-uv run scripts/openalex_cli.py filter works --search 'research question' --per-page 5 \
+uv run scripts/openalex_cli.py filter works --semantic 'research question' --per-page 5 \
   --select id,display_name,publication_year,doi,type,best_oa_location
 uv run scripts/openalex_cli.py get works W2741809807
 uv run scripts/openalex_cli.py fetch https://doi.org/10.1234/example W2741809807

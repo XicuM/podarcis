@@ -636,6 +636,8 @@ def handle_filter(args: argparse.Namespace) -> None:
   # Only include sort when NOT sampling.
   if args.sort is not None and args.sample is None:
     params["sort"] = args.sort
+  if args.semantic is not None:
+    params["search.semantic"] = args.semantic
 
   # Pagination parameters are only valid if we are NOT grouping or sampling.
   # OpenAlex does not allow paging when 'group_by' or 'sample' is requested.
@@ -776,8 +778,13 @@ def main(argv: Sequence[str] | None = None) -> None:
       "filter", help="Filter and search entities"
   )
   parser_filter.add_argument("entity_type", choices=ENTITY_TYPES)
-  parser_filter.add_argument(
-      "--search", type=str, help="Full-text search query"
+  search_group = parser_filter.add_mutually_exclusive_group()
+  search_group.add_argument(
+      "--search", type=str, help="Keyword search query (titles, abstracts, full text)"
+  )
+  search_group.add_argument(
+      "--semantic", type=str,
+      help="Semantic search by meaning (works only; at most 50 results)",
   )
   parser_filter.add_argument(
       "--filter", type=str, help="Filter string (e.g. is_oa:true)"
