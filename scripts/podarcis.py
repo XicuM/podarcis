@@ -2140,7 +2140,7 @@ def check_cmd(
                 'code': 'files_in_wiki',
                 'page': f.relative_to(wiki).as_posix(),
                 'message': 'Source documents stay outside the wiki: cite their canonical URL (for a paper, cache it with '
-                           'openalex_cli.py download-pdf, using --file for a local copy) and delete this file.',
+                           'openalex_cli.py fetch, using --file for a local copy) and delete this file.',
             })
 
     for asset_dir in sorted(wiki.rglob('assets')):

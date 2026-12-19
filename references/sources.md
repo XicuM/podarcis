@@ -4,22 +4,22 @@ Sources never enter the wiki or Git: read them via MCP or from copies outside th
 
 ## Academic papers (OpenAlex + PDF extraction)
 
-Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). `download-pdf` caches each paper's PDF and paged Markdown text (`## Page N`), so later calls and fact-checkers reuse the same files. Put rendered pages and other scratch files in a fresh `mktemp -d` directory:
+Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on any subcommand for full flags). `fetch` caches the PDF and paged Markdown text (`## Page N`) of every paper it is given, printing one JSON line of paths and metadata each (plus an outline when given one paper), so later calls and fact-checkers reuse the same files. Put rendered pages and other scratch files in a fresh `mktemp -d` directory:
 
 ```bash
 uv run scripts/openalex_cli.py filter works --search 'research question' --per-page 5 \
   --select id,display_name,publication_year,doi,type,best_oa_location
 uv run scripts/openalex_cli.py get works W2741809807
-uv run scripts/openalex_cli.py download-pdf https://doi.org/10.1234/example
+uv run scripts/openalex_cli.py fetch https://doi.org/10.1234/example W2741809807
 # Store a user-supplied paywalled PDF under the work's DOI so fact-checkers find it:
-uv run scripts/openalex_cli.py download-pdf https://doi.org/10.1234/example --file "<their.pdf>"
+uv run scripts/openalex_cli.py fetch https://doi.org/10.1234/example --file "<their.pdf>"
 # Render only the pages whose figures you cite, then view the PNGs:
 mktemp -d  # -> <tmp-dir>
 uv run scripts/extract.py "<pdf>" --render 3,5 --out-dir "<tmp-dir>"
 ```
 
 - Always verify the extracted PDF's title and DOI against the OpenAlex record: open-access links sometimes point to preprints or wrong editions.
-- An API key (`OPENALEX_API_KEY` or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request). When a key is set, `download-pdf` tries that paid server first for any uncached paper even if a free PDF exists. Surface rate limits or paywalls rather than retrying blindly.
+- An API key (`OPENALEX_API_KEY` or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request). When a key is set, `fetch` tries that paid server first for any uncached paper even if a free PDF exists. Surface rate limits or paywalls rather than retrying blindly.
 
 ## Office docs, spreadsheets, and local files
 
