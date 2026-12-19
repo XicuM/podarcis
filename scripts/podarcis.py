@@ -155,6 +155,9 @@ def load_config(
                         re.compile(pat)
                     except re.error as err:
                         raise ValueError(f'Invalid regex in allowed_sources at {path}: {val!r} ({err})') from err
+                elif val.startswith('path:') and wiki is not None and not (wiki / val[5:].strip()).is_dir():
+                    # A mistyped folder would reject every local citation, so stop here instead.
+                    raise ValueError(f'allowed_sources entry {val!r} at {path} is not a folder relative to the wiki root.')
                 cleaned.append(val)
             cfg['allowed_sources'] = cleaned
         if raw.get('openalex_api_key') is not None:
@@ -1649,6 +1652,9 @@ def check_cmd(
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
     wiki = wiki.resolve()
     sources = [s.strip() for s in (allowed_sources or []) if s.strip()]
+    # `path:` entries allow footnotes to cite local files under those folders (such as another wiki); the rest match URLs.
+    source_roots = [(wiki / s[5:].strip()).resolve() for s in sources if s.startswith('path:')]
+    url_sources = [s for s in sources if not s.startswith('path:')]
     all_md = [p for p in iter_markdown_files(wiki) if p.name not in {'AGENTS.md', 'README.md'}]
     errors: list[dict[str, object]] = []
     warnings: list[dict[str, object]] = []
@@ -1958,12 +1964,26 @@ def check_cmd(
                     if sources:
                         for raw_url in HTTP_URL_RE.findall(fbody):
                             url = raw_url.rstrip('.,;:')
-                            if not any(_source_matches(url, pat) for pat in sources):
+                            if not any(_source_matches(url, pat) for pat in url_sources):
                                 warnings.append({
                                     'code': 'disallowed_source',
                                     'page': rel,
                                     'line': ln,
                                     'message': f'Footnote [^{fid}] URL {url!r} does not match allowed_sources.',
+                                })
+                    if source_roots:
+                        for raw_target in LINK_RE.findall(fbody):
+                            file_part = urllib.parse.unquote(raw_target).partition('#')[0]
+                            if not file_part or re.match(r'^[a-z][a-z0-9+.-]*:', file_part, re.I):
+                                continue  # an anchor or a URL, not a local file
+                            resolved = ((wiki / file_part.lstrip('/')) if file_part.startswith('/') else (path.parent / file_part)).resolve()
+                            if not any(resolved.is_relative_to(root) for root in source_roots):
+                                warnings.append({
+                                    'code': 'disallowed_source',
+                                    'page': rel,
+                                    'line': ln,
+                                    'message': f'Footnote [^{fid}] cites {raw_target}, outside the allowed_sources folders '
+                                               f'({", ".join(s for s in sources if s.startswith("path:"))}).',
                                 })
                     if check_urls:
                         for raw_url in HTTP_URL_RE.findall(fbody):

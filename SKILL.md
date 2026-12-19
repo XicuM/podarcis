@@ -25,7 +25,7 @@ uv run scripts/podarcis.py wiki add <name> <path> [--topics "<topics>"] [--remot
 **Configuration.** The user config sets defaults for all wikis, and `<wiki-path>/podarcis.yaml` overrides them per wiki. Read [Configuration](references/setup.md#configuration) before editing either. Two keys govern search on every task:
 
 - `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (default: web search and `openalex_cli.py`).
-- `allowed_sources`: when non-empty, a strict allowlist of citation domains, URL prefixes, or regexes; cite only matching URLs.
+- `allowed_sources`: when non-empty, a strict allowlist of what footnotes may cite (domains, URL prefixes, regexes, or `path:` folders such as another wiki); cite only matching sources.
 
 Keep `openalex_api_key` in the user config (never in the committed `podarcis.yaml`), and never print or repeat it.
 

@@ -773,6 +773,50 @@ def test_allowed_sources_prefixes_and_regex(tmp_path, wiki):
         podarcis.load_config(tmp_path / 'missing.yaml', wiki)
 
 
+def test_allowed_sources_local_folders(tmp_path, wiki):
+    """`path:` entries restrict local footnote links to those folders; body links stay free."""
+    evidence = tmp_path / 'evidence'
+    (evidence / 'nutrition').mkdir(parents=True)
+    (evidence / 'nutrition' / 'protein.md').write_text('# Protein\n', encoding='utf-8')
+    (tmp_path / 'notes.md').write_text('# Notes\n', encoding='utf-8')
+    (wiki / 'podarcis.yaml').write_text('allowed_sources:\n  - path:../evidence\n', encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
+        '---\n'
+        'type: concept\n'
+        'title: Alpha\n'
+        'description: Local source folders.\n'
+        '---\n\n# Alpha\n\n'
+        'Context lives in [notes](../notes.md). Ok[^ok] and bad[^outside] [^escape] [^same] [^url].\n\n'
+        '[^ok]: [Protein](../evidence/nutrition/protein.md#protein)\n'
+        '[^outside]: [Notes](../notes.md)\n'
+        '[^escape]: [Notes](../evidence/../notes.md)\n'
+        '[^same]: [Beta](beta.md)\n'
+        '[^url]: [DOI](https://doi.org/10.1234/x) (p. 1, full-text)\n',
+        encoding='utf-8',
+    )
+
+    def disallowed():
+        report = json.loads(run_cli('check', '-w', str(wiki), '--json').stdout)
+        return {w['line']: w['message'] for w in report['warnings'] if w['code'] == 'disallowed_source' and w['page'] == 'alpha.md'}
+
+    found = disallowed()
+    assert len(found) == 4  # outside, the ../ escape, the same-wiki page, and the URL (no URL entries means no URL passes)
+    messages = '\n'.join(found.values())
+    assert 'protein.md' not in messages and 'path:../evidence' in messages and 'doi.org' in messages
+
+    # Citing the wiki's own pages takes `path:.`; URL entries still govern URLs.
+    (wiki / 'podarcis.yaml').write_text('allowed_sources:\n  - path:../evidence\n  - path:.\n  - doi.org\n', encoding='utf-8')
+    assert len(disallowed()) == 2
+
+    # Without `path:` entries, local footnote links are not restricted.
+    (wiki / 'podarcis.yaml').write_text('allowed_sources:\n  - doi.org\n', encoding='utf-8')
+    assert disallowed() == {}
+
+    (wiki / 'podarcis.yaml').write_text('allowed_sources:\n  - path:../evidnce\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='not a folder'):
+        podarcis.load_config(tmp_path / 'missing.yaml', wiki)
+
+
 def test_check_urls_warns_on_unreachable_or_http_error(monkeypatch, wiki):
     import io
     import urllib.error

@@ -124,7 +124,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words (`--max-list-item-words`). |
 | `subagents` | `{coldread: true, factcheck: true}` | Reviewer subagents `podarcis.py review` asks for: a cold read of the new text on each page, and a fact check of each page with new claims or new uncited sentences. Set either to `false`, for example when the agent runs on a weak model; `review` then lists those pages as unreviewed. A wiki can override one switch and inherit the other. |
 | `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
-| `allowed_sources` | `[]` (any) | Restrict footnote HTTP/HTTPS URLs to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), or regexes (`re:...` / `^...`); others trigger `disallowed_source`. |
+| `allowed_sources` | `[]` (any) | Restrict what footnotes cite to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), regexes (`re:...` / `^...`), or local folders (e.g. `path:../lab-wiki`, relative to the wiki root); others trigger `disallowed_source`. |
 | `topics` | none | What the wiki covers; becomes its [skill](#every-wiki-is-a-skill) description. `podarcis.yaml` only, set by `wiki add` or `wiki set --topics`. |
 | `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |
 | `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`, or `[title_h1]` to stop requiring a `# <title>` H1 after the frontmatter); never suppresses errors. |

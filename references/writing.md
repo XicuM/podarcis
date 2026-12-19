@@ -39,6 +39,7 @@ Every factual claim needs an inline `[^id]` footnote with a matching `[^id]:` de
 - **Bibliographic metadata (`openalex.org/A...`, `I...`):** When an OpenAlex author or institution record supports only authorship or affiliation facts, tag it `(metadata-only, accessed YYYY-MM-DD)`.
 - **Internal docs (Google Drive, Confluence):** These change over time, so cite a canonical URL with `(Section, accessed YYYY-MM-DD)`, or `(accessed YYYY-MM-DD)` for a whole document.
 - **Repository files (GitLab, GitHub):** Pin the URL to a commit SHA (not a branch or tag) and include the short SHA in the footnote text without an access date, e.g. ``(commit `a1b2c3d`)`` or ``(L10–L42, commit `a1b2c3d`)``.
+- **Another local wiki:** Cite the page by relative link and section, e.g. `[Protein requirements](../../wiki/nutrition/protein_requirements.md) (Daily intake)`; its own footnotes carry the primary sources.
 
 ## Diagrams and images
 
