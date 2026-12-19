@@ -61,7 +61,7 @@ When asked to **garden** a wiki, apply the Method to these tasks:
    - Resolve `figure_missing_license` by stating terms or replacing the image with an original Mermaid diagram.
    - For `stale_after_expired`, re-check the upstream source before advancing the date.
 3. **Audit structure:** Check what `check` cannot see. Review the `index.md` tree and pages against Summary style and "Rewrite and integrate" in [writing.md](references/writing.md#wiki-style-wikipedia-rules). Delete per-source dump pages and reorganize drifted folders with `podarcis.py mv`. Then verify before reporting back.
-4. **Review drafts:** Run `uv run scripts/podarcis.py review [-w "<wiki>"] <draft pages>` on pages that `index` marks `draft` (a few per session on large wikis) and follow its `next:` lines: naming a draft reviews all of it.
+4. **Review drafts:** Run `uv run scripts/podarcis.py review [-w "<wiki>"] <draft pages>` on pages that `index` marks `draft` (a few per session on large wikis) and follow its `next:` lines: naming a draft before you edit it reviews all of it.
 5. **Report paywalled papers:** List `abstract-only` citations so the user can decide which papers warrant a local PDF.
 
 On large wikis, read-only subagents may audit folders for the **Audit structure** step or re-check `stale_after_expired` sources in parallel. Parallel edits are safe only when each rewrite stays within its own pages; keep merges, renames, cross-links, `index.md` updates, `check`, and Git in the main agent.

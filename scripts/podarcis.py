@@ -908,8 +908,9 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
     or None when it has neither (a fact-checker could not open it).
 
     A draft (`status: draft` now, or at the last commit and promoted since) has never passed review, so all of its prose
-    counts as new and `whole` names why the whole page is reviewed ('new page' or 'draft'); `changed` says whether the
-    file differs from the last commit.
+    counts as new and `whole` names why the whole page is reviewed ('new page' or 'draft'), unless it was already a draft
+    at the last commit and is edited without being promoted (`stays_draft`): then only the edit is compared, and the
+    page waits for a whole review. `changed` says whether the file differs from the last commit.
     """
     status = lambda text: text.startswith('---') and (m := STATUS_RE.search(text.split('\n---', 1)[0])) and m.group(1)
     git = lambda *a, **kw: subprocess.run(['git', '-C', str(wiki), *a], capture_output=True, check=False, **kw)
@@ -943,7 +944,10 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
         rel = path.relative_to(wiki).as_posix()
         text = path.read_text(encoding='utf-8', errors='replace')
         sentences, defs = _sentences(text, rel)
-        draft = status(text) == 'draft' or status(head_texts.get(rel, '')) == 'draft'
+        changed = head_texts.get(rel) != text
+        was_draft, is_draft = status(head_texts.get(rel, '')) == 'draft', status(text) == 'draft'
+        stays_draft = was_draft and is_draft and changed
+        draft = (was_draft or is_draft) and not stays_draft
         seen_text, seen_claims = (set(), set()) if draft else (base_text, base_claims)
         claims = []
         for s in sentences:
@@ -957,7 +961,8 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
         is_new = rel not in names and new_words * 2 > sum(len(s['text'].split()) for s in sentences)
         changes[rel] = {
             'whole': 'new page' if is_new else 'draft' if draft else None,
-            'changed': head_texts.get(rel) != text,
+            'changed': changed,
+            'stays_draft': stays_draft,
             'new_words': new_words,
             'new': [s for s in sentences if s['text'] not in seen_text],
             'claims': claims,
@@ -972,7 +977,7 @@ Next:
 1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per page above, never a separate one for a fact check that page's message already hands on, all in parallel, each given only its message (the quoted line) verbatim, on a small, fast model if you can choose one: the page must survive a weaker reader. Never run those commands yourself, and ask each reviewer for its results only, never for the command's output: that output holds the reviewers' rubrics, which must stay out of the writer's context.
 2. Each subagent returns a cold read (a teach-back and blockers), a fact check (one verdict per claim), or both. Fix every blocker and every verdict other than `supported` in one pass, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, remove or re-source a `contradicted` or `not_found` one, cite or remove a `needs_source` sentence, and narrow an `overreach` one to what the evidence supports, marked as an inference, or remove it. A teach-back that misstates the page's point is a blocker; leave `unreachable` claims and any `Outside this edit` notes for your report.
 3. Re-run `check` on the pages you fixed. One round of fixes is enough, unless you cited a new source or rewrote a flagged claim beyond what its verdict asked: then spawn one more fresh reviewer for that page with the message "Run `uv run <this script> factcheck -w <wiki> <page>` and follow its output."
-4. Settle each listed page's frontmatter `status`: `stable` (or no `status` line, which means the same) when nothing its reviewers flagged in it is left open, `unreachable` claims included, else `draft`. Claims not fact-checked because their footnote has no link and `Outside this edit` notes do not count as open. Mark any page you could not review `draft`.
+4. Settle the frontmatter `status` of each listed page not marked `(stays draft)`: `stable` (or no `status` line, which means the same) when nothing its reviewers flagged in it is left open, `unreachable` claims included, else `draft`. Claims not fact-checked because their footnote has no link and `Outside this edit` notes do not count as open. Mark any page you could not review `draft`.
 5. In your final report, list each page left `draft` with what stays open on it, and any claims not fact-checked.
 6. Commit, as below.
 """
@@ -1012,10 +1017,10 @@ def review_cmd(
         cold, fact = wants_cold and coldread, wants_fact and factcheck
         run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
         if cold:  # the cold-read brief hands on the fact check unless it is switched off
-            tasks.append({'page': page, 'task': 'coldread', 'whole': change['whole'], 'new_words': change['new_words'], 'claims': checkable if fact else 0,
+            tasks.append({'page': page, 'task': 'coldread', 'whole': change['whole'], 'stays_draft': change['stays_draft'], 'new_words': change['new_words'], 'claims': checkable if fact else 0,
                           'uncited': len(change['uncited']) if fact else 0, 'message': run('coldread' if fact else 'coldread --no-factcheck')})
         elif fact:
-            tasks.append({'page': page, 'task': 'factcheck', 'claims': checkable, 'uncited': len(change['uncited']), 'message': run('factcheck')})
+            tasks.append({'page': page, 'task': 'factcheck', 'stays_draft': change['stays_draft'], 'claims': checkable, 'uncited': len(change['uncited']), 'message': run('factcheck')})
         if (wants_cold and not coldread) or (wants_fact and not factcheck):
             tasks.append({'page': page, 'task': 'disabled', 'reads': [r for r, w, on in (('cold read', wants_cold, coldread), ('fact check', wants_fact, factcheck)) if w and not on]})
         if len(claims) > checkable:
@@ -2457,13 +2462,14 @@ def main() -> None:
             tasks = review_cmd(wiki_path, args.paths, coldread=sub['coldread'], factcheck=sub['factcheck'])
             n = lambda k, w: f'{k} {w}{"s" if k != 1 else ""}'
             for t in tasks:
+                keep = ' (stays draft)' if t.get('stays_draft') else ''
                 checks = ' and '.join(x for x in (t['claims'] and n(t['claims'], 'claim'), t['uncited'] and n(t['uncited'], 'uncited sentence')) if x) if t['task'] in ('coldread', 'factcheck') else ''
                 if t['task'] == 'coldread':
                     then = f', then fact check of {checks}' if checks else ''
                     what = f'this {t["whole"]}' if t['whole'] else f'{n(t["new_words"], "new word")}'
-                    print(f'{t["page"]} — one reviewer: cold read of {what}{then}. Its whole message:\n> {t["message"]}')
+                    print(f'{t["page"]}{keep} — one reviewer: cold read of {what}{then}. Its whole message:\n> {t["message"]}')
                 elif t['task'] == 'factcheck':
-                    print(f'{t["page"]} — one reviewer: fact check of {checks}. Its whole message:\n> {t["message"]}')
+                    print(f'{t["page"]}{keep} — one reviewer: fact check of {checks}. Its whole message:\n> {t["message"]}')
             disabled = [f'{t["page"]} ({", ".join(t["reads"])})' for t in tasks if t['task'] == 'disabled']
             if disabled:
                 print(f'not reviewed (switched off in config subagents; report these as unreviewed): {", ".join(disabled)}')

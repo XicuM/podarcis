@@ -2689,7 +2689,24 @@ def test_review_drafts_whole(wiki):
     assert named[0]['claims'] == 2
     assert '--- NEW OR CHANGED TEXT ---' not in podarcis.coldread_cmd(wiki, 'alpha.md')
 
-    # Editing a draft, or promoting it with a one-line status edit, reviews the whole page too.
+    # Editing a draft that stays draft reviews only the edit, and the page stays draft...
+    draft = alpha.replace('type: concept\n', 'type: concept\nstatus: draft\n')
+    (wiki / 'alpha.md').write_text(draft.replace('Alpha is a foundational concept.', 'Alpha is a basic concept.'), encoding='utf-8')
+    tasks = podarcis.review_cmd(wiki)
+    assert [(t['page'], t['whole'], t['stays_draft'], t['claims']) for t in tasks] == [('alpha.md', None, True, 1)]
+    out = run_cli('review', '-w', str(wiki)).stdout
+    assert 'alpha.md (stays draft) — one reviewer: cold read of 5 new words' in out and 'not marked `(stays draft)`' in out
+
+    # ...while a new draft page, or a stable page the writer marks draft, is reviewed whole and may be settled stable.
+    (wiki / 'gamma.md').write_text('---\ntype: concept\ntitle: Gamma\ndescription: Third.\nstatus: draft\n---\n\n# Gamma\n\n' + NEW_PROSE, encoding='utf-8')
+    beta = (wiki / 'beta.md').read_text(encoding='utf-8')
+    (wiki / 'beta.md').write_text(beta.replace('type: concept\n', 'type: concept\nstatus: draft\n'), encoding='utf-8')
+    tasks = {t['page']: t for t in podarcis.review_cmd(wiki, paths=['gamma.md', 'beta.md'])}
+    assert [(tasks[p]['whole'], tasks[p]['stays_draft']) for p in ('gamma.md', 'beta.md')] == [('new page', False), ('draft', False)]
+    (wiki / 'gamma.md').unlink()
+    (wiki / 'beta.md').write_text(beta, encoding='utf-8')
+
+    # Promoting a draft with a one-line status edit reviews the whole page.
     (wiki / 'alpha.md').write_text(alpha.replace('type: concept\n', 'type: concept\nstatus: stable\n'), encoding='utf-8')
     tasks = podarcis.review_cmd(wiki)
     assert [(t['page'], t['whole'], t['claims']) for t in tasks] == [('alpha.md', 'draft', 2)]
