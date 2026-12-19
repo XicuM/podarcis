@@ -2599,7 +2599,8 @@ def main() -> None:
                     if dirty:
                         w = f' -w "{args.wiki}"' if args.wiki else ''
                         scope = ''.join(f' "{p}"' for p in filter_paths)
-                        print(f'next: when your edits are done, run: uv run "{Path(__file__).resolve()}" review{w}{scope}')
+                        print('next: before you report back, run review, which lists the reviewers to spawn and ends by committing your pages, '
+                              f'whatever else is uncommitted: uv run "{Path(__file__).resolve()}" review{w}{scope}')
             if not report['ok']:
                 sys.exit(1)
     except BrokenPipeError:
