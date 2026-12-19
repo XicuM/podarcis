@@ -23,7 +23,9 @@ from pathlib import Path
 import yaml
 
 VERSION = '0.10.0'
-RELEASES_LATEST_URL = 'https://github.com/XicuM/podarcis/releases/latest'
+# An update installs main, so the VERSION on main is the latest release, and its commits say what changed.
+LATEST_SCRIPT_URL = 'https://raw.githubusercontent.com/XicuM/podarcis/main/scripts/podarcis.py'
+CHANGES_URL = 'https://github.com/XicuM/podarcis/commits/main'
 UPDATE_CHECK_TTL = 86400
 UPDATE_CHECK_TIMEOUT = 1.5
 OPEN_INDEX_LIMIT = 100
@@ -34,7 +36,7 @@ WIKI_DESCRIPTION = (
     'mention it, and check it before answering from memory or searching the web.'
 )
 SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
-RELEASE_TAG_RE = re.compile(r'/releases/tag/v?(\d+\.\d+\.\d+)(?:[/?#]|$)')
+VERSION_LINE_RE = re.compile(r"^VERSION = '(\d+\.\d+\.\d+)'$", re.MULTILINE)
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
 KNOWN_CONFIG_KEYS = frozenset({
     'max_lines',
@@ -1048,8 +1050,7 @@ FOOTER_HOWTO = 'fill in the counts (e.g. "3 pages, 1 source"; drop a zero count)
 def footer_line(name: str, errors: int = 0, updated_from: str | None = None) -> str:
     """The branded line that ends an answer; the agent fills in the pages and sources it consulted."""
     status = f' · Status: {errors} check error{"s" if errors != 1 else ""}' if errors else ''
-    notes = RELEASES_LATEST_URL.replace('/latest', f'/tag/v{VERSION}')
-    updated = f' (updated from {updated_from}, [what\'s new]({notes}))' if updated_from else ''
+    updated = f' (updated from {updated_from}, [what\'s new]({CHANGES_URL}))' if updated_from else ''
     return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{status}_'
 
 
@@ -1403,15 +1404,6 @@ def _summarize_report(report: dict[str, object]) -> dict[str, object]:
     }
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Stop urllib from following redirects so HEAD reads the Location header only."""
-
-    def http_error_302(self, req, fp, code, msg, headers):
-        return fp
-
-    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
-
-
 def _parse_semver(version: str) -> tuple[int, int, int] | None:
     m = SEMVER_RE.match(version.strip())
     if not m:
@@ -1420,19 +1412,17 @@ def _parse_semver(version: str) -> tuple[int, int, int] | None:
 
 
 def _fetch_latest_version(timeout: float = UPDATE_CHECK_TIMEOUT) -> str | None:
-    """Return latest release X.Y.Z from GitHub /releases/latest redirect, or None."""
-    opener = urllib.request.build_opener(_NoRedirect)
+    """Return the X.Y.Z that VERSION holds on GitHub's main, or None; the file's first 2 KiB hold it."""
     req = urllib.request.Request(
-        RELEASES_LATEST_URL,
-        method='HEAD',
-        headers={'User-Agent': f'podarcis/{VERSION}'},
+        LATEST_SCRIPT_URL,
+        headers={'User-Agent': f'podarcis/{VERSION}', 'Range': 'bytes=0-2047'},
     )
     try:
-        with opener.open(req, timeout=timeout) as resp:
-            location = resp.headers.get('Location') or getattr(resp, 'url', '')
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            head = resp.read(2048).decode('utf-8', errors='replace')
     except (OSError, urllib.error.URLError, ValueError):
         return None
-    m = RELEASE_TAG_RE.search(location or '')
+    m = VERSION_LINE_RE.search(head)
     return m.group(1) if m else None
 
 

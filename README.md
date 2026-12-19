@@ -130,7 +130,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`, or `[title_h1]` to stop requiring a `# <title>` H1 after the frontmatter); never suppresses errors. |
 | `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI, or `[missing_type, frontmatter_missing]` to require OKF frontmatter on every page). |
 | `openalex_api_key` | none | OpenAlex API key; user config only, refused in `podarcis.yaml` (see [Sources](#sources)). |
-| `check_updates` | `true` | Check GitHub releases once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
+| `check_updates` | `true` | Check the version on GitHub's `main` once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
 | `source_cache_mb` | `2048` | Size cap of the paper cache in `~/.cache/podarcis/sources` (`$XDG_CACHE_HOME`); `open` deletes the least recently used papers above it. Papers without a free public copy (such as PDFs you supplied) are never deleted and don't count toward it. Lower it on shared servers. User config only, refused in `podarcis.yaml`. Deleting the folder is safe. |
 
 A page can also set `ignore_warnings` or `error_on_warnings` in its own frontmatter to apply those codes to that page only.

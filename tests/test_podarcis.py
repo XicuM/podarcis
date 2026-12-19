@@ -2280,7 +2280,7 @@ def test_open_footer_marks_first_open_after_an_update(tmp_path, wiki, monkeypatc
     state.write_text(json.dumps({**json.loads(state.read_text()), 'seen': '0.0.1'}))
     st = podarcis.open_cmd(wiki, cfg)
     assert st['update'] == {'updated_from': '0.0.1'}
-    notes = f'https://github.com/XicuM/podarcis/releases/tag/v{podarcis.VERSION}'
+    notes = 'https://github.com/XicuM/podarcis/commits/main'
     assert f'**Podarcis {podarcis.VERSION}** (updated from 0.0.1, [what\'s new]({notes})) | ' in st['footer']
     assert '(updated from' not in podarcis.open_cmd(wiki, cfg)['footer']
 
@@ -2298,12 +2298,24 @@ def test_update_check_same_version_network_error_and_opt_out(tmp_path, wiki, mon
         podarcis.main()
         assert 'update:' not in capsys.readouterr().out
 
-    # Network error in _fetch_latest_version via urllib -> returns None cleanly, status exits 0
-    class FailOpener:
-        def open(self, req, timeout=1.5):
-            raise podarcis.urllib.error.URLError('network blocked')
+    # The latest version is the VERSION line at the top of the script on main
+    class Head:
+        def __init__(self, body): self.body = body
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return self.body[:n]
 
-    monkeypatch.setattr(podarcis.urllib.request, 'build_opener', lambda *a, **kw: FailOpener())
+    with monkeypatch.context() as m:
+        m.setattr(podarcis.urllib.request, 'urlopen', lambda req, timeout: Head(b"import re\n\nVERSION = '1.2.3'\nX = 1\n"))
+        assert podarcis._fetch_latest_version() == '1.2.3'
+        m.setattr(podarcis.urllib.request, 'urlopen', lambda req, timeout: Head(b'<html>not found</html>'))
+        assert podarcis._fetch_latest_version() is None
+
+    # Network error in _fetch_latest_version via urllib -> returns None cleanly, status exits 0
+    def fail(req, timeout):
+        raise podarcis.urllib.error.URLError('network blocked')
+
+    monkeypatch.setattr(podarcis.urllib.request, 'urlopen', fail)
     assert podarcis._fetch_latest_version() is None
 
     # Opt-out via env var and check_updates: false
