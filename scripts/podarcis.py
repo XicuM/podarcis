@@ -211,8 +211,8 @@ def load_registry() -> dict[str, dict[str, object]]:
     return entries
 
 
-def resolve_wiki(target: str | None) -> Path:
-    """Resolve a registered wiki name, path, or auto-detect from cwd / single-wiki registry."""
+def resolve_wiki(target: str | None, paths: list[str] | tuple[()] = ()) -> Path:
+    """Resolve a registered wiki name or path, else the wiki the cwd, then a path argument (read from the cwd), lies in, else the sole registered wiki."""
     entries = load_registry()
     if target is not None:
         if target in entries:
@@ -220,12 +220,17 @@ def resolve_wiki(target: str | None) -> Path:
         return Path(target).expanduser().resolve()
 
     cwd = Path.cwd().resolve()
-    for info in entries.values():
-        vp = Path(info['path']).expanduser().resolve()
-        if cwd == vp or cwd.is_relative_to(vp):
+    roots = [Path(info['path']).expanduser().resolve() for info in entries.values()]
+    for vp in roots:
+        if cwd.is_relative_to(vp):
             return vp
     if (cwd / 'podarcis.yaml').is_file():
         return cwd
+    for raw in paths:
+        p = (cwd / Path(raw).expanduser()).resolve()
+        for vp in roots:
+            if p.is_relative_to(vp):
+                return vp
     if len(entries) == 1:
         only = next(iter(entries.values()))
         return Path(only['path']).expanduser().resolve()
@@ -614,7 +619,11 @@ def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
     """Index concept pages in the wiki, optionally filtered to a relative subpath."""
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
-    norm = subpath.strip().lstrip('./').rstrip('/') if subpath else ''
+    sub = Path(subpath).expanduser() if subpath else None
+    if sub and sub.is_absolute():  # the wiki root itself lists every page
+        norm = '' if sub.resolve() == wiki.resolve() else sub.resolve().relative_to(wiki.resolve()).as_posix()
+    else:
+        norm = subpath.strip().lstrip('./').rstrip('/') if subpath else ''
     items: list[dict[str, str]] = []
     for path in iter_markdown_files(wiki):
         if path.name in RESERVED:
@@ -2299,23 +2308,16 @@ def main() -> None:
     p_open = commands.add_parser('open', help='Open a wiki session: sync (if clean), show git state, policy, health, and page index')
     p_open.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
     p_open.add_argument('--no-sync', action='store_true', help='Skip git pull --rebase (pure read-only inspection)')
-    p_open.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_open.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_index = commands.add_parser('index', help='List wiki concept pages')
     p_index.add_argument('path', nargs='?', default=None, help='Optional relative subfolder or page filter')
-    p_index.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_index.add_argument('--config', type=Path, default=None, help='User config YAML path')
+    p_index.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
     p_index.add_argument('--json', action='store_true', help='Emit JSON output')
 
     p_check = commands.add_parser('check', help='Validate OKF format, links, anchors, and footnotes')
     p_check.add_argument('paths', nargs='*', help='Optional relative files or folders to filter output')
-    p_check.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_check.add_argument('--config', type=Path, default=None, help='User config YAML path')
-    p_check.add_argument('--max-lines', type=int, default=None)
-    p_check.add_argument('--max-sections', type=int, default=None)
-    p_check.add_argument('--max-pages-per-dir', type=int, default=None)
-    p_check.add_argument('--max-list-item-words', type=int, default=None)
+    p_check.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
     p_check.add_argument('--changed', action='store_true', help='Show warnings only for files Git reports as changed or untracked, and with paths only those under them (errors stay wiki-wide)')
     p_check.add_argument('--check-urls', action='store_true', help='Probe footnote HTTP/HTTPS URLs and warn on failures')
     p_check.add_argument('--errors-only', action='store_true', help='Hide warnings in text output')
@@ -2325,31 +2327,37 @@ def main() -> None:
     p_cold = commands.add_parser('coldread', help="Print a cold reader's brief for one page (run by the reader subagent)")
     p_cold.add_argument('page', help='Wiki-relative or absolute page path')
     p_cold.add_argument('--no-factcheck', action='store_true', help='Omit the fact check the brief hands on after the cold read')
-    p_cold.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_cold.add_argument('--config', type=Path, default=None, help='User config YAML path')
+    p_cold.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
 
     p_review = commands.add_parser('review', help='List the cold reads and fact checks uncommitted edits need')
     p_review.add_argument('paths', nargs='*', help='Optional relative files or folders: review only these pages')
-    p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_review.add_argument('--config', type=Path, default=None, help='User config YAML path')
+    p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
 
 
     p_fact = commands.add_parser('factcheck', help="Print a fact-checker's brief for one page (run by the checker subagent)")
     p_fact.add_argument('page', help='Wiki-relative or absolute page path')
-    p_fact.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
-    p_fact.add_argument('--config', type=Path, default=None, help='User config YAML path')
+    p_fact.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
 
     p_mv = commands.add_parser(
         'mv', help='Move page(s) or folder(s), rewriting links and index.md entries',
-        usage='%(prog)s [-h] [-w WIKI] [--section SECTION] [--config CONFIG] [--json] src [src ...] dst')
+        usage='%(prog)s [-h] [-w WIKI] [--section SECTION] [--json] src [src ...] dst')
     p_mv.add_argument('paths', nargs='+', metavar='src... dst',
                       help='Wiki-relative (or absolute) sources, then one destination (a folder ending in / for several sources)')
-    p_mv.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki)')
+    p_mv.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
     p_mv.add_argument('--section', default=None, help='Heading in the destination index.md to file the entry under (created if missing)')
-    p_mv.add_argument('--config', type=Path, default=None, help='User config YAML path')
     p_mv.add_argument('--json', action='store_true', help='Emit JSON output')
 
     args = parser.parse_args()
+    cfg_path = default_config()
+
+    def wiki_and_paths(paths: list[str]) -> tuple[Path, list[str]]:
+        """The wiki to act on, and the path arguments in its terms: from outside it, one leading into it is made absolute."""
+        wiki = resolve_wiki(args.wiki, paths)
+        cwd = Path.cwd().resolve()
+        if cwd.is_relative_to(wiki):
+            return wiki, paths
+        return wiki, [str(q) if (q := (cwd / Path(p).expanduser()).resolve()).is_relative_to(wiki) else p for p in paths]
+
     try:
         if args.command == 'wiki' and args.wiki_command == 'list':
             entries = wiki_list_cmd()
@@ -2397,7 +2405,6 @@ def main() -> None:
             r = wiki_remove_cmd(args.name)
             print(f'removed: {r["name"]} (its files stay in {r["path"]})')
         elif args.command == 'open':
-            cfg_path = args.config.expanduser() if args.config else default_config()
             wiki_path = resolve_wiki(args.wiki)
             st = open_cmd(wiki_path, cfg_path, sync=not args.no_sync)
             if args.json:
@@ -2461,25 +2468,23 @@ def main() -> None:
                 if st.get('sync', {}).get('action') == 'conflict':
                     sys.exit(1)
         elif args.command == 'index':
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki)
-            items = index_cmd(wiki_path, subpath=args.path)
+            wiki_path, sub = wiki_and_paths([args.path] if args.path else [])
+            items = index_cmd(wiki_path, subpath=next(iter(sub), None))
             if args.json:
                 print(json.dumps(items, ensure_ascii=False, indent=2))
             else:
                 for item in items:
                     print(index_line(item))
         elif args.command == 'coldread':
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            print(coldread_cmd(resolve_wiki(args.wiki), args.page, factcheck=not args.no_factcheck), end='')
+            wiki_path, (page,) = wiki_and_paths([args.page])
+            print(coldread_cmd(wiki_path, page, factcheck=not args.no_factcheck), end='')
         elif args.command == 'factcheck':
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            print(factcheck_cmd(resolve_wiki(args.wiki), args.page), end='')
+            wiki_path, (page,) = wiki_and_paths([args.page])
+            print(factcheck_cmd(wiki_path, page), end='')
         elif args.command == 'review':
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki)
+            wiki_path, paths = wiki_and_paths(args.paths)
             sub = load_config(cfg_path, wiki_path)['subagents']
-            tasks = review_cmd(wiki_path, args.paths, coldread=sub['coldread'], factcheck=sub['factcheck'])
+            tasks = review_cmd(wiki_path, paths, coldread=sub['coldread'], factcheck=sub['factcheck'])
             n = lambda k, w: f'{k} {w}{"s" if k != 1 else ""}'
             for t in tasks:
                 keep = ' (stays draft)' if t.get('stays_draft') else ''
@@ -2515,7 +2520,7 @@ def main() -> None:
                       f'`{pull}{git} push -u origin HEAD`. Never force-push; stop and ask on conflicts')
             name = next((n for n, i in load_registry().items()
                          if Path(i['path']).expanduser().resolve() == wiki_path), wiki_path.name)
-            changed = args.paths or (_git_changed(wiki_path) if dirty else [])
+            changed = paths or (_git_changed(wiki_path) if dirty else [])
             errors = 0
             if changed:  # unfixed check errors show in the footer rather than going unnoticed
                 cfg = load_config(cfg_path, wiki_path)
@@ -2530,14 +2535,13 @@ def main() -> None:
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki)
+            wiki_path, paths = wiki_and_paths(args.paths)
             if any(
                 info['read_only'] and Path(str(info['path'])).expanduser().resolve() == wiki_path
                 for info in load_registry().values()
             ):
                 raise PermissionError(f'Wiki {wiki_path} is read-only.')
-            srcs, dst = args.paths[:-1], args.paths[-1]
+            srcs, dst = paths[:-1], paths[-1]
             result = mv_cmd(wiki_path, srcs[0] if len(srcs) == 1 else srcs, dst, section=args.section)
             if args.json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -2566,24 +2570,18 @@ def main() -> None:
                 for ef in result.get('emptied_folders', []):
                     print(f'note: {ef}/ has no pages left; flatten or delete it')
         elif args.command == 'check':
-            cfg_path = args.config.expanduser() if args.config else default_config()
-            wiki_path = resolve_wiki(args.wiki)
-            filter_paths = args.paths
+            wiki_path, filter_paths = wiki_and_paths(args.paths)
             config_warnings: list[dict[str, object]] = []
             cfg = load_config(cfg_path, wiki_path, warnings=config_warnings)
-            max_lines = args.max_lines if args.max_lines is not None else int(cfg['max_lines'])
-            max_sections = args.max_sections if args.max_sections is not None else int(cfg['max_sections'])
-            max_pages_per_dir = args.max_pages_per_dir if args.max_pages_per_dir is not None else int(cfg['max_pages_per_dir'])
-            max_list_item_words = args.max_list_item_words if args.max_list_item_words is not None else int(cfg['max_list_item_words'])
             report = check_cmd(
                 wiki_path,
-                max_lines,
-                max_sections,
+                int(cfg['max_lines']),
+                int(cfg['max_sections']),
                 cfg['allowed_sources'],
                 check_urls=args.check_urls,
-                max_pages_per_dir=max_pages_per_dir,
+                max_pages_per_dir=int(cfg['max_pages_per_dir']),
                 search_mode=str(cfg['search_mode']),
-                max_list_item_words=max_list_item_words,
+                max_list_item_words=int(cfg['max_list_item_words']),
                 ignore_warnings=cfg['ignore_warnings'],
                 error_on_warnings=cfg['error_on_warnings'],
                 types=cfg['types'],
