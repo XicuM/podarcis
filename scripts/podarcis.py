@@ -998,8 +998,8 @@ Next:
 """
 
 COMMIT_STEP = f"""\
-next: commit only the files you changed, even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit`), keeping the user's Git identity as the author and ending the message with these trailers (skip the first if your harness already adds one):
-  Co-Authored-By: <model name and version> <vendor noreply email>
+next: commit only the files you changed, even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit`), keeping the user's Git identity as the author and ending the message with these trailers:
+  Co-Authored-By: <your model's identity>
   Made-With: Podarcis {VERSION}
 """
 
