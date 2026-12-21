@@ -54,12 +54,13 @@ When the user asks to save a recurring external source (such as a GitLab wiki/re
 
 When asked to **garden** a wiki, apply the Method to these tasks:
 
-1. **Survey:** Run `uv run scripts/podarcis.py check [-w "<wiki>"] --summary` for counts by code, then `check [-w "<wiki>"] <folder>` one folder at a time so re-runs stay compact, and follow its `next:` lines.
+1. **Survey:** For wikis that cite papers when `search_mode` is not `none`, run `uv run scripts/openalex_cli.py refresh -w "<wiki>"` to refresh cached retraction and preprint metadata. Then run `uv run scripts/podarcis.py check [-w "<wiki>"] --summary` for counts by code, then `check [-w "<wiki>"] <folder>` one folder at a time so re-runs stay compact, and follow its `next:` lines.
 2. **Resolve warnings:** Follow each warning's message. Ask the user before suppressing a deliberate exception with page-level `ignore_warnings`. Non-obvious fixes:
    - Split long or multi-concept pages using Summary style in [writing.md](references/writing.md#wiki-style-wikipedia-rules).
    - Split crowded folders with `podarcis.py mv <page>... <subfolder>/` (batching one subfolder's pages in one call) and clean up the stub entry it reports.
    - Resolve `figure_missing_license` by stating terms or replacing the image with an original Mermaid diagram.
    - For `stale_after_expired`, re-check the upstream source before advancing the date.
+   - For `retracted_paper`, remove or re-source the affected claims (suppress with `ignore_warnings` only when the page is about the retraction itself); for `preprint_citation`, replace with the peer-reviewed DOI if one has since been published.
 3. **Audit structure:** Check what `check` cannot see. Review the `index.md` tree and pages against Summary style and "Rewrite and integrate" in [writing.md](references/writing.md#wiki-style-wikipedia-rules). Delete per-source dump pages and reorganize drifted folders with `podarcis.py mv`. Then verify before reporting back.
 4. **Review drafts:** Run `uv run scripts/podarcis.py review [-w "<wiki>"] <draft pages>` on pages that `index` marks `draft` (a few per session on large wikis) and follow its `next:` lines: naming a draft before you edit it reviews all of it.
 5. **Report paywalled papers:** List `abstract-only` citations so the user can decide which papers warrant a local PDF.

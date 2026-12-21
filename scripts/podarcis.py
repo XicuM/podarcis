@@ -67,6 +67,10 @@ LIST_ITEM_RE = re.compile(r'^\s*(?:[-*+]|\d+\.)\s+')
 SEE_ALSO_RE = re.compile(r'^##\s+see\s+also\s*$', re.I)
 PAPER_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|arxiv\.org/|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
 LANDING_URL_RE = re.compile(r'https?://(?:dx\.)?(?:doi\.org/|openalex\.org/(?:works/)?w\d+|pubmed\.ncbi\.nlm\.nih\.gov/)', re.I)
+PREPRINT_URL_RE = re.compile(
+    r'https?://(?:(?:dx\.)?doi\.org/(?:10\.48550/arxiv\.|10\.1101/)|(?:www\.)?(?:arxiv|biorxiv|medrxiv)\.org/)',
+    re.I,
+)
 URL_RE = re.compile(r'https?://\S+|\[[^\]]+\]\([^)]+\)')
 HTTP_URL_RE = re.compile(r'https?://[^\s)>\]]+', re.I)
 PDF_LINK_RE = re.compile(r'\[PDF\]\((https?://[^\s)>\]]+)\)', re.I)
@@ -734,7 +738,10 @@ def prune_sources(max_bytes: int) -> list[str]:
     for f in files:
         if f.suffix == '.json':
             try:
-                if json.loads(f.read_text(encoding='utf-8')).get('pdf_url') is None:
+                if (
+                    json.loads(f.read_text(encoding='utf-8')).get('pdf_url') is None
+                    and (sources_dir() / f'{f.stem}.pdf').is_file()
+                ):
                     keep.update(stats[g].st_ino for g in names[f.stem])
             except (OSError, ValueError, AttributeError):
                 pass
@@ -1659,6 +1666,17 @@ def check_cmd(
     errors: list[dict[str, object]] = []
     warnings: list[dict[str, object]] = []
     abstract_only: list[dict[str, str]] = []
+    source_meta: dict[str, dict | None] = {}
+
+    def _load_meta(key: str) -> dict | None:
+        if key not in source_meta:
+            meta_path = sources_dir() / f'{key}.json'
+            try:
+                data = json.loads(meta_path.read_text(encoding='utf-8'))
+                source_meta[key] = data if isinstance(data, dict) else None
+            except (OSError, ValueError):
+                source_meta[key] = None
+        return source_meta[key]
 
     required_index_dirs: set[Path] = {wiki}
     for p in all_md:
@@ -1957,6 +1975,35 @@ def check_cmd(
                                 'line': ln,
                                 'message': f'Footnote [^{fid}] is tagged abstract-only, which search_mode: academic does not accept: read the full text (a local PDF works) or remove the claim.',
                             })
+                    furls = re.findall(r'\]\(([^)\s]+)\)', fbody) + [u.rstrip('.,;:') for u in HTTP_URL_RE.findall(fbody)]
+                    paper_keys = list(dict.fromkeys(k for k in map(source_key, furls) if k))
+                    metas = [m for k in paper_keys if (m := _load_meta(k))]
+                    retracted_meta = next((m for m in metas if m.get('is_retracted') is True), None)
+                    if retracted_meta is not None:
+                        warnings.append({
+                            'code': 'retracted_paper',
+                            'page': rel,
+                            'line': ln,
+                            'message': f'Footnote [^{fid}] cites a paper marked retracted in OpenAlex ({retracted_meta.get("doi") or retracted_meta.get("id")}).',
+                        })
+                    if PAPER_URL_RE.search(fbody) or PREPRINT_URL_RE.search(fbody):
+                        typed_metas = [m for m in metas if m.get('type') is not None]
+                        is_preprint = False
+                        if typed_metas:
+                            is_preprint = all(m.get('type') == 'preprint' for m in typed_metas)
+                        else:
+                            paper_urls = [u for u in furls if PAPER_URL_RE.match(u) or PREPRINT_URL_RE.match(u)]
+                            is_preprint = (
+                                any(PREPRINT_URL_RE.match(u) for u in paper_urls)
+                                and not any(PAPER_URL_RE.match(u) and not PREPRINT_URL_RE.match(u) for u in paper_urls)
+                            )
+                        if is_preprint:
+                            warnings.append({
+                                'code': 'preprint_citation',
+                                'page': rel,
+                                'line': ln,
+                                'message': f'Footnote [^{fid}] cites a preprint rather than a peer-reviewed publication.',
+                            })
                     for raw_url in HTTP_URL_RE.findall(fbody):
                         url = raw_url.rstrip('.,;:')
                         m_code = CODE_BLOB_URL_RE.match(url)
@@ -2201,9 +2248,12 @@ def check_cmd(
     def codes(w: dict, key: str) -> set[str]:
         return wiki_codes[key] | page_codes.get(w.get('page'), {}).get(key, set())
 
+    def error_codes(w: dict) -> set[str]:
+        return codes(w, 'error_on_warnings') | ({'retracted_paper'} if search_mode == 'academic' else set())
+
     warnings = [w for w in warnings if w.get('code') not in codes(w, 'ignore_warnings')]
-    errors += [w for w in warnings if w.get('code') in codes(w, 'error_on_warnings')]
-    warnings = [w for w in warnings if w.get('code') not in codes(w, 'error_on_warnings')]
+    errors += [w for w in warnings if w.get('code') in error_codes(w)]
+    warnings = [w for w in warnings if w.get('code') not in error_codes(w)]
 
     return {
         'ok': len(errors) == 0,

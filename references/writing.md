@@ -33,7 +33,7 @@ Every factual claim needs an inline `[^id]` footnote with a matching `[^id]:` de
 
 - **Papers (`doi.org`, `openalex.org/W...`, `arxiv.org`, `pubmed.ncbi.nlm.nih.gov`):**
   - Tag each footnote `full-text` (with a locator such as `p. 4` or a section name) or `abstract-only`. When one source backs claims from different parts of it, give each group its own footnote and locator rather than one broad range such as `Sections 2–4`, so a checker can find each claim where the footnote says.
-  - Never present quantitative or methodological claims from an `abstract-only` paper as verified facts. Under `search_mode: academic`, `abstract-only` citations fail validation.
+  - Never present quantitative or methodological claims from an `abstract-only` paper as verified facts. Under `search_mode: academic`, `abstract-only` and `retracted_paper` citations fail validation (`retracted_paper` warns in other modes; suppress it with page-level `ignore_warnings` only when documenting a retraction). `preprint_citation` warns on preprints—prefer the peer-reviewed DOI when one has been published.
   - Pair every `full-text` DOI, OpenAlex, or PubMed citation with an open-access PDF when one exists (`pdf_url` from `openalex_cli.py fetch`, arXiv, or PMC): `[DOI](https://doi.org/...) · [PDF](https://...) (p. 4, full-text)`.
   - For a paywalled paper supplied locally by the user, run `openalex_cli.py fetch <DOI> --file <pdf>` so fact-checkers read the same copy. Cite the DOI with `(p. 4, full-text)`, leave the `paper_missing_pdf` warning, and note it in your report.
 - **Bibliographic metadata (`openalex.org/A...`, `I...`):** When an OpenAlex author or institution record supports only authorship or affiliation facts, tag it `(metadata-only, accessed YYYY-MM-DD)`.

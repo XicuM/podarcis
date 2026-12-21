@@ -222,13 +222,20 @@ def test_keyless_download_tries_locations_once_and_reports_served_url(
     ]
     out = capsys.readouterr().out
     folder = podarcis.sources_dir()
-    assert _printed(out) == {
+    printed = _printed(out)
+    assert printed.pop('checked_at')
+    assert printed == {
         'id': 'https://openalex.org/W123',
         'doi': 'https://doi.org/10.1234/x',
         'title': 'A paper',
         'publication_year': None,
         'authors': [],
         'pdf_url': 'https://example.org/working.pdf',
+        'type': None,
+        'is_retracted': False,
+        'venue': None,
+        'venue_type': None,
+        'cited_by_count': None,
         'pdf': str(folder / '10.1234_x.pdf'),
         'text': str(folder / '10.1234_x.md'),
     }
@@ -443,7 +450,7 @@ def test_transient_retry_succeeds_and_exhausts(monkeypatch):
     'https://doi.org/not-a-doi', '10.1234',
 ])
 def test_fetch_rejects_invalid_id(tmp_path, bad_id):
-    with pytest.raises(ValueError, match='W-number, work URL, or DOI'):
+    with pytest.raises(ValueError, match='W-number, work URL, DOI, or arXiv URL'):
         openalex.handle_fetch(argparse.Namespace(ids=[bad_id], api_key=None))
 
 
@@ -580,3 +587,106 @@ def test_download_by_doi_hard_links_files_under_the_openalex_id(monkeypatch, pdf
         assert alias.is_file()
         assert alias.stat().st_ino == main.stat().st_ino  # hard-linked, not copied
         assert alias.stat().st_nlink >= 2
+
+
+def test_fetch_caches_retraction_and_publication_metadata(monkeypatch, pdf, capsys, caplog):
+    work = {
+        'id': 'https://openalex.org/W999',
+        'doi': 'https://doi.org/10.1234/retracted',
+        'display_name': 'Retracted Study',
+        'publication_year': 2021,
+        'type': 'article',
+        'is_retracted': True,
+        'cited_by_count': 42,
+        'primary_location': {'source': {'display_name': 'Example Journal', 'type': 'journal'}},
+        'authorships': [{'author': {'display_name': 'A. Author'}}],
+        'best_oa_location': {'pdf_url': 'https://example.org/retracted.pdf'},
+        'locations': [],
+    }
+    monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: work)
+    monkeypatch.setattr(openalex, '_try_download_url', lambda url, dst: Path(dst).write_bytes(pdf.read_bytes()) or True)
+
+    with caplog.at_level(logging.WARNING):
+        openalex.handle_fetch(argparse.Namespace(ids=['10.1234/retracted'], api_key=None))
+
+    printed = _printed(capsys.readouterr().out)
+    cached = json.loads((podarcis.sources_dir() / '10.1234_retracted.json').read_text(encoding='utf-8'))
+    for obj in (printed, cached):
+        assert obj['type'] == 'article'
+        assert obj['is_retracted'] is True
+        assert obj['venue'] == 'Example Journal'
+        assert obj['venue_type'] == 'journal'
+        assert obj['cited_by_count'] == 42
+        assert obj['checked_at']
+    assert 'RETRACTED' in caplog.text
+
+
+def test_refresh_batches_preserves_pdf_url_and_reports_findings(monkeypatch, wiki, capsys):
+    folder = podarcis.sources_dir()
+    existing_key = podarcis.source_key('10.1234/alpha')
+    (folder / f'{existing_key}.json').write_text(json.dumps({
+        'id': 'https://openalex.org/W1',
+        'doi': 'https://doi.org/10.1234/alpha',
+        'title': 'Alpha',
+        'publication_year': 2024,
+        'authors': [],
+        'pdf_url': 'https://saved.example/alpha.pdf',
+        'is_retracted': False,
+    }), encoding='utf-8')
+
+    batches = []
+
+    def fake_fetch(url, params, **kwargs):
+        batches.append(params)
+        filt = params['filter']
+        if filt.startswith('doi:'):
+            dois = filt[4:].split('|')
+            results = []
+            for d in dois:
+                if d == 'https://doi.org/10.1234/alpha':
+                    results.append({
+                        'id': 'https://openalex.org/W1',
+                        'doi': d,
+                        'display_name': 'Alpha',
+                        'publication_year': 2024,
+                        'type': 'article',
+                        'is_retracted': True,
+                        'cited_by_count': 10,
+                        'primary_location': {'source': {'display_name': 'J1', 'type': 'journal'}},
+                        'best_oa_location': {'pdf_url': 'https://other.example/alpha.pdf'},
+                        'authorships': [],
+                    })
+                elif d == 'https://doi.org/10.1234/beta':
+                    results.append({
+                        'id': 'https://openalex.org/W2',
+                        'doi': d,
+                        'display_name': 'Beta',
+                        'publication_year': 2025,
+                        'type': 'preprint',
+                        'is_retracted': False,
+                        'cited_by_count': 0,
+                        'primary_location': {'source': {'display_name': 'arXiv', 'type': 'repository'}},
+                        'best_oa_location': None,
+                        'authorships': [],
+                    })
+            return {'results': results}
+        return {'results': []}
+
+    monkeypatch.setattr(openalex, 'fetch_with_retry', fake_fetch)
+    extra_dois = [f'10.5555/item{i}' for i in range(52)]
+    openalex.handle_refresh(argparse.Namespace(ids=extra_dois, wiki=str(wiki), api_key=None))
+
+    out = json.loads(capsys.readouterr().out)
+    assert len(batches) == 2  # 55 DOIs -> batches of 50 and 5
+    assert batches[0]['per_page'] == 50
+    assert batches[1]['per_page'] == 5
+    assert out['updated'] == 2
+    assert [r['doi'] for r in out['retracted']] == ['https://doi.org/10.1234/alpha']
+    assert out['retracted'][0]['newly_retracted'] is True
+    assert [p['doi'] for p in out['preprints']] == ['https://doi.org/10.1234/beta']
+    assert 'https://doi.org/10.48550/arxiv.2401.00001' in out['not_found']
+
+    updated_alpha = json.loads((folder / f'{existing_key}.json').read_text(encoding='utf-8'))
+    assert updated_alpha['pdf_url'] == 'https://saved.example/alpha.pdf'
+    assert updated_alpha['is_retracted'] is True
+    assert updated_alpha['type'] == 'article'

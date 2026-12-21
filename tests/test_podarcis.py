@@ -1732,8 +1732,9 @@ def test_full_text_papers_need_pdf_link_and_missing_links_error(wiki):
     )
     report = podarcis.check_cmd(wiki)
     codes = sorted((w['code'], w['message']) for w in report['warnings'] if w['page'] == 'alpha.md')
-    assert [c for c, _ in codes] == ['paper_missing_pdf']
+    assert [c for c, _ in codes] == ['paper_missing_pdf', 'preprint_citation']
     assert '[^doi]' in codes[0][1]
+    assert '[^arxiv]' in codes[1][1]
     assert [e['code'] for e in report['errors']] == ['broken_link']
 
 
@@ -2827,3 +2828,98 @@ def test_check_unknown_status(wiki):
 def test_sources_dir_ignores_relative_xdg_cache_home(monkeypatch, tmp_path):
     monkeypatch.setenv('XDG_CACHE_HOME', 'relative/cache')
     assert podarcis.sources_dir() == tmp_path / 'home' / '.cache' / 'podarcis' / 'sources'
+
+
+def test_check_retracted_paper_modes_and_suppression(wiki):
+    import json
+
+    folder = podarcis.sources_dir()
+    key = podarcis.source_key('10.1234/alpha')
+    (folder / f'{key}.json').write_text(json.dumps({
+        'id': 'https://openalex.org/W1',
+        'doi': 'https://doi.org/10.1234/alpha',
+        'type': 'article',
+        'is_retracted': True,
+    }), encoding='utf-8')
+
+    # open mode: warning
+    res_open = podarcis.check_cmd(wiki, search_mode='open')
+    assert 'retracted_paper' in [w['code'] for w in res_open['warnings']]
+    assert 'retracted_paper' not in [e['code'] for e in res_open['errors']]
+
+    # academic mode: error by default
+    res_acad = podarcis.check_cmd(wiki, search_mode='academic')
+    assert 'retracted_paper' in [e['code'] for e in res_acad['errors']]
+    assert 'retracted_paper' not in [w['code'] for w in res_acad['warnings']]
+
+    # academic mode: suppressible via per-page frontmatter ignore_warnings
+    alpha = (wiki / 'alpha.md').read_text(encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
+        alpha.replace('type: concept\n', 'type: concept\nignore_warnings: [retracted_paper]\n'),
+        encoding='utf-8',
+    )
+    res_sup = podarcis.check_cmd(wiki, search_mode='academic')
+    assert 'retracted_paper' not in [e['code'] for e in res_sup['errors']]
+    assert 'retracted_paper' not in [w['code'] for w in res_sup['warnings']]
+
+
+def test_check_preprint_citation_and_journal_with_arxiv_pdf(wiki):
+    import json
+
+    # Default alpha.md pairs journal DOI + arXiv PDF -> must NOT warn preprint_citation
+    res = podarcis.check_cmd(wiki)
+    assert 'preprint_citation' not in [w['code'] for w in res['warnings']]
+
+    # Uncached arXiv-only footnote -> warns preprint_citation
+    alpha = (wiki / 'alpha.md').read_text(encoding='utf-8')
+    (wiki / 'alpha.md').write_text(
+        alpha.replace(
+            '[DOI](https://doi.org/10.1234/alpha) · [PDF](https://arxiv.org/pdf/2401.00001)',
+            '[arXiv](https://arxiv.org/abs/2401.00001)',
+        ),
+        encoding='utf-8',
+    )
+    assert 'preprint_citation' in [w['code'] for w in podarcis.check_cmd(wiki)['warnings']]
+
+    # Cached type: preprint on beta -> warns; promotable/ignorable via config lists
+    beta_key = podarcis.source_key('10.1234/beta')
+    (podarcis.sources_dir() / f'{beta_key}.json').write_text(json.dumps({
+        'id': 'https://openalex.org/W2',
+        'doi': 'https://doi.org/10.1234/beta',
+        'type': 'preprint',
+        'is_retracted': False,
+    }), encoding='utf-8')
+    preprint_pages = {w['page'] for w in podarcis.check_cmd(wiki)['warnings'] if w['code'] == 'preprint_citation'}
+    assert preprint_pages == {'alpha.md', 'beta.md'}
+
+    err_res = podarcis.check_cmd(wiki, error_on_warnings=['preprint_citation'])
+    assert {e['page'] for e in err_res['errors'] if e['code'] == 'preprint_citation'} == {'alpha.md', 'beta.md'}
+
+    ign_res = podarcis.check_cmd(wiki, ignore_warnings=['preprint_citation'])
+    assert 'preprint_citation' not in [w['code'] for w in ign_res['warnings']]
+
+
+def test_check_legacy_cached_json_no_false_positive(wiki):
+    import json
+
+    key = podarcis.source_key('10.1234/alpha')
+    (podarcis.sources_dir() / f'{key}.json').write_text(json.dumps({
+        'id': 'https://openalex.org/W1',
+        'doi': 'https://doi.org/10.1234/alpha',
+        'pdf_url': 'https://arxiv.org/pdf/2401.00001',
+    }), encoding='utf-8')
+    res = podarcis.check_cmd(wiki, search_mode='open')
+    codes = {w['code'] for w in res['warnings']} | {e['code'] for e in res['errors']}
+    assert 'retracted_paper' not in codes
+    assert 'preprint_citation' not in codes
+
+
+def test_prune_sources_does_not_pin_metadata_only_json(tmp_path):
+    import json
+
+    folder = podarcis.sources_dir()
+    meta_only = folder / '10.1234_metaonly.json'
+    meta_only.write_text(json.dumps({'id': 'W1', 'pdf_url': None, 'type': 'article'}), encoding='utf-8')
+    removed = podarcis.prune_sources(0)
+    assert '10.1234_metaonly' in removed
+    assert not meta_only.exists()

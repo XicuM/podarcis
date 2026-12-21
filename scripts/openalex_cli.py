@@ -42,6 +42,7 @@ import random
 import re
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from typing import Any, Sequence
 from http.client import HTTPException
@@ -412,10 +413,19 @@ def _try_download_url(url: str, output_path: str) -> bool:
 
 
 _BARE_DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
+_ARXIV_URL_RE = re.compile(
+    r"^https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?$",
+    re.I,
+)
+_REFRESH_SELECT = (
+    "id,doi,display_name,publication_year,authorships,type,"
+    "is_retracted,cited_by_count,primary_location,best_oa_location"
+)
+_REFRESH_BATCH_SIZE = 50
 
 
 def _normalize_work_id(raw: str) -> str:
-  """Normalize an OpenAlex W-number, work URL, or DOI to an API work path segment."""
+  """Normalize an OpenAlex W-number, work URL, DOI, or arXiv URL to an API work identifier."""
   val = raw.strip()
   if re.fullmatch(r"W[0-9]+", val):
     return val
@@ -423,13 +433,43 @@ def _normalize_work_id(raw: str) -> str:
     tail = val.rstrip("/").rsplit("/", 1)[-1]
     if re.fullmatch(r"W[0-9]+", tail):
       return tail
-  if val.startswith("http://doi.org/10."):
-    return "https://doi.org/" + val[len("http://doi.org/"):]
+  if m := _ARXIV_URL_RE.match(val):
+    return f"https://doi.org/10.48550/arxiv.{m.group(1)}"
+  if val.startswith(("http://doi.org/10.", "http://dx.doi.org/10.")):
+    return "https://doi.org/" + val.split("doi.org/", 1)[1]
+  if val.startswith("https://dx.doi.org/10."):
+    return "https://doi.org/" + val[len("https://dx.doi.org/"):]
   if val.startswith("https://doi.org/10."):
     return val
   if _BARE_DOI_RE.match(val):
     return f"https://doi.org/{val}"
-  raise ValueError("fetch requires an OpenAlex W-number, work URL, or DOI.")
+  raise ValueError("fetch requires an OpenAlex W-number, work URL, DOI, or arXiv URL.")
+
+
+def _work_meta(work: dict[str, Any], pdf_url: str | None) -> dict[str, Any]:
+  """Build the cached JSON metadata dictionary for an OpenAlex work."""
+  authors = [
+      name
+      for a in (work.get("authorships") or [])
+      if isinstance(a, dict)
+      and isinstance(a.get("author"), dict)
+      and (name := a["author"].get("display_name"))
+  ]
+  source = (work.get("primary_location") or {}).get("source") or {}
+  return {
+      "id": work.get("id"),
+      "doi": work.get("doi"),
+      "title": work.get("display_name"),
+      "publication_year": work.get("publication_year"),
+      "authors": authors,
+      "pdf_url": pdf_url,
+      "type": work.get("type"),
+      "is_retracted": bool(work.get("is_retracted")),
+      "venue": source.get("display_name"),
+      "venue_type": source.get("type"),
+      "cited_by_count": work.get("cited_by_count"),
+      "checked_at": date.today().isoformat(),
+  }
 
 
 def _write_atomic(path: Path, content: str) -> None:
@@ -548,23 +588,16 @@ def handle_fetch(args: argparse.Namespace) -> None:
 
         logging.info("Successfully downloaded PDF to %s", pdf_path)
       if not (folder / f"{key}.json").is_file():
-        authors = [
-            name
-            for a in (work.get("authorships") or [])
-            if isinstance(a, dict)
-            and isinstance(a.get("author"), dict)
-            and (name := a["author"].get("display_name"))
-        ]
-        _write_atomic(folder / f"{key}.json", json.dumps({
-            "id": work.get("id"),
-            "doi": work.get("doi"),
-            "title": work.get("display_name"),
-            "publication_year": work.get("publication_year"),
-            "authors": authors,
-            "pdf_url": pdf_url,
-        }, ensure_ascii=False))
+        _write_atomic(
+            folder / f"{key}.json",
+            json.dumps(_work_meta(work, pdf_url), ensure_ascii=False),
+        )
 
     meta = json.loads((folder / f"{key}.json").read_text(encoding="utf-8"))
+    if meta.get("is_retracted"):
+      logging.warning(
+          "RETRACTED in OpenAlex: %s (%s)", meta.get("id"), meta.get("doi")
+      )
     key = podarcis.source_key(meta.get("doi") or "") or key  # report the work's own name, not an alias it was found by
     pdf_path, text_path = folder / f"{key}.pdf", folder / f"{key}.md"
     if not text_path.is_file():
@@ -700,6 +733,164 @@ def handle_rate_limit(args: argparse.Namespace) -> None:
   print_json({"rate_limits": limits})
 
 
+def _collect_wiki_paper_refs(wiki: Path) -> list[str]:
+  """Collect unique normalized paper identifiers from footnotes across a wiki."""
+  import podarcis
+
+  refs: list[str] = []
+  seen: set[str] = set()
+  for path in podarcis.iter_markdown_files(wiki):
+    if path.name in {"AGENTS.md", "README.md"}:
+      continue
+    meta, has_fm, body_start = podarcis.read_front_matter(path)
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    body_raw = lines[body_start if has_fm else 0:]
+    for _, line in podarcis.strip_fences(body_raw):
+      fdef = podarcis.FOOTNOTE_DEF_RE.match(line)
+      if not fdef:
+        continue
+      fbody = fdef.group(2)
+      urls = re.findall(r"\]\(([^)\s]+)\)", fbody) + [
+          u.rstrip(".,;:") for u in podarcis.HTTP_URL_RE.findall(fbody)
+      ]
+      for url in urls:
+        try:
+          norm = _normalize_work_id(url)
+        except ValueError:
+          continue
+        if norm not in seen:
+          seen.add(norm)
+          refs.append(norm)
+  return refs
+
+
+def handle_refresh(args: argparse.Namespace) -> None:
+  """Refresh cached retraction and publication metadata for papers or a wiki."""
+  import podarcis
+
+  raw_refs: list[str] = list(args.ids or [])
+  if args.wiki:
+    wiki = podarcis.resolve_wiki(args.wiki)
+    if not wiki.is_dir():
+      raise FileNotFoundError(f"Wiki directory not found: {wiki}.")
+    raw_refs.extend(_collect_wiki_paper_refs(wiki))
+
+  normalized: list[str] = []
+  seen_norm: set[str] = set()
+  for raw in raw_refs:
+    norm = _normalize_work_id(raw)
+    if norm not in seen_norm:
+      seen_norm.add(norm)
+      normalized.append(norm)
+
+  doi_refs = [r for r in normalized if r.startswith("https://doi.org/")]
+  wid_refs = [r for r in normalized if re.fullmatch(r"W[0-9]+", r)]
+
+  folder = podarcis.sources_dir()
+  ref_by_key: dict[str, str] = {}
+  for ref in normalized:
+    if k := podarcis.source_key(ref):
+      ref_by_key[k] = ref
+
+  matched_keys: set[str] = set()
+  updated = 0
+  retracted: list[dict[str, Any]] = []
+  preprints: list[dict[str, Any]] = []
+
+  def _fetch_batches(filter_field: str, items: list[str]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for i in range(0, len(items), _REFRESH_BATCH_SIZE):
+      batch = items[i:i + _REFRESH_BATCH_SIZE]
+      data = fetch_with_retry(
+          f"{BASE_URL}/works",
+          {
+              "filter": f"{filter_field}:{'|'.join(batch)}",
+              "per_page": len(batch),
+              "select": _REFRESH_SELECT,
+          },
+          api_key=args.api_key,
+          exit_on_error=False,
+      )
+      if data is None:
+        logging.error(
+            "Failed to refresh OpenAlex metadata batch (%s, %d items).",
+            filter_field, len(batch),
+        )
+        continue
+      results.extend(data.get("results") or [])
+    return results
+
+  seen_work_ids: set[str] = set()
+  for work in _fetch_batches("doi", doi_refs) + _fetch_batches("openalex", wid_refs):
+    w_id = str(work.get("id") or "").rstrip("/").rsplit("/", 1)[-1]
+    if not w_id or w_id in seen_work_ids:
+      continue
+    seen_work_ids.add(w_id)
+
+    doi_key = podarcis.source_key(work.get("doi") or "")
+    wid_key = podarcis.source_key(w_id)
+    key = doi_key or wid_key
+    if not key:
+      continue
+
+    meta_path = folder / f"{key}.json"
+    existing: dict[str, Any] = {}
+    if meta_path.is_file():
+      try:
+        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+          existing = loaded
+      except (OSError, ValueError):
+        existing = {}
+
+    if existing:
+      pdf_url = existing.get("pdf_url")
+    else:
+      pdf_url = (work.get("best_oa_location") or {}).get("pdf_url")
+
+    prev_retracted = bool(existing.get("is_retracted")) if existing else False
+    new_meta = _work_meta(work, pdf_url)
+    _write_atomic(meta_path, json.dumps(new_meta, ensure_ascii=False))
+    updated += 1
+
+    alias_keys = {k for k in (doi_key, wid_key) if k}
+    for alias in alias_keys:
+      if alias in ref_by_key:
+        matched_keys.add(alias)
+      if alias != key and not (folder / f"{alias}.json").exists():
+        try:
+          os.link(meta_path, folder / f"{alias}.json")
+        except FileExistsError:
+          pass
+
+    if new_meta["is_retracted"]:
+      retracted.append({
+          "id": new_meta["id"],
+          "doi": new_meta["doi"],
+          "title": new_meta["title"],
+          "newly_retracted": not prev_retracted,
+      })
+    if new_meta["type"] == "preprint":
+      preprints.append({
+          "id": new_meta["id"],
+          "doi": new_meta["doi"],
+          "title": new_meta["title"],
+          "publication_year": new_meta["publication_year"],
+      })
+
+  not_found = [
+      ref for ref in normalized
+      if (k := podarcis.source_key(ref)) is None or k not in matched_keys
+  ]
+  print_json({
+      "checked": len(normalized),
+      "updated": updated,
+      "retracted": retracted,
+      "preprints": preprints,
+      "not_found": not_found,
+  })
+
+
 def main(argv: Sequence[str] | None = None) -> None:
   """Main entry point for the OpenAlex CLI.
 
@@ -822,9 +1013,28 @@ def main(argv: Sequence[str] | None = None) -> None:
   )
   parser_rate_limit.set_defaults(func=handle_rate_limit)
 
+  # Refresh Metadata Command
+  parser_refresh = subparsers.add_parser(
+      "refresh",
+      help="Refresh cached retraction and publication metadata for papers or a wiki",
+  )
+  parser_refresh.add_argument(
+      "ids",
+      nargs="*",
+      metavar="id",
+      help="OpenAlex W-number, work URL, DOI, or arXiv URL",
+  )
+  parser_refresh.add_argument(
+      "-w", "--wiki",
+      help="Registered wiki name or path to scan for paper citations",
+  )
+  parser_refresh.set_defaults(func=handle_refresh)
+
   # Parse the arguments and dispatch execution to the appropriate handle_*
   # function set as the default via .set_defaults(func=...) above.
   args = parser.parse_args(sys.argv[1:] if argv is None else argv[1:])
+  if args.command == "refresh" and not args.ids and not args.wiki:
+    parser.error("refresh requires at least one id or --wiki.")
   if not args.api_key:
     import podarcis
     args.api_key = podarcis.load_config(podarcis.default_config())["openalex_api_key"]

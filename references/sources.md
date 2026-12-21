@@ -8,9 +8,11 @@ Use `openalex_cli.py` to search OpenAlex and download papers (run `--help` on an
 
 ```bash
 uv run scripts/openalex_cli.py filter works --semantic 'research question' --per-page 5 \
-  --select id,display_name,publication_year,doi,type,best_oa_location
+  --select id,display_name,publication_year,doi,type,is_retracted,cited_by_count,best_oa_location
 uv run scripts/openalex_cli.py get works W2741809807
 uv run scripts/openalex_cli.py fetch https://doi.org/10.1234/example W2741809807
+# Refresh cached retraction and publication metadata for all papers cited in a wiki:
+uv run scripts/openalex_cli.py refresh -w "<wiki>"
 # Store a user-supplied paywalled PDF under the work's DOI so fact-checkers find it:
 uv run scripts/openalex_cli.py fetch https://doi.org/10.1234/example --file "<their.pdf>"
 # Render only the pages whose figures you cite, then view the PNGs:
@@ -19,6 +21,7 @@ uv run scripts/extract.py "<pdf>" --render 3,5 --out-dir "<tmp-dir>"
 ```
 
 - Always verify the extracted PDF's title and DOI against the OpenAlex record: open-access links sometimes point to preprints or wrong editions.
+- `fetch` and `refresh` surface `is_retracted` and `type` (e.g., `preprint`, `review`, `article`) from OpenAlex: do not cite retracted papers as evidence, and check whether a preprint now has a peer-reviewed version.
 - An API key (`OPENALEX_API_KEY` or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request). When a key is set, `fetch` tries that paid server first for any uncached paper even if a free PDF exists. Surface rate limits or paywalls rather than retrying blindly.
 
 ## Office docs, spreadsheets, and local files
