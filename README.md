@@ -59,7 +59,7 @@ Once installed, just talk to your agent in plain English:
 | **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. You rarely need to name the wiki: a question on its topics usually finds it. |
 | **Garden** | *"Garden my ml wiki: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
 | **Restrict sources** | *"In the lab wiki, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
-| **Maintain it nightly** | *"Set up nightly maintenance for the lab wiki"* | Configures an unattended agent that synthesizes new sources and gardens the wiki each night, opening a merge request for you to review ([guide](references/nightly.md)). |
+| **Maintain it on a schedule** | *"Set up scheduled maintenance for the lab wiki"* | Configures CI to run an unattended agent that synthesizes new sources and gardens the wiki, then opens a merge request for you to review ([guide](references/maintenance.md)). |
 
 ### Updating
 
@@ -167,13 +167,13 @@ flowchart TD
 5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then a fresh subagent, which has none of the writer's context, **cold-reads** each page with new text. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost in the new text; problems in older text are left for gardening. Then each new citation on any edited page is **fact-checked** against its source, along with each new uncited sentence, so a conclusion stronger than the sources allow cannot slip through without a footnote. The agent fixes what the reads report in one round, and gets a second fact check only when the fix cites a new source.
 6. **Commit:** commits only the files it changed, then asks before pushing.
 
-### Nightly Maintenance
+### Scheduled Maintenance
 
-You can also run Podarcis unattended on a schedule. It synthesizes new sources, refreshes stale pages, and gardens the wiki, then opens a merge request for review ([guide](references/nightly.md)):
+You can also run Podarcis unattended on a schedule. It synthesizes new sources, refreshes stale pages, and gardens the wiki, then opens a merge request for review ([guide](references/maintenance.md)):
 
 ```mermaid
 flowchart TD
-    T(["<b>Scheduler</b><br>Cron or CI"]) --> O{"Unmerged nightly/*<br>branch exists?"}
+    T(["<b>Scheduler</b><br>GitHub or GitLab CI"]) --> O{"Unmerged maintenance/*<br>branch exists?"}
     O -->|yes| X(["Stop"])
     O -->|no| F["Fresh checkout of main"] --> K
     SRC@{ shape: docs, label: "Sources" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| K["Run the enabled tasks:<br/>synthesize, refresh, simplify, garden"]
@@ -183,13 +183,13 @@ flowchart TD
     B -->|no, under 3 reads| FX["Fix the articles<br/>and re-run check"]
     FX --> R
     B -->|yes, or 3rd read| E["Run check and fix errors<br/>(at most 5 rounds)"]
-    E --> MR@{ shape: doc, label: "Merge request with a report" }
+    E --> MR@{ shape: doc, label: "Separate job opens a<br/>merge request with a report" }
     MR --> CI["CI check job"] --> HU@{ shape: sl-rect, label: "Human reviews and merges" }
     classDef sub stroke-dasharray: 6 4
     class R sub
 ```
 
-The report lists the errors `check` still finds and the issues the last cold reads and fact checks still flag. The agent can only push its own branch, and nothing merges without a passing CI `check` job and a human review.
+The report lists the errors `check` still finds and the issues the last cold reads and fact checks still flag. The agent never holds a token that can push or merge: a separate job opens the merge request, CI runs `check` on it, and you decide whether to merge.
 
 ## Development
 

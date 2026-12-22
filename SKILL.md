@@ -67,7 +67,7 @@ When asked to **garden** a wiki, apply the Method to these tasks:
 
 On large wikis, read-only subagents may audit folders for the **Audit structure** step or re-check `stale_after_expired` sources in parallel. Parallel edits are safe only when each rewrite stays within its own pages; keep merges, renames, cross-links, `index.md` updates, `check`, and Git in the main agent.
 
-To run gardening and synthesis unattended on a schedule, see [nightly maintenance](references/nightly.md).
+To run gardening and synthesis unattended on a schedule, see [scheduled maintenance](references/maintenance.md).
 
 ## Feedback
 
