@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.10.1'
+VERSION = '0.11.0'
 # An update installs main, so the VERSION on main is the latest release, and its commits say what changed.
 LATEST_SCRIPT_URL = 'https://raw.githubusercontent.com/XicuM/podarcis/main/scripts/podarcis.py'
 CHANGES_URL = 'https://github.com/XicuM/podarcis/commits/main'
