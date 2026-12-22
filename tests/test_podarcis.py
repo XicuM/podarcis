@@ -206,9 +206,10 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     assert 'push' not in out  # no remote, no push step
     header = f'> 🦎  _**Podarcis {podarcis.VERSION}** | '
     wname = wiki.resolve().name
-    assert out.endswith(f'\n{header}{wname} · Consulted: <pages>, <sources> · Status: 1 check error_\n')  # gamma.md is not in index.md yet
+    assert out.endswith(f'\n{header}{wname} · Consulted: <pages>, <sources> · Review: <outcome> · Status: 1 check error_\n')  # gamma.md is not in index.md yet
     assert out.splitlines()[-2].startswith('next: end your final report with this line; fill in the counts')
     assert podarcis.footer_line('w') == f'{header}w · Consulted: <pages>, <sources>_'
+    assert podarcis.footer_line('w', reviewed=True) == f'{header}w · Consulted: <pages>, <sources> · Review: <outcome>_'
     assert podarcis.footer_line('w', errors=2).endswith(' · Status: 2 check errors_')
     assert 'check error' not in run_cli('review', '-w', str(wiki), 'topic/delta.md').stdout  # only the pages passed
     remote = wiki.parent / 'remote.git'
@@ -2081,6 +2082,7 @@ def test_check_changed_scopes_warnings_not_errors(wiki):
     (wiki / 'alpha.md').write_text((wiki / 'alpha.md').read_text(encoding='utf-8').replace('./beta.md#overview', './gamma.md'), encoding='utf-8')
     out = run_cli('check', '-w', str(wiki), '--changed', 'gamma.md').stdout
     assert 'next: fix every error' not in out and 'next: fix the warnings in passages you wrote' in out
+    assert 'NOT DONE: run review before you report back' in out
     assert out.rstrip().endswith(f'review -w "{wiki}" "gamma.md"')
     assert 'passages you wrote' not in run_cli('check', '-w', str(wiki), 'gamma.md').stdout  # gardening fixes every warning
 

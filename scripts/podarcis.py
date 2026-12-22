@@ -1005,7 +1005,7 @@ Next:
 """
 
 COMMIT_STEP = f"""\
-next: commit only the files you changed, even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit`), keeping the user's Git identity as the author and ending the message with these trailers:
+next: commit only the files you changed locally (local commits are part of the Podarcis workflow; do not wait to be asked unless the user forbade commits), even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit`), keeping the user's Git identity as the author and ending the message with these trailers:
   Co-Authored-By: <your model's identity>
   Made-With: Podarcis {VERSION}
 """
@@ -1055,11 +1055,12 @@ def review_cmd(
 FOOTER_HOWTO = 'fill in the counts (e.g. "3 pages, 1 source"; drop a zero count) and paste it as the last line'
 
 
-def footer_line(name: str, errors: int = 0, updated_from: str | None = None) -> str:
+def footer_line(name: str, errors: int = 0, updated_from: str | None = None, reviewed: bool = False) -> str:
     """The branded line that ends an answer; the agent fills in the pages and sources it consulted."""
+    review = ' · Review: <outcome>' if reviewed else ''
     status = f' · Status: {errors} check error{"s" if errors != 1 else ""}' if errors else ''
     updated = f' (updated from {updated_from}, [what\'s new]({CHANGES_URL}))' if updated_from else ''
-    return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{status}_'
+    return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{review}{status}_'
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
@@ -2582,7 +2583,7 @@ def main() -> None:
                     error_on_warnings=cfg['error_on_warnings'], types=cfg['types'],
                 )
                 errors = len(_filter_report(report, wiki_path, changed)['errors'])
-            print(f'next: end your final report with this line; {FOOTER_HOWTO}:\n{footer_line(name, errors)}')
+            print(f'next: end your final report with this line; {FOOTER_HOWTO} (and set Review to e.g. "passed", "draft", or "none"):\n{footer_line(name, errors, reviewed=True)}')
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')
@@ -2674,8 +2675,8 @@ def main() -> None:
                     if dirty:
                         w = f' -w "{args.wiki}"' if args.wiki else ''
                         scope = ''.join(f' "{p}"' for p in filter_paths)
-                        print('next: before you report back, run review, which lists the reviewers to spawn and ends by committing your pages, '
-                              f'whatever else is uncommitted: uv run "{Path(__file__).resolve()}" review{w}{scope}')
+                        print('NOT DONE: run review before you report back (it lists the reviewers to spawn and ends by committing your pages locally, '
+                              f'whatever else is uncommitted): uv run "{Path(__file__).resolve()}" review{w}{scope}')
             if not report['ok']:
                 sys.exit(1)
     except BrokenPipeError:
