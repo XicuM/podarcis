@@ -45,5 +45,5 @@ Read internal docs directly through your configured MCP server or CLI (`glab`, D
 
 ## Read selectively and cite honestly
 
-- Include methods and limitations whenever they qualify a claim.
+- Read Methods and Limitations, not just the Abstract or Conclusion, and state the study setting (design, sample or benchmark, key limits) whenever it narrows a claim.
 - **Figures and tables:** Key results often live only in figures, and surrounding prose summarizes them loosely. Before writing a claim that rests on a figure (or a garbled extracted table), render its page with `extract.py --render <page>` and inspect the PNG; never rely on the caption or the authors' paraphrase alone. Cite the figure number (`Fig. 3, p. 5, full-text`) and state values read off a plot as approximate ("about 40%"). If you cannot view images, attribute the claim to the authors' description ("the authors report…, Fig. 3") or omit it. Render only the pages you cite.
