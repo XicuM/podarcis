@@ -422,6 +422,18 @@ _REFRESH_SELECT = (
     "is_retracted,cited_by_count,primary_location,best_oa_location"
 )
 _REFRESH_BATCH_SIZE = 50
+_FOLLOWUP_TARGET_SELECT = "id,doi,display_name,publication_year,type,is_retracted,cited_by_count"
+_FOLLOWUP_SELECT = (
+    "id,doi,display_name,publication_year,type,is_retracted,cited_by_count,"
+    "primary_location,best_oa_location,abstract_inverted_index"
+)
+_FOLLOWUP_CRITIQUE_QUERY = (
+    '"meta-analysis" OR "systematic review" OR "survey" OR "replication" OR '
+    '"reproduce" OR "failed" OR "re-evaluating" OR "comment on" OR "erratum" OR '
+    '"contradict" OR "no effect"'
+)
+_FOLLOWUP_DEFAULT_PER_PAGE = 3
+_FOLLOWUP_ABSTRACT_CHARS = 350
 
 
 def _normalize_work_id(raw: str) -> str:
@@ -891,6 +903,109 @@ def handle_refresh(args: argparse.Namespace) -> None:
   })
 
 
+def _reconstruct_abstract(
+    inverted: dict[str, list[int]] | None,
+    max_chars: int = _FOLLOWUP_ABSTRACT_CHARS,
+) -> str | None:
+  """Rebuild plain text from OpenAlex's abstract_inverted_index, truncated cleanly."""
+  if not isinstance(inverted, dict) or not inverted:
+    return None
+  positions: dict[int, str] = {}
+  for word, idxs in inverted.items():
+    if not isinstance(idxs, list):
+      continue
+    for idx in idxs:
+      if isinstance(idx, int) and idx >= 0:
+        positions[idx] = word
+  if not positions:
+    return None
+  text = " ".join(positions[i] for i in sorted(positions)).strip()
+  if len(text) <= max_chars:
+    return text
+  cut = text[:max_chars].rsplit(" ", 1)[0].rstrip(".,;:")
+  return f"{cut or text[:max_chars]}…"
+
+
+def _followup_item(work: dict[str, Any]) -> dict[str, Any]:
+  """Compact summary of a citing work returned by `followup`."""
+  source = (work.get("primary_location") or {}).get("source") or {}
+  return {
+      "id": work.get("id"),
+      "doi": work.get("doi"),
+      "title": work.get("display_name"),
+      "publication_year": work.get("publication_year"),
+      "type": work.get("type"),
+      "is_retracted": bool(work.get("is_retracted")),
+      "venue": source.get("display_name"),
+      "cited_by_count": work.get("cited_by_count"),
+      "pdf_url": (work.get("best_oa_location") or {}).get("pdf_url"),
+      "abstract": _reconstruct_abstract(work.get("abstract_inverted_index")),
+  }
+
+
+def handle_followup(args: argparse.Namespace) -> None:
+  """Find recent citing reviews, errata, retractions, replications, and critiques of a work."""
+  norm = _normalize_work_id(args.id)
+  target = fetch_with_retry(
+      f"{BASE_URL}/works/{norm}",
+      {"select": _FOLLOWUP_TARGET_SELECT},
+      api_key=args.api_key,
+  )
+  work_summary = {
+      "id": target.get("id"),
+      "doi": target.get("doi"),
+      "title": target.get("display_name"),
+      "publication_year": target.get("publication_year"),
+      "type": target.get("type"),
+      "is_retracted": bool(target.get("is_retracted")),
+      "cited_by_count": target.get("cited_by_count"),
+  }
+  w_id = str(target.get("id") or "").rstrip("/").rsplit("/", 1)[-1]
+  if not (target.get("cited_by_count") or 0) or not re.fullmatch(r"W[0-9]+", w_id):
+    print_json({
+        "work": work_summary,
+        "reviews_and_corrections": [],
+        "critiques_and_syntheses": [],
+    })
+    return
+
+  per_page = max(1, min(args.per_page, MAX_PER_PAGE))
+  reviews_data = fetch_with_retry(
+      f"{BASE_URL}/works",
+      {
+          "filter": f"cites:{w_id},type:review|erratum|retraction|letter",
+          "sort": "publication_year:desc",
+          "per_page": per_page,
+          "select": _FOLLOWUP_SELECT,
+      },
+      api_key=args.api_key,
+      exit_on_error=False,
+  )
+  critiques_data = fetch_with_retry(
+      f"{BASE_URL}/works",
+      {
+          "filter": f"cites:{w_id}",
+          "search": _FOLLOWUP_CRITIQUE_QUERY,
+          "per_page": per_page,
+          "select": _FOLLOWUP_SELECT,
+      },
+      api_key=args.api_key,
+      exit_on_error=False,
+  )
+  reviews = [_followup_item(w) for w in ((reviews_data or {}).get("results") or [])]
+  seen_ids = {r["id"] for r in reviews if r.get("id")}
+  critiques = [
+      item
+      for w in ((critiques_data or {}).get("results") or [])
+      if (item := _followup_item(w)).get("id") not in seen_ids
+  ]
+  print_json({
+      "work": work_summary,
+      "reviews_and_corrections": reviews,
+      "critiques_and_syntheses": critiques,
+  })
+
+
 def main(argv: Sequence[str] | None = None) -> None:
   """Main entry point for the OpenAlex CLI.
 
@@ -1029,6 +1144,23 @@ def main(argv: Sequence[str] | None = None) -> None:
       help="Registered wiki name or path to scan for paper citations",
   )
   parser_refresh.set_defaults(func=handle_refresh)
+
+  # Followup Command
+  parser_followup = subparsers.add_parser(
+      "followup",
+      help="Find citing reviews, errata, retractions, replications, and critiques of a work",
+  )
+  parser_followup.add_argument(
+      "id",
+      help="OpenAlex W-number, work URL, DOI, or arXiv URL",
+  )
+  parser_followup.add_argument(
+      "--per-page",
+      type=int,
+      default=_FOLLOWUP_DEFAULT_PER_PAGE,
+      help=f"Results per query (max {MAX_PER_PAGE}, default: {_FOLLOWUP_DEFAULT_PER_PAGE})",
+  )
+  parser_followup.set_defaults(func=handle_followup)
 
   # Parse the arguments and dispatch execution to the appropriate handle_*
   # function set as the default via .set_defaults(func=...) above.

@@ -13,6 +13,8 @@ uv run scripts/openalex_cli.py get works W2741809807
 uv run scripts/openalex_cli.py fetch https://doi.org/10.1234/example W2741809807
 # Refresh cached retraction and publication metadata for all papers cited in a wiki:
 uv run scripts/openalex_cli.py refresh -w "<wiki>"
+# Check citing reviews, errata, and replications for a load-bearing primary study:
+uv run scripts/openalex_cli.py followup https://doi.org/10.1234/example
 # Store a user-supplied paywalled PDF under the work's DOI so fact-checkers find it:
 uv run scripts/openalex_cli.py fetch https://doi.org/10.1234/example --file "<their.pdf>"
 # Render only the pages whose figures you cite, then view the PNGs:
@@ -22,6 +24,8 @@ uv run scripts/extract.py "<pdf>" --render 3,5 --out-dir "<tmp-dir>"
 
 - Always verify the extracted PDF's title and DOI against the OpenAlex record: open-access links sometimes point to preprints or wrong editions.
 - `fetch` and `refresh` surface `is_retracted` and `type` (e.g., `preprint`, `review`, `article`) from OpenAlex: do not cite retracted papers as evidence, and check whether a preprint now has a peer-reviewed version.
+- Prefer recent systematic reviews, meta-analyses, or surveys over single primary studies when available; for a load-bearing primary empirical study (especially an older or surprising claim), run `openalex_cli.py followup <id>` before relying on it.
+- If `followup` surfaces a contradicting open-access paper, `fetch` and read it. If the contradicting paper is paywalled (`pdf_url: null`), never cite its abstract as fact and never silently ignore it: hold the claim (or leave the page `status: draft`) and report the paywalled DOI to the user so they can supply the PDF with `fetch <DOI> --file <pdf>`.
 - An API key (`OPENALEX_API_KEY` or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request). When a key is set, `fetch` tries that paid server first for any uncached paper even if a free PDF exists. Surface rate limits or paywalls rather than retrying blindly.
 
 ## Office docs, spreadsheets, and local files

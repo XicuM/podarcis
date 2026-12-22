@@ -690,3 +690,102 @@ def test_refresh_batches_preserves_pdf_url_and_reports_findings(monkeypatch, wik
     assert updated_alpha['pdf_url'] == 'https://saved.example/alpha.pdf'
     assert updated_alpha['is_retracted'] is True
     assert updated_alpha['type'] == 'article'
+
+
+def test_reconstruct_abstract_handles_order_truncation_and_empty():
+    assert openalex._reconstruct_abstract(None) is None
+    assert openalex._reconstruct_abstract({}) is None
+    inv = {'No': [0], 'effect': [1], 'was': [2], 'found': [3, 6], 'in': [4], 'trials': [5]}
+    assert openalex._reconstruct_abstract(inv) == 'No effect was found in trials found'
+    long_inv = {f'word{i}': [i] for i in range(40)}
+    truncated = openalex._reconstruct_abstract(long_inv, max_chars=25)
+    assert truncated is not None
+    assert truncated.endswith('…')
+    assert len(truncated) <= 26
+
+
+def test_followup_skips_citing_queries_when_uncited(monkeypatch, capsys):
+    calls = []
+
+    def fake_fetch(url, params, **kwargs):
+        calls.append((url, params))
+        return {
+            'id': 'https://openalex.org/W500',
+            'doi': 'https://doi.org/10.1234/new',
+            'display_name': 'Brand New Paper',
+            'publication_year': 2026,
+            'type': 'article',
+            'is_retracted': False,
+            'cited_by_count': 0,
+        }
+
+    monkeypatch.setattr(openalex, 'fetch_with_retry', fake_fetch)
+    openalex.handle_followup(argparse.Namespace(id='10.1234/new', per_page=3, api_key=None))
+
+    assert len(calls) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out['reviews_and_corrections'] == []
+    assert out['critiques_and_syntheses'] == []
+    assert out['work']['cited_by_count'] == 0
+
+
+def test_followup_queries_reviews_and_critiques_and_deduplicates(monkeypatch, capsys):
+    calls = []
+    review_work = {
+        'id': 'https://openalex.org/W201',
+        'doi': 'https://doi.org/10.1234/rev',
+        'display_name': 'Meta-analysis of X',
+        'publication_year': 2024,
+        'type': 'review',
+        'is_retracted': False,
+        'cited_by_count': 15,
+        'primary_location': {'source': {'display_name': 'Lancet'}},
+        'best_oa_location': None,
+        'abstract_inverted_index': {'No': [0], 'consistent': [1], 'effect.': [2]},
+    }
+    critique_work = {
+        'id': 'https://openalex.org/W202',
+        'doi': 'https://doi.org/10.1234/rep',
+        'display_name': 'Failed replication of X',
+        'publication_year': 2023,
+        'type': 'article',
+        'is_retracted': False,
+        'cited_by_count': 8,
+        'primary_location': {'source': {'display_name': 'PLOS One'}},
+        'best_oa_location': {'pdf_url': 'https://example.org/rep.pdf'},
+        'abstract_inverted_index': {'We': [0], 'failed': [1], 'to': [2], 'reproduce': [3], 'X.': [4]},
+    }
+
+    def fake_fetch(url, params, **kwargs):
+        calls.append((url, params))
+        if url.endswith('/works/https://doi.org/10.1234/orig'):
+            return {
+                'id': 'https://openalex.org/W100',
+                'doi': 'https://doi.org/10.1234/orig',
+                'display_name': 'Original Claim',
+                'publication_year': 2016,
+                'type': 'article',
+                'is_retracted': False,
+                'cited_by_count': 200,
+            }
+        if 'type:review|erratum|retraction|letter' in params.get('filter', ''):
+            return {'results': [review_work]}
+        return {'results': [review_work, critique_work]}
+
+    monkeypatch.setattr(openalex, 'fetch_with_retry', fake_fetch)
+    openalex.handle_followup(argparse.Namespace(id='10.1234/orig', per_page=3, api_key=None))
+
+    assert len(calls) == 3
+    assert calls[1][1]['filter'] == 'cites:W100,type:review|erratum|retraction|letter'
+    assert calls[1][1]['sort'] == 'publication_year:desc'
+    assert calls[2][1]['filter'] == 'cites:W100'
+    assert 'replication' in calls[2][1]['search']
+
+    out = json.loads(capsys.readouterr().out)
+    assert len(out['reviews_and_corrections']) == 1
+    assert out['reviews_and_corrections'][0]['pdf_url'] is None
+    assert out['reviews_and_corrections'][0]['abstract'] == 'No consistent effect.'
+    assert len(out['critiques_and_syntheses']) == 1  # duplicate W201 removed
+    assert out['critiques_and_syntheses'][0]['id'] == 'https://openalex.org/W202'
+    assert out['critiques_and_syntheses'][0]['pdf_url'] == 'https://example.org/rep.pdf'
+    assert out['critiques_and_syntheses'][0]['abstract'] == 'We failed to reproduce X.'
