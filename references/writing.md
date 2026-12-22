@@ -38,7 +38,7 @@ Every factual claim needs an inline `[^id]` footnote with a matching `[^id]:` de
   - For a paywalled paper supplied locally by the user, run `openalex_cli.py fetch <DOI> --file <pdf>` so fact-checkers read the same copy. Cite the DOI with `(p. 4, full-text)`, leave the `paper_missing_pdf` warning, and note it in your report.
 - **Bibliographic metadata (`openalex.org/A...`, `I...`):** When an OpenAlex author or institution record supports only authorship or affiliation facts, tag it `(metadata-only, accessed YYYY-MM-DD)`.
 - **Internal docs (Google Drive, Confluence):** These change over time, so cite a canonical URL with `(Section, accessed YYYY-MM-DD)`, or `(accessed YYYY-MM-DD)` for a whole document.
-- **Repository files (GitLab, GitHub):** Pin the URL to a commit SHA (not a branch or tag) and include the short SHA in the footnote text without an access date, e.g. ``(commit `a1b2c3d`)`` or ``(L10–L42, commit `a1b2c3d`)``.
+- **Repository files (GitLab, GitHub):** Pin the URL to the commit that last changed the cited path (`git log -1 --format=%H -- <path>`), not a branch, tag, or the repo's HEAD, and read the file at that commit (`git show <sha>:<path>`), not from the working tree. Include the short SHA in the footnote text without an access date, e.g. ``(commit `a1b2c3d`)`` or ``(L10–L42, commit `a1b2c3d`)``. The commit must be on the remote (`git branch -r --contains <sha>`); a WIP branch is fine. If it isn't, ask the user to push it, and leave the claim out until they do.
 - **Another local wiki:** Cite the page by relative link and section, e.g. `[Protein requirements](../../wiki/nutrition/protein_requirements.md) (Daily intake)`; its own footnotes carry the primary sources.
 
 ## Diagrams and images
