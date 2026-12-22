@@ -1005,7 +1005,7 @@ Next:
 """
 
 COMMIT_STEP = f"""\
-next: commit only the files you changed locally (local commits are part of the Podarcis workflow; do not wait to be asked unless the user forbade commits), even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit`), keeping the user's Git identity as the author and ending the message with these trailers:
+next: commit only the files you changed locally (local commits are part of the Podarcis workflow; do not wait to be asked unless the user forbade commits), even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit && git -C <wiki-path> status -sb`), keeping the user's Git identity as the author and ending the message with these trailers:
   Co-Authored-By: <your model's identity>
   Made-With: Podarcis {VERSION}
 """
@@ -1053,14 +1053,24 @@ def review_cmd(
 
 
 FOOTER_HOWTO = 'fill in the counts (e.g. "3 pages, 1 source"; drop a zero count) and paste it as the last line'
+GIT_HOWTO = 'Git counts go stale: before reusing the line in a later answer, take them again from `git -C <wiki-path> status -sb`, or drop Git'
 
 
-def footer_line(name: str, errors: int = 0, updated_from: str | None = None, reviewed: bool = False) -> str:
-    """The branded line that ends an answer; the agent fills in the pages and sources it consulted."""
-    review = ' · Review: <outcome>' if reviewed else ''
+def footer_line(
+    name: str, errors: int = 0, updated_from: str | None = None, git: dict | None = None, committing: bool = False,
+) -> str:
+    """The branded line that ends an answer; the agent fills in the pages and sources it consulted.
+
+    With committing, a commit comes before the answer, so the agent also fills in the git counts, from the status after it.
+    """
+    if git and committing:
+        counts = ['<n> uncommitted', '<n> to push'] if git['has_upstream'] else ['<n> uncommitted']
+    else:
+        counts = [f'{git[k]} {label}' for k, label in (('dirty_count', 'uncommitted'), ('ahead', 'to push')) if git[k]] if git else []
+    state = f' · Git: {", ".join(counts)}' if counts else ''
     status = f' · Status: {errors} check error{"s" if errors != 1 else ""}' if errors else ''
     updated = f' (updated from {updated_from}, [what\'s new]({CHANGES_URL}))' if updated_from else ''
-    return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{review}{status}_'
+    return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{state}{status}_'
 
 
 def factcheck_cmd(wiki: Path, page: str) -> str:
@@ -1359,11 +1369,11 @@ def _git_info(wiki: Path) -> dict[str, object] | None:
             ['git', '-C', str(wiki), 'remote'],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
-        # The remote branch exists only after a first push (or a non-empty clone).
-        upstream = subprocess.run(
-            ['git', '-C', str(wiki), 'rev-parse', '--verify', '-q', '@{u}'],
+        # The remote branch exists only after a first push (or a non-empty clone); without it this fails.
+        ahead = subprocess.run(
+            ['git', '-C', str(wiki), 'rev-list', '--count', '@{u}..HEAD'],
             capture_output=True, text=True, check=False,
-        ).returncode == 0
+        )
     except (subprocess.CalledProcessError, OSError):
         return None
     return {
@@ -1371,7 +1381,8 @@ def _git_info(wiki: Path) -> dict[str, object] | None:
         'dirty': len(porcelain) > 0,
         'dirty_count': len(porcelain),
         'has_remote': bool(remotes),
-        'has_upstream': upstream,
+        'has_upstream': ahead.returncode == 0,
+        'ahead': int(ahead.stdout or 0),
     }
 
 
@@ -1588,7 +1599,7 @@ def open_cmd(
         if git is not None and not git['has_remote']:
             steps.append(f'No remote: when you finish, offer to connect one with: git -C "{wiki}" remote add origin <url>')
     result['next'] = steps
-    result['footer'] = footer_line(reg_name or wiki.name, updated_from=(result['update'] or {}).get('updated_from'))
+    result['footer'] = footer_line(reg_name or wiki.name, updated_from=(result['update'] or {}).get('updated_from'), git=git)
     items = index_cmd(wiki)
     if len(items) <= OPEN_INDEX_LIMIT:
         result['index'] = items
@@ -2510,7 +2521,7 @@ def main() -> None:
                         f'index: {sum(st["index_folders"].values())} pages across folders ({folders}); '
                         f'run \'podarcis.py index -w <wiki> <subfolder>\''
                     )
-                print(f'footer: end every answer that uses this wiki with this line; {FOOTER_HOWTO}:\n{st["footer"]}')
+                print(f'footer: end every answer that uses this wiki with this line; {FOOTER_HOWTO}. {GIT_HOWTO}:\n{st["footer"]}')
                 u = st.get('update') or {}
                 if 'latest' in u:
                     print(
@@ -2583,7 +2594,8 @@ def main() -> None:
                     error_on_warnings=cfg['error_on_warnings'], types=cfg['types'],
                 )
                 errors = len(_filter_report(report, wiki_path, changed)['errors'])
-            print(f'next: end your final report with this line; {FOOTER_HOWTO} (and set Review to e.g. "passed", "draft", or "none"):\n{footer_line(name, errors, reviewed=True)}')
+            after = ', with the git counts from the status after your commit' if dirty else ''
+            print(f'next: end your final report with this line; {FOOTER_HOWTO}{after}. {GIT_HOWTO}:\n{footer_line(name, errors, git=info, committing=dirty)}')
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')

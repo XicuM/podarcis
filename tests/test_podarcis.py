@@ -203,13 +203,17 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     assert 'Next:' not in out and 'Nothing to review.' not in out
     (wiki / 'podarcis.yaml').unlink()
     assert f'Made-With: Podarcis {podarcis.VERSION}' in out  # unreviewed pages still get committed
-    assert 'push' not in out  # no remote, no push step
+    assert 'push' not in out  # no remote: no push step, no push count in the footer
+    assert 'commit && git -C <wiki-path> status -sb`' in out  # the footer's git counts come from after the commit
     header = f'> 🦎  _**Podarcis {podarcis.VERSION}** | '
     wname = wiki.resolve().name
-    assert out.endswith(f'\n{header}{wname} · Consulted: <pages>, <sources> · Review: <outcome> · Status: 1 check error_\n')  # gamma.md is not in index.md yet
+    assert out.endswith(f'\n{header}{wname} · Consulted: <pages>, <sources> · Git: <n> uncommitted · Status: 1 check error_\n')  # gamma.md is not in index.md yet
     assert out.splitlines()[-2].startswith('next: end your final report with this line; fill in the counts')
     assert podarcis.footer_line('w') == f'{header}w · Consulted: <pages>, <sources>_'
-    assert podarcis.footer_line('w', reviewed=True) == f'{header}w · Consulted: <pages>, <sources> · Review: <outcome>_'
+    git = {'dirty_count': 2, 'has_upstream': True, 'ahead': 1}
+    assert podarcis.footer_line('w', git=git) == f'{header}w · Consulted: <pages>, <sources> · Git: 2 uncommitted, 1 to push_'
+    assert podarcis.footer_line('w', git=git, committing=True).endswith(' · Git: <n> uncommitted, <n> to push_')
+    assert 'Git:' not in podarcis.footer_line('w', git={'dirty_count': 0, 'has_upstream': True, 'ahead': 0})
     assert podarcis.footer_line('w', errors=2).endswith(' · Status: 2 check errors_')
     assert 'check error' not in run_cli('review', '-w', str(wiki), 'topic/delta.md').stdout  # only the pages passed
     remote = wiki.parent / 'remote.git'
@@ -225,6 +229,11 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     (wiki / 'beta.md').write_text(beta.replace('(abstract-only)', '(p. 3, full-text)'), encoding='utf-8')
     assert {(t['page'], t['task']) for t in podarcis.review_cmd(wiki)} >= {('beta.md', 'factcheck')}
     assert ('beta.md', 'coldread') not in {(t['page'], t['task']) for t in podarcis.review_cmd(wiki)}
+
+    assert podarcis._git_info(wiki)['ahead'] == 0
+    commit_all(wiki)
+    assert podarcis._git_info(wiki)['ahead'] == 1
+    assert run_cli('review', '-w', str(wiki)).stdout.endswith(' · Git: 1 to push_\n')  # nothing left to commit: counted here
 
 
 def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
