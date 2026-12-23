@@ -278,8 +278,13 @@ def test_download_links_files_under_other_names_of_the_work(monkeypatch, pdf, ca
 def test_content_server_download_reports_public_oa_url(
     monkeypatch, pdf, capsys
 ):
-    attempted = _download(monkeypatch, pdf, 'key', lambda url: True)
-    assert len(attempted) == 1 and 'content' in attempted[0]
+    attempted = _download(monkeypatch, pdf, 'key', lambda url: 'content' in url)
+    assert len(attempted) == 3
+    assert attempted[:2] == [
+        'https://example.org/blocked.pdf',
+        'https://example.org/working.pdf',
+    ]
+    assert 'content' in attempted[2]
     assert _printed(capsys.readouterr().out)['pdf_url'] == (
         'https://example.org/blocked.pdf'
     )
@@ -310,10 +315,12 @@ def test_download_of_several_works_prints_a_line_each_and_skips_failures(monkeyp
 
 
 def test_authenticated_download_does_not_log_key(monkeypatch, caplog):
-    monkeypatch.setattr(
-        openalex.urllib.request, 'urlopen',
-        lambda url, **kwargs: _FakeResponse(url, [b'%PDF-fixture']),
-    )
+    def fake_urlopen(url, **kwargs):
+        if 'content.openalex.org' not in url:
+            raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
+        return _FakeResponse(url, [b'%PDF-fixture'])
+
+    monkeypatch.setattr(openalex.urllib.request, 'urlopen', fake_urlopen)
     monkeypatch.setattr(openalex, 'fetch_with_retry', lambda *a, **kw: WORK)
     caplog.set_level(logging.INFO)
     openalex.handle_fetch(argparse.Namespace(ids=['W123'], api_key='secret-test-key'))
@@ -490,7 +497,7 @@ def test_fetch_accepts_doi_and_openalex_url(monkeypatch, tmp_path, pdf, capsys, 
     monkeypatch.setattr(openalex, '_try_download_url', fake_download)
     openalex.handle_fetch(argparse.Namespace(ids=[work_input], api_key='secret-key'))
     assert requested_urls == [f'{openalex.BASE_URL}/works/{expected_ref}']
-    assert download_urls == [f'{openalex.PDF_BASE_URL}/works/W123.pdf?api_key=secret-key']
+    assert download_urls == ['https://arxiv.org/pdf/2401.00001.pdf']
     printed = _printed(capsys.readouterr().out)
     assert printed['id'] == 'https://openalex.org/W123'
     assert printed['publication_year'] == 2024

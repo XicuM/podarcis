@@ -26,7 +26,7 @@ uv run scripts/extract.py "<pdf>" --render 3,5 --out-dir "<tmp-dir>"
 - `fetch` and `refresh` surface `is_retracted` and `type` (e.g., `preprint`, `review`, `article`) from OpenAlex: do not cite retracted papers as evidence, and check whether a preprint now has a peer-reviewed version.
 - Prefer recent systematic reviews, meta-analyses, or surveys over single primary studies when available; for a load-bearing primary empirical study (especially an older or surprising claim), run `openalex_cli.py followup <id>` before relying on it.
 - If `followup` surfaces a contradicting open-access paper, `fetch` and read it. If the contradicting paper is paywalled (`pdf_url: null`), never cite its abstract as fact and never silently ignore it: hold the claim (or leave the page `status: draft`) and report the paywalled DOI to the user so they can supply the PDF with `fetch <DOI> --file <pdf>`.
-- An API key (`OPENALEX_API_KEY` or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request). When a key is set, `fetch` tries that paid server first for any uncached paper even if a free PDF exists. Surface rate limits or paywalls rather than retrying blindly.
+- An API key (`OPENALEX_API_KEY` or `openalex_api_key` in `~/.config/podarcis/config.yaml`) is optional for metadata and open-access `pdf_url`s, and required for OpenAlex-hosted full text (`content.openalex.org`, $0.01/request). When a key is set, `fetch` tries free `pdf_url`s first and falls back to that paid server only if none succeed. Surface rate limits or paywalls rather than retrying blindly.
 
 ## Office docs, spreadsheets, and local files
 

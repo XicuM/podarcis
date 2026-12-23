@@ -504,12 +504,12 @@ def handle_fetch(args: argparse.Namespace) -> None:
   """Caches works' PDFs and extracted text in the user's source cache.
 
   Files are named after each work's DOI (or W-number) in podarcis.sources_dir(), so a later call, or a
-  fact-checker reviewing the citation, reuses them instead of downloading again. Tries the OpenAlex content
-  server first (requires an API key), then the PDF URLs listed in the work's metadata. Prints one JSON line
-  per work: its id, doi, title, the public `pdf_url` to cite next to the DOI (the location that served the
-  PDF, or `best_oa_location.pdf_url` when the content server did; null means no public PDF exists), and the
-  `pdf` and `text` paths. A single work is followed by an outline of its text. A work that cannot be fetched
-  is reported and skipped, and the command then exits non-zero.
+  fact-checker reviewing the citation, reuses them instead of downloading again. Tries the free PDF URLs
+  listed in the work's metadata first, then falls back to the OpenAlex content server (requires an API key).
+  Prints one JSON line per work: its id, doi, title, the public `pdf_url` to cite next to the DOI (the
+  location that served the PDF, or `best_oa_location.pdf_url` when the content server did; null means no
+  public PDF exists), and the `pdf` and `text` paths. A single work is followed by an outline of its text.
+  A work that cannot be fetched is reported and skipped, and the command then exits non-zero.
 
   Args:
       args: Parsed command-line arguments containing `ids` (OpenAlex W-numbers,
@@ -564,12 +564,6 @@ def handle_fetch(args: argparse.Namespace) -> None:
             raise FileNotFoundError(f"--file not found: {src}")
           pdf_path.write_bytes(src.read_bytes())
           downloaded, pdf_url = True, best_pdf
-        if fetch_url and not downloaded:
-          try:
-            if _try_download_url(fetch_url, str(pdf_path)):
-              downloaded, pdf_url = True, best_pdf
-          except FileExistsError:
-            downloaded, pdf_url = True, best_pdf
         if not downloaded:
           for url in dict.fromkeys(l.get("pdf_url") for l in locations if l):
             if not url:
@@ -582,6 +576,12 @@ def handle_fetch(args: argparse.Namespace) -> None:
             except FileExistsError:
               downloaded, pdf_url = True, url
               break
+        if fetch_url and not downloaded:
+          try:
+            if _try_download_url(fetch_url, str(pdf_path)):
+              downloaded, pdf_url = True, best_pdf
+          except FileExistsError:
+            downloaded, pdf_url = True, best_pdf
 
         if not downloaded:
           logging.error(
