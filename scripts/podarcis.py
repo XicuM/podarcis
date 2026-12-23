@@ -998,7 +998,7 @@ Next:
 COMMIT_STEP = f"""\
 next: commit only the files you changed locally (local commits are part of the Podarcis workflow; do not wait to be asked unless the user forbade commits), even if other uncommitted edits exist (`git -C <wiki-path> add <files> && git -C <wiki-path> commit && git -C <wiki-path> status -sb`), keeping the user's Git identity as the author and ending the message with these trailers:
   Co-Authored-By: <your model's identity>
-  Made-With: Podarcis {VERSION}
+  Made-With: Podarcis {VERSION} 🦎
 """
 
 
