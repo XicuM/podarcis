@@ -48,7 +48,20 @@ These are checkpoints, not a sequence. Each one applies whenever its situation c
 
 ## Saved sources
 
-When the user asks to save a recurring external source (such as a GitLab wiki/repo, Drive folder, or non-Podarcis wiki), record its URL, ephemeral fetch method, and target folder in `<wiki-path>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` if an allowlist is active.
+When the user asks to save a recurring external source (such as a GitLab wiki/repo, Drive folder, or non-Podarcis wiki), record its URL, ephemeral fetch method, and target folder in `<wiki-path>/AGENTS.md`, and add its domain or URL prefix to `allowed_sources` if an allowlist is active. End the entry with the version the wiki reflects, `Synced: <commit>` for Git or `Synced: <UTC time>` for anything else:
+
+```markdown
+- Design docs: <git url>, path docs/, into hardware/. Synced: 4f2a91c
+- Lab folder: <drive url>, into group/. Synced: 2026-12-20T02:17Z
+```
+
+To **sync** a saved source:
+
+1. **Diff it:** note its current commit, or the time before you list it, then find what changed since `Synced:`. For Git, clone it outside the wiki and run `git diff --name-status <synced>..HEAD -- <path>`. For Drive, list files modified since then, subfolders included; for a local folder, `find <folder> -type f -newermt <synced>`. These two miss deletions and old files moved in. Without a `Synced:` value, or when Git no longer has that commit, every file is new: agree with the user on what to cover first.
+2. **Handle each change:** for an edited file, update what no longer holds on the pages that cite it; for a renamed one (`R`), also update its URL in their footnotes; for a deleted one, report the pages that cite it and leave them; add a new file's content where it fits the wiki's topics. Report the new files you did not use, but never record them as rejected: they stay available to any later task.
+3. **Set `Synced:`** to the version you noted, in the same commit as the page edits, and only once every change is handled.
+
+When writing about a topic new to the wiki, search the saved sources too: an older file may have become relevant.
 
 ## Gardening
 
@@ -67,7 +80,7 @@ When asked to **garden** a wiki, apply the Method to these tasks:
 
 On large wikis, read-only subagents may audit folders for the **Audit structure** step or re-check `stale_after_expired` sources in parallel. Parallel edits are safe only when each rewrite stays within its own pages; keep merges, renames, cross-links, `index.md` updates, `check`, and Git in the main agent.
 
-To run gardening and synthesis unattended on a schedule, see [scheduled maintenance](references/maintenance.md).
+To sync sources and garden unattended on a schedule, see [scheduled maintenance](references/maintenance.md).
 
 ## Feedback
 

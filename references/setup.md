@@ -46,7 +46,7 @@ uv run scripts/podarcis.py wiki remove <name>            # unregisters; the wiki
 ## Optional follow-ups
 
 - **Source policy:** On a newly scaffolded wiki, mention once that it defaults to `search_mode: open` (web + academic papers) and can be restricted in `podarcis.yaml` to `academic` (papers only, rejecting `abstract-only` and `retracted_paper` citations) or `none` / `allowed_sources` (internal or local sources only).
-- **Scheduled maintenance:** If the wiki has a remote and saved sources in `AGENTS.md`, mention once that an agent can synthesize and garden it unattended on a schedule ([scheduled maintenance](maintenance.md)). Do not repeat the offer if declined.
+- **Scheduled maintenance:** If the wiki has a remote and saved sources in `AGENTS.md`, mention once that an agent can sync them and garden the wiki unattended on a schedule ([scheduled maintenance](maintenance.md)). Do not repeat the offer if declined.
 - **Obsidian:** Mention enabling **Web viewer** (*Settings → Core plugins → Web viewer → Open external links in Web viewer*) so external citations open inside Obsidian.
 - **Agent configuration:** Ask before editing any global or project agent or MCP configuration file.
 

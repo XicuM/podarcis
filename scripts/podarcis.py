@@ -585,7 +585,7 @@ def wiki_add_cmd(
             'This is a Podarcis wiki: Markdown pages that cite their sources. '
             'Before reading, editing, or checking pages, load the `podarcis` skill and follow it. '
             'If it is not installed, ask the user to install it from https://github.com/XicuM/podarcis.\n\n'
-            '<!-- Rules for this wiki go below (saved sources, conventions, maintenance settings); '
+            '<!-- Rules for this wiki go below (saved sources, conventions, off-limits folders); '
             "they override the skill's defaults. -->\n",
             encoding='utf-8',
         )

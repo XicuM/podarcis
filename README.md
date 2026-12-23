@@ -55,11 +55,11 @@ Once installed, just talk to your agent in plain English:
 | **Follow a wiki read-only** | *"Add ~/wikis/lab as a read-only wiki"* | Only pulls and reads it; never edits, commits, or pushes. |
 | **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks and reviews the result, and commits locally. |
 | **Compare sources** | *"Synthesize these three papers on LoRA into one page comparing them"* | Digests each source separately (in parallel subagents if available), then writes one coherent, cited page. |
-| **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the wiki and saves the source in the wiki's `AGENTS.md` for next time. |
+| **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the wiki and saves the source and its version in the wiki's `AGENTS.md`, so the next sync only reads what changed. |
 | **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. You rarely need to name the wiki: a question on its topics usually finds it. |
 | **Garden** | *"Garden my ml wiki: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
 | **Restrict sources** | *"In the lab wiki, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
-| **Maintain it on a schedule** | *"Set up scheduled maintenance for the lab wiki"* | Configures CI to run an unattended agent that synthesizes new sources and gardens the wiki, then opens a merge request for you to review ([guide](references/maintenance.md)). |
+| **Maintain it on a schedule** | *"Set up scheduled maintenance for the lab wiki"* | Configures CI to run an unattended agent that brings in source changes and fixes what the checks report, then opens a merge request for you to review ([guide](references/maintenance.md)). |
 
 ### Updating
 
@@ -169,14 +169,14 @@ flowchart TD
 
 ### Scheduled Maintenance
 
-You can also run Podarcis unattended on a schedule. It synthesizes new sources, refreshes stale pages, and gardens the wiki, then opens a merge request for review ([guide](references/maintenance.md)):
+You can also run Podarcis unattended on a schedule. It diffs your saved sources against the version the wiki last synced, updates the affected pages, fixes what the checks report, and reviews drafts, then opens a merge request for review ([guide](references/maintenance.md)):
 
 ```mermaid
 flowchart TD
     T(["<b>Scheduler</b><br>GitHub or GitLab CI"]) --> O{"Unmerged maintenance/*<br>branch exists?"}
     O -->|yes| X(["Stop"])
     O -->|no| F["Fresh checkout of main"] --> K
-    SRC@{ shape: docs, label: "Sources" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| K["Run the enabled tasks:<br/>synthesize, refresh, simplify, garden"]
+    SRC@{ shape: docs, label: "Sources" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| K["Sync changed sources,<br/>fix warnings, review drafts"]
     K --> CH{"Anything<br/>changed?"} -->|no| X
     CH -->|yes| R@{ shape: procs, label: "<b>One subagent per edited page</b><br/>cold read, then fact check" }
     R --> B{"Clear and<br/>supported?"}
