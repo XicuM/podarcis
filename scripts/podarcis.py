@@ -49,7 +49,6 @@ KNOWN_CONFIG_KEYS = frozenset({
     'types',
     'ignore_warnings',
     'error_on_warnings',
-    'openalex_api_key',
     'check_updates',
     'source_cache_mb',
     'topics',
@@ -115,7 +114,6 @@ def load_config(
         'types': [],
         'ignore_warnings': [],
         'error_on_warnings': [],
-        'openalex_api_key': None,
         'check_updates': True,
         'source_cache_mb': 2048,
     }
@@ -167,13 +165,6 @@ def load_config(
                     raise ValueError(f'allowed_sources entry {val!r} at {path} is not a folder relative to the wiki root.')
                 cleaned.append(val)
             cfg['allowed_sources'] = cleaned
-        if raw.get('openalex_api_key') is not None:
-            if wiki is not None and path == wiki / 'podarcis.yaml':
-                raise ValueError(
-                    f'openalex_api_key must not be in {path} (it is committed to Git); '
-                    f'move it to {config_path} or the OPENALEX_API_KEY environment variable.'
-                )
-            cfg['openalex_api_key'] = str(raw['openalex_api_key']).strip() or None
         if raw.get('topics') is not None and path == config_path:
             raise ValueError(f'topics must not be in {path}; set them per wiki in its podarcis.yaml.')
         if 'check_updates' in raw and raw['check_updates'] is not None:

@@ -27,7 +27,7 @@ uv run scripts/podarcis.py wiki add <name> <path> [--topics "<topics>"] [--remot
 - `search_mode`: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (default: web search and `openalex_cli.py`).
 - `allowed_sources`: when non-empty, a strict allowlist of what footnotes may cite (domains, URL prefixes, regexes, or `path:` folders such as another wiki); cite only matching sources.
 
-Keep `openalex_api_key` in the user config (never in the committed `podarcis.yaml`), and never print or repeat it.
+The OpenAlex API key lives in `~/.config/podarcis/openalex_api_key`: never read, print, or copy it into a config file.
 
 ## Method
 

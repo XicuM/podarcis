@@ -37,20 +37,18 @@ def test_search_parameters_and_environment_key(monkeypatch, capsys):
     assert params['per_page'] == ['5']
 
 
-def test_api_key_from_podarcis_user_config(monkeypatch, tmp_path):
+def test_api_key_from_key_file(monkeypatch, tmp_path):
     requests = []
     monkeypatch.setattr(
         openalex._API_CLIENT, 'fetch',
         lambda url, **kwargs: requests.append(url) or SimpleNamespace(json=lambda: {'results': []}),
     )
-    cfg = tmp_path / 'user-config.yaml'
-    cfg.write_text('openalex_api_key: config-key\n', encoding='utf-8')
-    monkeypatch.setenv('PODARCIS_CONFIG', str(cfg))
+    (tmp_path / 'openalex_api_key').write_text('file-key\n', encoding='utf-8')  # next to PODARCIS_CONFIG
     monkeypatch.delenv('OPENALEX_API_KEY', raising=False)
     openalex.main(['openalex', 'filter', 'works', '--search', 'x'])
-    assert parse_qs(urlsplit(requests[-1]).query)['api_key'] == ['config-key']
+    assert parse_qs(urlsplit(requests[-1]).query)['api_key'] == ['file-key']
 
-    # The environment variable takes precedence over the config file.
+    # The environment variable takes precedence over the key file.
     monkeypatch.setenv('OPENALEX_API_KEY', 'env-key')
     openalex.main(['openalex', 'filter', 'works', '--search', 'x'])
     assert parse_qs(urlsplit(requests[-1]).query)['api_key'] == ['env-key']
@@ -378,7 +376,8 @@ def test_rate_limit_command(monkeypatch, capsys):
         )
 
     monkeypatch.setattr(openalex._API_CLIENT, 'fetch', fetch)
-    openalex.main(['openalex', '--api-key', 'k', 'rate-limit'])
+    monkeypatch.setenv('OPENALEX_API_KEY', 'k')
+    openalex.main(['openalex', 'rate-limit'])
     out = json.loads(capsys.readouterr().out)
     assert out == {
         'rate_limits': {

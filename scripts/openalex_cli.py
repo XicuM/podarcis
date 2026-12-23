@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# Modified for Podarcis: credentials from the environment or the Podarcis user config, installable entry point,
+# Modified for Podarcis: credentials from the environment or a Podarcis key file, installable entry point,
 # HTTPS-only, bounded, atomic PDF downloads that never replace a file, and a shared folder of downloaded,
 # extracted sources that one call fills for any number of works.
 # Upstream revision and license are recorded in ../NOTICE.md.
@@ -245,7 +245,7 @@ def fetch_with_retry(
       logging.warning(
           "Rate limit hit (429 Too Many Requests). You are currently running "
           "without an API key, which limits API usage. Please provide an API "
-          "key via --api-key to increase your limit."
+          "key via OPENALEX_API_KEY or ~/.config/podarcis/openalex_api_key to increase your limit."
       )
     if e.status_code == 404:
       logging.error(
@@ -586,8 +586,8 @@ def handle_fetch(args: argparse.Namespace) -> None:
         if not downloaded:
           logging.error(
               "Could not download PDF for %s. The OpenAlex content server requires"
-              " an API key; if none is set, provide one via --api-key or"
-              " OPENALEX_API_KEY.",
+              " an API key; if none is set, provide one via"
+              " OPENALEX_API_KEY or ~/.config/podarcis/openalex_api_key.",
               raw,
           )
           for page in dict.fromkeys(
@@ -735,7 +735,7 @@ def handle_rate_limit(args: argparse.Namespace) -> None:
   if not args.api_key:
     logging.warning(
         "No API key set; limits reflect the shared keyless per-IP budget."
-        " Provide an API key via --api-key or OPENALEX_API_KEY for a dedicated"
+        " Provide an API key via OPENALEX_API_KEY or ~/.config/podarcis/openalex_api_key for a dedicated"
         " daily budget and higher rate limits."
     )
   elif limit_val is None and remaining_val is None:
@@ -1014,21 +1014,6 @@ def main(argv: Sequence[str] | None = None) -> None:
   """
   parser = argparse.ArgumentParser(description="OpenAlex API CLI Utility")
 
-  # Global arguments applying to all subcommands.
-  parser.add_argument(
-      "--api-key",
-      type=str,
-      default=os.environ.get("OPENALEX_API_KEY"),
-      help=(
-          "Optional API key for higher rate limits. Without it, requests "
-          "share a small daily budget per IP address. If you hit rate limits "
-          "frequently, please provide an API key. Defaults to the "
-          "OPENALEX_API_KEY environment variable, then openalex_api_key in "
-          "~/.config/podarcis/config.yaml. An explicit --api-key flag "
-          "overrides both."
-      ),
-  )
-
   # Organize commands using subparsers for clarity and isolated configurations.
   subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -1167,9 +1152,12 @@ def main(argv: Sequence[str] | None = None) -> None:
   args = parser.parse_args(sys.argv[1:] if argv is None else argv[1:])
   if args.command == "refresh" and not args.ids and not args.wiki:
     parser.error("refresh requires at least one id or --wiki.")
+  args.api_key = os.environ.get("OPENALEX_API_KEY")
   if not args.api_key:
     import podarcis
-    args.api_key = podarcis.load_config(podarcis.default_config())["openalex_api_key"]
+    key_file = podarcis.default_config().with_name("openalex_api_key")
+    if key_file.is_file():
+      args.api_key = key_file.read_text(encoding="utf-8").strip()
   args.func(args)
 
 

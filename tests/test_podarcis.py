@@ -663,7 +663,6 @@ def test_config_precedence_and_allowed_sources(tmp_path, wiki):
         'types': [],
         'ignore_warnings': [],
         'error_on_warnings': [],
-        'openalex_api_key': None,
         'check_updates': True,
         'source_cache_mb': 2048,
     }
@@ -1964,14 +1963,6 @@ def test_check_parametric_prose_limits_and_ignore_warnings(tmp_path):
     rep_err = json.loads(proc_err.stdout)
     assert {e['code'] for e in rep_err['errors']} == {'uncited_paragraph'}
     assert 'uncited_paragraph' not in {w['code'] for w in rep_err['warnings']}
-
-    # openalex_api_key is accepted in the user config but refused in the committed podarcis.yaml.
-    user_cfg = tmp_path / 'user.yaml'
-    user_cfg.write_text('openalex_api_key: user-key\n', encoding='utf-8')
-    assert podarcis.load_config(user_cfg, v)['openalex_api_key'] == 'user-key'
-    (v / 'podarcis.yaml').write_text('openalex_api_key: leaked\n', encoding='utf-8')
-    with pytest.raises(ValueError, match='openalex_api_key must not be in'):
-        podarcis.load_config(user_cfg, v)
 
     # Invalid ignore_warnings (non-list) raises ValueError.
     (v / 'podarcis.yaml').write_text('ignore_warnings: uncited_paragraph\n', encoding='utf-8')
