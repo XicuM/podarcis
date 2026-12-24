@@ -22,7 +22,9 @@ from pathlib import Path
 
 import yaml
 
-VERSION = '0.11.2'
+import timeline
+
+VERSION = '0.12.0'
 # An update installs main, so the VERSION on main is the latest release, and its commits say what changed.
 LATEST_SCRIPT_URL = 'https://raw.githubusercontent.com/XicuM/podarcis/main/scripts/podarcis.py'
 CHANGES_URL = 'https://github.com/XicuM/podarcis/commits/main'
@@ -1656,8 +1658,12 @@ def check_cmd(
     ignore_warnings: list[str] | None = None,
     error_on_warnings: list[str] | None = None,
     types: list[str] | None = None,
+    render_timelines: bool = False,
 ) -> dict[str, object]:
-    """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health."""
+    """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health.
+
+    With render_timelines, redraw the SVG of every timeline table whose table changed, instead of warning.
+    """
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
     wiki = wiki.resolve()
@@ -1724,11 +1730,17 @@ def check_cmd(
     incoming: dict[Path, set[Path]] = {p: set() for p in (*concept_paths, *sub_index_paths)}
     referenced_assets: set[Path] = set()
     url_occurrences: list[tuple[str, int, str, str]] = []
+    rendered: list[str] = []
+    today = datetime.date.today()
 
     for path in all_md:
         rel = path.relative_to(wiki).as_posix()
         meta, has_fm, body_start, lines, body_numbered, headings = parsed[path]
         is_reserved = path.name in RESERVED
+        # Before the link checks, so a page's image link finds the SVG drawn for it.
+        found, written = timeline.sync(path, '\n'.join(lines), today, render_timelines)
+        warnings += [{'code': code, 'page': rel, 'line': ln, 'message': msg} for ln, code, msg in found]
+        rendered += [w.relative_to(wiki).as_posix() for w in written]
 
         title = str(meta.get('title') or '').strip() if isinstance(meta, dict) else ''
         if title and path not in glossaries:
@@ -2144,7 +2156,9 @@ def check_cmd(
                 after = next((lines[j] for j in range(end + 1, len(lines)) if lines[j].strip()), '')
                 window = ' '.join(t for t in (before, lines[start] if is_image else '', after) if not FOOTNOTE_DEF_RE.match(t))
                 cited = FOOTNOTE_REF_RE.findall(window)
-                if not cited:
+                # A timeline's drawing restates its table, whose rows check cites one by one.
+                drawn = is_image and timeline.SVG_RE.search(IMAGE_RE.search(lines[start]).group(2))
+                if not cited and not drawn:
                     warnings.append({'code': 'figure_uncited', 'page': rel, 'line': start + 1, 'message': 'Figure has no [^id] in its caption or preceding sentence.'})
                 if is_image and not FIGURE_TERMS_RE.search(' '.join([window, *(defs.get(f, (0, ''))[1] for f in cited)])):
                     warnings.append({
@@ -2263,6 +2277,7 @@ def check_cmd(
         'errors': errors,
         'warnings': warnings,
         'stats': {'pages': len(concept_paths), 'abstract_only': abstract_only},
+        'rendered': rendered,
     }
 
 
@@ -2306,12 +2321,7 @@ def _filter_report(report: dict[str, object], wiki: Path, paths: list[str]) -> d
 
     errors = [e for e in report['errors'] if matches(e)]
     warnings = [w for w in report['warnings'] if matches(w)]
-    return {
-        'ok': len(errors) == 0,
-        'errors': errors,
-        'warnings': warnings,
-        'stats': report['stats'],
-    }
+    return {**report, 'ok': len(errors) == 0, 'errors': errors, 'warnings': warnings}
 
 
 def _format_issue(level: str, item: dict[str, object]) -> str:
@@ -2640,6 +2650,8 @@ def main() -> None:
                 ignore_warnings=cfg['ignore_warnings'],
                 error_on_warnings=cfg['error_on_warnings'],
                 types=cfg['types'],
+                render_timelines=not any(i['read_only'] and Path(i['path']).expanduser().resolve() == wiki_path.resolve()
+                                         for i in load_registry().values()),
             )
             if config_warnings:
                 report['warnings'] = config_warnings + report['warnings']
@@ -2658,6 +2670,8 @@ def main() -> None:
             elif args.summary:
                 _print_summary_text(_summarize_report(report))
             else:
+                for svg in report['rendered']:
+                    print(f'rendered: {svg} (commit it with its page)')
                 for err in report['errors']:
                     print(_format_issue('ERROR', err))
                 if not args.errors_only:
