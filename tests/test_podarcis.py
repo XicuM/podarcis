@@ -171,7 +171,7 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     new = podarcis.coldread_cmd(wiki, 'beta.md').split('--- NEW OR CHANGED TEXT ---')[1].split('--- END ---')[0]
     assert new.strip() == '- Beta extends Alpha.'  # on an edited page only the new text is the writer's to fix
     assert '--- NEW OR CHANGED TEXT ---' not in podarcis.coldread_cmd(wiki, 'gamma.md')  # a new page is all new
-    assert 'U1. "Beta extends Alpha."' in podarcis.factcheck_cmd(wiki, 'beta.md')
+    assert f'{podarcis._claim_id("Beta extends Alpha.", ())}. "Beta extends Alpha."' in podarcis.factcheck_cmd(wiki, 'beta.md')
     assert tasks[('gamma.md', 'coldread')]['claims'] == 1  # one subagent: the cold-read brief hands on the fact check
     brief = podarcis.coldread_cmd(wiki, 'gamma.md')
     assert brief.split('--- END ---')[1].strip().startswith('Next: this page also has claims to fact-check.')
@@ -246,16 +246,18 @@ def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
     brief = podarcis.factcheck_cmd(wiki, 'topic/gamma.md')
     assert brief.startswith('# Fact check') and '<scripts>' not in brief
     claims = brief.split('--- CLAIMS: Gamma (topic/gamma.md) ---')[1]
+    ids = [c['id'] for key in ('claims', 'uncited') for c in podarcis._review_changes(wiki)['topic/gamma.md'][key] if c['text'] != 'Gamma runs nightly.']
+    assert len(set(ids)) == 4 and all(len(i) == 8 for i in ids)
     assert claims == (
-        '\n\n1. "The filter removes about a third of the inputs in typical runs.[^g]"\n'
+        f'\n\n{ids[0]}. "The filter removes about a third of the inputs in typical runs.[^g]"\n'
         '   Preceded by: "Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce."\n'
         f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/assets/lee.pdf) (Section 3, full-text)\n\n'
-        '2. "| A | 0.9[^g] |"\n'
+        f'{ids[1]}. "| A | 0.9[^g] |"\n'
         '   Preceded by: "| Model | Score |"\n'
         f'   [^g]: Lee (2025) — [Report]({wiki.resolve()}/assets/lee.pdf) (Section 3, full-text)\n\n'
         '--- UNCITED NEW SENTENCES ---\n\n'
-        'U1. "Gamma adds a second stage that filters noisy inputs before they reach the model."\n\n'
-        'U2. "Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce."\n'
+        f'{ids[2]}. "Gamma adds a second stage that filters noisy inputs before they reach the model."\n\n'
+        f'{ids[3]}. "Engineers tuned its threshold by hand on a small validation set, which makes the result hard to reproduce."\n'
         '   Preceded by: "Gamma adds a second stage that filters noisy inputs before they reach the model."\n\n'
         '--- END ---\n'
     )
@@ -2633,6 +2635,11 @@ def test_open_next_offers_remote_only_when_missing(tmp_path, wiki):
     _git_run(wiki, 'add', '.')
     _git_run(wiki, 'commit', '-q', '-m', 'init')
     no_remote = f'No remote: when you finish, offer to connect one with: git -C "{wiki}" remote add origin <url>'
+    steps = podarcis.open_cmd(wiki, cfg)['next']
+    assert steps[0] == no_remote and len(steps) == 2 and steps[1].endswith(f'reviewed --init -w "{wiki}"')
+    podarcis.init_lock_cmd(wiki)
+    _git_run(wiki, 'add', '.')
+    _git_run(wiki, 'commit', '-q', '-m', 'lock')
     assert podarcis.open_cmd(wiki, cfg)['next'] == [no_remote]
 
     cfg, seed, clone = _wiki_with_upstream(tmp_path / 'up')

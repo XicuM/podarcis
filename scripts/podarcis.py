@@ -6,6 +6,7 @@
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import posixpath
@@ -39,6 +40,9 @@ WIKI_DESCRIPTION = (
 )
 SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
 VERSION_LINE_RE = re.compile(r"^VERSION = '(\d+\.\d+\.\d+)'$", re.MULTILINE)
+LOCK_NAME = 'podarcis.lock'
+MAX_REVIEWERS = 10  # more than this many in one review needs the user's word
+LOCK_HEADER = '# Text that passed review, written by podarcis.py. Commit this file; do not edit it.\n'
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
 KNOWN_CONFIG_KEYS = frozenset({
     'max_words',
@@ -558,6 +562,7 @@ def wiki_add_cmd(
         (wiki_path / 'index.md').write_text(
             f'---\nokf_version: "0.3"\n---\n\n# {wiki_path.name}\n', encoding='utf-8'
         )
+        (wiki_path / LOCK_NAME).write_text(LOCK_HEADER, encoding='utf-8')
         (wiki_path / 'podarcis.yaml').write_text(
             '# Podarcis wiki: https://github.com/XicuM/podarcis\n'
             '# Per-wiki settings (see the Configuration section of its README).\n',
@@ -610,13 +615,17 @@ def wiki_add_cmd(
 
 
 def index_line(item: dict[str, str]) -> str:
-    """One page in the index: path, type (and status unless stable), title, and description."""
-    tag = ' · '.join(x for x in (item['type'] or '?', item['status'] if item['status'] != 'stable' else '') if x)
+    """One page in the index: path, type (and status unless stable, and whether it has edits no review has passed), title, and description."""
+    tag = ' · '.join(x for x in (item['type'] or '?', item['status'] if item['status'] != 'stable' else '',
+                              'unreviewed edits' if item.get('unreviewed') else '') if x)
     return f'{item["path"]} — [{tag}] {item["title"]}: {item["description"]}'
 
 
-def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
-    """Index concept pages in the wiki, optionally filtered to a relative subpath."""
+def index_cmd(
+    wiki: Path, subpath: str | None = None, pending: dict[str, dict[str, object]] | None = None,
+) -> list[dict[str, str]]:
+    """Index concept pages in the wiki, optionally filtered to a relative subpath, marking those with edits in pending
+    (from pending_reviews, read here when not given)."""
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
     sub = Path(subpath).expanduser() if subpath else None
@@ -625,6 +634,8 @@ def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
     else:
         norm = subpath.strip().lstrip('./').rstrip('/') if subpath else ''
     items: list[dict[str, str]] = []
+    if pending is None:
+        pending = pending_reviews(wiki)
     for path in iter_markdown_files(wiki):
         if path.name in RESERVED:
             continue
@@ -648,6 +659,7 @@ def index_cmd(wiki: Path, subpath: str | None = None) -> list[dict[str, str]]:
             'status': str(meta.get('status') or ''),
             'title': title,
             'description': desc,
+            **({'unreviewed': True} if rel in pending and not pending[rel]['draft'] else {}),
         })
     return items
 
@@ -771,7 +783,7 @@ def source_key(ref: str) -> str | None:
     return re.sub(r'[^a-z0-9.-]+', '_', key)
 
 
-def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
+def coldread_cmd(wiki: Path, page: str, factcheck: bool = True, flagged: bool = False) -> str:
     """Build a cold reader's brief: its instructions, the linked pages' titles and descriptions, the glossary entries the page uses, and the page without footnotes.
 
     When factcheck is set and the page has new or re-cited claims with a linked source, the brief ends by handing the
@@ -848,11 +860,10 @@ def coldread_cmd(wiki: Path, page: str, factcheck: bool = True) -> str:
     if change.get('new') and not change.get('whole'):  # on an edited page the writer owns only its new text
         parts += ['--- NEW OR CHANGED TEXT ---', '\n'.join(f'- {s["text"]}' for s in change['new'])]
     parts.append('--- END ---')
-    claims = change.get('claims', []) if factcheck else []
-    if any(any(s['key'] for s in c['sources']) for c in claims) or (factcheck and change.get('uncited')):
+    if factcheck and any(_checkable(change, flagged)):
         parts.append(
             'Next: this page also has claims to fact-check. Write your cold-read sections first. Only after that, run '
-            f'`uv run "{Path(__file__).resolve()}" factcheck -w "{wiki}" "{rel}"` and follow its output. '
+            f'`uv run "{Path(__file__).resolve()}" factcheck{" --flagged" if flagged else ""} -w "{wiki}" "{rel}"` and follow its output. '
             'Your final message is your cold-read sections exactly as you first wrote them, then the fact check\'s '
             'Verdicts and Uncited sections.'
         )
@@ -914,20 +925,72 @@ def _sentences(text: str, page: str) -> tuple[list[dict[str, object]], dict[str,
     return sentences, defs
 
 
-def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
-    """Compare every non-reserved page with the last commit, sentence by sentence and wiki-wide, so moved text is not new.
+def _text_id(text: str) -> str:
+    """The id of a sentence as a reader sees it: recorded once it has been cold-read."""
+    return hashlib.sha256(f't\0{text}'.encode()).hexdigest()[:8]
 
-    Returns per page the words in sentences absent from the last commit, the cited sentences (claims) whose text
-    or footnote definitions are new, the new sentences (new), and those of them that cite nothing (uncited). A page is
-    new when its path is not in the last commit and most of its prose is new, so a moved page is not. Each claim source carries its key: the footnote's first link target or bare URL,
-    or None when it has neither (a fact-checker could not open it).
 
-    A draft (`status: draft` now, or at the last commit and promoted since) has never passed review, so all of its prose
-    counts as new and `whole` names why the whole page is reviewed ('new page' or 'draft'), unless it was already a draft
-    at the last commit and is edited without being promoted (`stays_draft`): then only the edit is compared, and the
-    page waits for a whole review. `changed` says whether the file differs from the last commit.
+def _claim_id(text: str, sources: tuple[str, ...]) -> str:
+    """The id of a sentence with its footnote definitions (none when uncited): recorded once it has been fact-checked."""
+    return hashlib.sha256('\0'.join(('c', text, *sources)).encode()).hexdigest()[:8]
+
+
+def _page_ids(text: str, page: str) -> list[str]:
+    """Every text and claim id on a page, in reading order."""
+    sentences, defs = _sentences(text, page)
+    return list(dict.fromkeys(
+        i for s in sentences for i in (_text_id(s['text']), _claim_id(s['text'], tuple(defs.get(r, '') for r in s['refs'])))
+    ))
+
+
+def _read_lock(wiki: Path) -> tuple[dict[str, list[str]], set[str], set[str]] | None:
+    """Read podarcis.lock as (ids per page, reviewed ids, flagged ids), or None when the wiki has none.
+
+    Each line is `<page>: <id> <id> !<id>`; `!` marks a claim a fact check flagged and nobody has fixed. Ids count
+    wiki-wide, so moved text stays reviewed. In a merge conflict both sides count, since each side's text did pass
+    review, and a claim either side flags stays flagged.
     """
-    status = lambda text: text.startswith('---') and (m := STATUS_RE.search(text.split('\n---', 1)[0])) and m.group(1)
+    try:
+        text = (wiki / LOCK_NAME).read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return None
+    pages: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        page, sep, ids = line.rpartition(': ')
+        if sep and not line.startswith('#'):
+            pages.setdefault(page, []).extend(i for i in ids.split() if re.fullmatch(r'!?[0-9a-f]{8}', i))
+    every = {i for ids in pages.values() for i in ids}
+    flagged = {i[1:] for i in every if i.startswith('!')}
+    return pages, {i for i in every if not i.startswith('!')} - flagged, flagged
+
+
+def _write_lock(wiki: Path, reviewed: set[str], flagged: set[str], rewrite: set[str]) -> None:
+    """Write podarcis.lock from the pages as they are now. Pages not in rewrite keep the ids they had, so recording one
+    page does not drop text that another page's unfinished edit has removed for the moment."""
+    old = (_read_lock(wiki) or ({}, set(), set()))[0]
+    lines = []
+    for path in iter_markdown_files(wiki):
+        if path.name in RESERVED:
+            continue
+        rel = path.relative_to(wiki).as_posix()
+        ids = _page_ids(path.read_text(encoding='utf-8', errors='replace'), rel)
+        if rel not in rewrite:
+            ids = list(dict.fromkeys([*(i.lstrip('!') for i in old.get(rel, [])), *ids]))
+        marked = [f'!{i}' if i in flagged else i for i in ids if i in flagged or i in reviewed]
+        if marked:
+            lines.append(f'{rel}: {" ".join(marked)}\n')
+    tmp = wiki / f'.{LOCK_NAME}.tmp'
+    tmp.write_text(LOCK_HEADER + ''.join(sorted(lines)), encoding='utf-8')
+    tmp.replace(wiki / LOCK_NAME)
+
+
+def _page_status(text: str) -> str:
+    m = STATUS_RE.search(text.split('\n---', 1)[0]) if text.startswith('---') else None
+    return m.group(1) if m else ''
+
+
+def _head_texts(wiki: Path) -> dict[str, str]:
+    """The text of every non-reserved page at the last commit."""
     git = lambda *a, **kw: subprocess.run(['git', '-C', str(wiki), *a], capture_output=True, check=False, **kw)
     prefix = git('rev-parse', '--show-prefix', text=True)
     if prefix.returncode != 0:
@@ -937,20 +1000,37 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
         if n.endswith('.md') and Path(n).name not in RESERVED
         and not any(part.startswith('.') for part in Path(n).parts)
     ]
-    base_text: set[str] = set()
-    base_claims: set[tuple[str, tuple[str, ...]]] = set()
-    head_texts: dict[str, str] = {}
+    texts: dict[str, str] = {}
     out = git('cat-file', '--batch', input=''.join(f'HEAD:{prefix.stdout.strip()}{n}\n' for n in names).encode()).stdout
     pos = 0
     for name in names:
         header_end = out.index(b'\n', pos)
         size = int(out[pos:header_end].split()[2])
-        head_texts[name] = out[header_end + 1:header_end + 1 + size].decode('utf-8', 'replace')
-        sentences, defs = _sentences(head_texts[name], name)
+        texts[name] = out[header_end + 1:header_end + 1 + size].decode('utf-8', 'replace')
         pos = header_end + size + 2
-        for s in sentences:
-            base_text.add(s['text'])
-            base_claims.add((s['text'], tuple(defs.get(r, '') for r in s['refs'])))
+    return texts
+
+
+def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
+    """Find the text on every non-reserved page that has not passed review, sentence by sentence and wiki-wide, so moved
+    text is not new. What passed review is what podarcis.lock records or, in a wiki without one, the last commit.
+
+    Returns per page the words in new sentences, the cited sentences (claims) whose text or footnote definitions are
+    new, the new sentences (new), and the uncited ones not fact-checked yet (uncited). Claims and uncited sentences carry
+    their id and whether an earlier fact check flagged them. Each claim source carries its key: the footnote's first link
+    target or bare URL, or None when it has neither (a fact-checker could not open it). `whole` names why the whole page
+    is reviewed, or is None when only an edit is: with a lock, 'page' when most of its text is new.
+
+    Without a lock, a page is a 'new page' when its path is not in the last commit and most of its prose is new. A draft
+    (`status: draft` now, or at the last commit and promoted since) has never passed review, so all of its prose counts
+    as new ('draft'), unless it was already a draft at the last commit and is edited without being promoted
+    (`stays_draft`): then only the edit is compared, and the page waits for a whole review. `changed` says whether the
+    file differs from the last commit; with a lock, commits do not matter and it is always True.
+    """
+    lock = _read_lock(wiki)
+    head_texts = _head_texts(wiki) if lock is None else {}
+    reviewed = lock[1] if lock else {i for name, text in head_texts.items() for i in _page_ids(text, name)}
+    flagged = lock[2] if lock else set()
 
     changes: dict[str, dict[str, object]] = {}
     for path in iter_markdown_files(wiki):
@@ -959,32 +1039,147 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
         rel = path.relative_to(wiki).as_posix()
         text = path.read_text(encoding='utf-8', errors='replace')
         sentences, defs = _sentences(text, rel)
-        changed = head_texts.get(rel) != text
-        was_draft, is_draft = status(head_texts.get(rel, '')) == 'draft', status(text) == 'draft'
-        stays_draft = was_draft and is_draft and changed
-        draft = (was_draft or is_draft) and not stays_draft
-        seen_text, seen_claims = (set(), set()) if draft else (base_text, base_claims)
-        claims = []
+        is_draft = _page_status(text) == 'draft'
+        changed, stays_draft, draft = True, False, False
+        if lock is None:
+            changed = head_texts.get(rel) != text
+            was_draft = _page_status(head_texts.get(rel, '')) == 'draft'
+            stays_draft = was_draft and is_draft and changed
+            draft = (was_draft or is_draft) and not stays_draft
+        seen = set() if draft else reviewed
+        claims: dict[str, dict[str, object]] = {}  # by id: a sentence repeated on the page is checked once
+        uncited: dict[str, dict[str, object]] = {}
         for s in sentences:
             sources = tuple(defs.get(r, '') for r in s['refs'])
-            if s['refs'] and (s['text'], sources) not in seen_claims:
-                keys = [re.search(r'\]\(([^)\s]+)\)', d) or HTTP_URL_RE.search(d) for d in sources]
-                claims.append({**s, 'sources': [
-                    {'ref': r, 'text': d, 'key': k and k.group(k.lastindex or 0)} for r, d, k in zip(s['refs'], sources, keys)
-                ]})
-        new_words = sum(len(t.split()) for t in {s['text'] for s in sentences} - seen_text)
-        is_new = rel not in names and new_words * 2 > sum(len(s['text'].split()) for s in sentences)
+            cid = _claim_id(s['text'], sources)
+            if cid in seen:
+                continue
+            item = {**s, 'id': cid, 'flagged': cid in flagged}
+            if not s['refs']:
+                uncited.setdefault(cid, item)
+                continue
+            keys = [re.search(r'\]\(([^)\s]+)\)', d) or HTTP_URL_RE.search(d) for d in sources]
+            claims.setdefault(cid, {**item, 'sources': [
+                {'ref': r, 'text': d, 'key': k and k.group(k.lastindex or 0)} for r, d, k in zip(s['refs'], sources, keys)
+            ]})
+        new = [s for s in sentences if _text_id(s['text']) not in seen]
+        new_words = sum(len(t.split()) for t in {s['text'] for s in new})
+        mostly_new = new_words * 2 > sum(len(s['text'].split()) for s in sentences)
+        if lock:
+            whole = 'page' if mostly_new else None
+        else:
+            whole = 'new page' if rel not in head_texts and mostly_new else 'draft' if draft else None
         changes[rel] = {
-            'whole': 'new page' if is_new else 'draft' if draft else None,
+            'whole': whole,
             'changed': changed,
+            'draft': is_draft,
             'stays_draft': stays_draft,
             'new_words': new_words,
-            'new': [s for s in sentences if s['text'] not in seen_text],
-            'claims': claims,
-            'uncited': [s for s in sentences if not s['refs'] and s['text'] not in seen_text],
+            'new': new,
+            'claims': list(claims.values()),
+            'uncited': list(uncited.values()),
             'glossary': read_glossary(path) is not None,
         }
     return changes
+
+
+def _checkable(change: dict[str, object], flagged: bool = False) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """The claims with a source to open and the uncited sentences a fact check of this page covers. Those an earlier fact
+    check flagged are left out unless flagged is set: checking the same text again would only repeat the verdict."""
+    claims = [c for c in change.get('claims', []) if any(s['key'] for s in c['sources']) and (flagged or not c['flagged'])]
+    # Glossary definitions cite nothing by design.
+    uncited = [] if change.get('glossary') else [u for u in change.get('uncited', []) if flagged or not u['flagged']]
+    return claims, uncited
+
+
+def pending_reviews(wiki: Path, coldread: bool = True, factcheck: bool = True) -> dict[str, dict[str, object]]:
+    """Per page with text that has not passed review: the words to cold-read, the statements to fact-check, and those a
+    fact check flagged, counting only the reads that are switched on. Empty in a wiki without podarcis.lock."""
+    pending: dict[str, dict[str, object]] = {}
+    if not (wiki / LOCK_NAME).is_file():
+        return pending
+    for page, change in _review_changes(wiki).items():
+        claims, uncited = _checkable(change, flagged=True)
+        items = [*claims, *uncited] if factcheck else []
+        counts = {
+            'words': change['new_words'] if coldread and not change['glossary'] else 0,
+            'statements': sum(not i['flagged'] for i in items),
+            'flagged': sum(i['flagged'] for i in items),
+        }
+        if any(counts.values()):
+            pending[page] = {**counts, 'draft': change['draft']}
+    return pending
+
+
+def _pending_text(p: dict[str, object]) -> str:
+    n = lambda k, w: f'{k} {w}{"s" if k != 1 else ""}'
+    return ', '.join(x for x in (
+        p['words'] and f'{n(p["words"], "word")} not cold-read',
+        p['statements'] and f'{n(p["statements"], "statement")} not fact-checked',
+        p['flagged'] and f'{n(p["flagged"], "statement")} flagged by a fact check and not fixed',
+    ) if x)
+
+
+def init_lock_cmd(wiki: Path) -> dict[str, object]:
+    """Start podarcis.lock in an existing wiki: text committed on pages that are not drafts counts as reviewed."""
+    wiki = wiki.resolve()
+    if (wiki / LOCK_NAME).exists():
+        raise ValueError(f'{wiki / LOCK_NAME} already exists.')
+    if _lock_deleted(wiki):
+        raise ValueError(f'{LOCK_NAME} was deleted from this wiki; restore it from Git instead of starting a new one, '
+                         'which would count unreviewed text as reviewed.')
+    reviewed = {i for name, text in _head_texts(wiki).items() if _page_status(text) != 'draft' for i in _page_ids(text, name)}
+    _write_lock(wiki, reviewed, set(), set())
+    ignored = subprocess.run(['git', '-C', str(wiki), 'check-ignore', '-q', LOCK_NAME], capture_output=True, check=False)
+    return {'pending': pending_reviews(wiki), 'ignored': ignored.returncode == 0}
+
+
+def _lock_deleted(wiki: Path) -> bool:
+    """Whether Git history has a podarcis.lock that is gone (a shallow clone sees only its own commits)."""
+    if (wiki / LOCK_NAME).exists() or shutil.which('git') is None:
+        return False
+    log = subprocess.run(['git', '-C', str(wiki), 'log', '-1', '--format=%H', '--', LOCK_NAME],
+                         capture_output=True, text=True, check=False)
+    return log.returncode == 0 and bool(log.stdout.strip())
+
+
+def reviewed_cmd(
+    wiki: Path, pages: list[str], flagged: list[str] | None = None, cleared: list[str] | None = None,
+    coldread: bool = True, factcheck: bool = True,
+) -> dict[str, dict[str, object]]:
+    """Record in podarcis.lock that the text now on these pages passed review, except the flagged claim ids.
+
+    A flagged claim stays flagged, however often its page is recorded, until its text changes or cleared names it. Only
+    the reads that are switched on are recorded. Without pages it only rewrites the file, which resolves a merge
+    conflict in it. Returns what is still pending on each page given.
+    """
+    wiki = wiki.resolve()
+    lock = _read_lock(wiki)
+    if lock is None:
+        raise ValueError(f'{wiki} has no {LOCK_NAME}; start it with `reviewed --init`.')
+    _, done, open_ids = lock
+    flagged, cleared = set(flagged or []), set(cleared or [])
+    texts: set[str] = set()
+    claims: set[str] = set()
+    for page in pages:
+        path = wiki / page
+        if not path.is_file() or path.suffix != '.md' or path.name in RESERVED:
+            raise ValueError(f'{page} is not a concept page of this wiki; name the pages you had reviewed.')
+        sentences, defs = _sentences(path.read_text(encoding='utf-8', errors='replace'), page)
+        texts |= {_text_id(s['text']) for s in sentences}
+        claims |= {_claim_id(s['text'], tuple(defs.get(r, '') for r in s['refs'])) for s in sentences}
+    unknown = (flagged | cleared) - claims
+    if unknown:
+        raise ValueError(f'No statement on {", ".join(pages) or "any page given"} has the id {", ".join(sorted(unknown))}. '
+                         'Record verdicts before you edit the page: an edited sentence gets a new id.')
+    if factcheck:
+        open_ids = (open_ids - cleared) | flagged
+        done = (done | claims) - open_ids
+    if coldread:
+        done |= texts
+    _write_lock(wiki, done, open_ids, set(pages))
+    pending = pending_reviews(wiki, coldread, factcheck)
+    return {page: pending.get(page, {}) for page in pages}
 
 
 REVIEW_STEPS = """\
@@ -995,6 +1190,17 @@ Next:
 4. Settle the frontmatter `status` of each listed page not marked `(stays draft)`: `stable` (or no `status` line, which means the same) when no fact-check issue (`unreachable` claims included) or cold-read misreading is left open, else `draft`. Claims not fact-checked because their footnote has no link, `Outside this edit` notes, and cold-read suggestions skipped to respect wiki conventions do not count as open. Mark any page you could not review `draft`.
 5. In your final report, list each page left `draft` with what stays open on it, and any claims not fact-checked.
 6. Commit, as below.
+"""
+
+LOCK_REVIEW_STEPS = """\
+Next:
+1. Spawn one fresh subagent (not a fork of you; it must not edit the wiki) per page above, never a separate one for a fact check that page's message already hands on, all in parallel, each given only its message (the quoted line) verbatim. Never run those commands yourself, and ask each reviewer for its results only, never for the command's output: that output holds the reviewers' rubrics, which must stay out of the writer's context.
+2. As soon as a page's reviewer returns, and before you edit that page, record its verdicts: `{reviewed} <page> --flagged <id>,<id>` with the ids of every verdict other than `supported` or `ok` (leave `--flagged` out when there are none). Everything not flagged then counts as reviewed and is not read again. Never record a page no reviewer has read; one listed only for claims whose footnote has no link needs no reviewer.
+3. Fix the page in one pass: apply the cold-read suggestions that improve clarity without violating the wiki's conventions or adding uncited facts, and fix every flagged statement, never deleting a cited fact that holds or adding an uncited one: weaken an `overstated` claim to what the source says, correct a `wrong_locator`, remove or re-source a `contradicted` or `not_found` one, cite or remove a `needs_source` sentence, and narrow an `overreach` one to what the evidence supports, marked as an inference, or remove it. Fix the page if the teach-back misstates its point; leave `unreachable` claims and any `Outside this edit` notes for your report.
+4. Run `check` on the pages you fixed. If every fix stays within what its verdict asked, record the page again with `{reviewed} <page>`; statements you left alone stay flagged. If you cited a new source or rewrote a claim beyond its verdict, first spawn one more fresh reviewer for that page with the message "Run `{factcheck} <page>` and follow its output.", which covers only the rewritten statements, and record its verdicts as in step 2.
+5. Settle each page's frontmatter `status`: `stable` (or no `status` line, which means the same) when `reviewed` says nothing is left on it and no cold-read misreading is open, else `draft`.
+6. In your final report, list each page left `draft` with what stays open on it, and any claims not fact-checked.
+7. Commit, as below.
 """
 
 COMMIT_STEP = f"""\
@@ -1016,30 +1222,39 @@ def review_cmd(
     two reads off (config `subagents`); pages left unreviewed that way are listed as disabled. With paths, only pages
     at or under them are listed, so uncommitted edits that are not yours stay out of the review; drafts there are listed
     for a whole review even when unchanged, which is how a draft gets reviewed for promotion.
+
+    With podarcis.lock, committed text that has not passed review counts as well. Naming a page also checks again the
+    statements an earlier fact check flagged; without paths, drafts that are already pushed are listed as backlog only.
     """
     wiki = wiki.resolve()
+    locked = (wiki / LOCK_NAME).is_file()
+    unpushed = _git_unpushed(wiki) if locked and not paths else None
     script = Path(__file__).resolve()
     tasks: list[dict[str, object]] = []
     for page, change in _review_changes(wiki).items():
         if not change['changed'] and not paths:
             continue
-        claims = change['claims']
-        if not change['new_words'] and not claims:
-            continue
-        checkable = sum(any(s['key'] for s in c['sources']) for c in claims)
+        claims, uncited = _checkable(change, flagged=bool(paths))
+        checkable = len(claims)
+        unlinked = sum(not any(s['key'] for s in c['sources']) for c in change['claims'])
         wants_cold = bool(change['new_words']) and not change['glossary']
-        wants_fact = bool(checkable or (change['uncited'] and not change['glossary']))  # glossary definitions cite nothing by design
+        wants_fact = bool(claims or uncited)
+        if unpushed is not None and change['draft'] and page not in unpushed:
+            if wants_cold or wants_fact:
+                tasks.append({'page': page, 'task': 'backlog'})
+            continue
         cold, fact = wants_cold and coldread, wants_fact and factcheck
-        run = lambda cmd: f'Run `uv run "{script}" {cmd} -w "{wiki}" "{page}"` and follow its output.'
+        again = ' --flagged' if fact and any(i['flagged'] for i in (*claims, *uncited)) else ''
+        run = lambda cmd: f'Run `uv run "{script}" {cmd}{again} -w "{wiki}" "{page}"` and follow its output.'
         if cold:  # the cold-read brief hands on the fact check unless it is switched off
             tasks.append({'page': page, 'task': 'coldread', 'whole': change['whole'], 'stays_draft': change['stays_draft'], 'new_words': change['new_words'], 'claims': checkable if fact else 0,
-                          'uncited': len(change['uncited']) if fact else 0, 'message': run('coldread' if fact else 'coldread --no-factcheck')})
+                          'uncited': len(uncited) if fact else 0, 'message': run('coldread' if fact else 'coldread --no-factcheck')})
         elif fact:
-            tasks.append({'page': page, 'task': 'factcheck', 'stays_draft': change['stays_draft'], 'claims': checkable, 'uncited': len(change['uncited']), 'message': run('factcheck')})
+            tasks.append({'page': page, 'task': 'factcheck', 'stays_draft': change['stays_draft'], 'claims': checkable, 'uncited': len(uncited), 'message': run('factcheck')})
         if (wants_cold and not coldread) or (wants_fact and not factcheck):
             tasks.append({'page': page, 'task': 'disabled', 'reads': [r for r, w, on in (('cold read', wants_cold, coldread), ('fact check', wants_fact, factcheck)) if w and not on]})
-        if len(claims) > checkable:
-            tasks.append({'page': page, 'task': 'unchecked', 'claims': len(claims) - checkable})
+        if unlinked:
+            tasks.append({'page': page, 'task': 'unchecked', 'claims': unlinked})
     if paths:
         tasks = _filter_report({'errors': [], 'warnings': tasks, 'stats': {}}, wiki, paths)['warnings']
     return tasks
@@ -1051,6 +1266,7 @@ GIT_HOWTO = 'Git counts go stale: before reusing the line in a later answer, tak
 
 def footer_line(
     name: str, errors: int = 0, updated_from: str | None = None, git: dict | None = None, committing: bool = False,
+    unreviewed: int = 0,
 ) -> str:
     """The branded line that ends an answer; the agent fills in the pages and sources it consulted.
 
@@ -1061,14 +1277,16 @@ def footer_line(
     else:
         counts = [f'{git[k]} {label}' for k, label in (('dirty_count', 'uncommitted'), ('ahead', 'to push')) if git[k]] if git else []
     state = f' · Git: {", ".join(counts)}' if counts else ''
+    review = f' · Unreviewed: {unreviewed} page{"s" if unreviewed != 1 else ""}' if unreviewed else ''
     status = f' · Status: {errors} check error{"s" if errors != 1 else ""}' if errors else ''
     updated = f' (updated from {updated_from}, [what\'s new]({CHANGES_URL}))' if updated_from else ''
-    return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{state}{status}_'
+    return f'> 🦎  _**Podarcis {VERSION}**{updated} | {name} · Consulted: <pages>, <sources>{state}{review}{status}_'
 
 
-def factcheck_cmd(wiki: Path, page: str) -> str:
+def factcheck_cmd(wiki: Path, page: str, flagged: bool = False) -> str:
     """Build a fact-checker's brief: its instructions, the page's new or re-cited claims that cite a linked source, and its
-    new uncited sentences, so an inference that outruns the cited evidence cannot pass by carrying no footnote."""
+    new uncited sentences, so an inference that outruns the cited evidence cannot pass by carrying no footnote. With flagged, it also lists again
+    the statements an earlier fact check flagged."""
     wiki = wiki.resolve()
     path = Path(page).expanduser()
     path = (path if path.is_absolute() else wiki / path).resolve()
@@ -1076,13 +1294,13 @@ def factcheck_cmd(wiki: Path, page: str) -> str:
         raise FileNotFoundError(f'Page not found in wiki: {page}.')
     rel = path.relative_to(wiki).as_posix()
     change = _review_changes(wiki).get(rel, {})
-    claims = [c for c in change.get('claims', []) if any(s['key'] for s in c['sources'])]
-    if not claims and not change.get('uncited'):
-        raise ValueError(f'{rel} has no new claims with a linked source or new uncited sentences since the last commit.')
+    claims, new_uncited = _checkable(change, flagged)
+    if not claims and not new_uncited:
+        raise ValueError(f'{rel} has no new claims with a linked source or new uncited sentences since its last review.')
 
     items: list[str] = []
-    for n, claim in enumerate(claims, 1):
-        lines = [f'{n}. "{claim["marked"]}"']
+    for claim in claims:
+        lines = [f'{claim["id"]}. "{claim["marked"]}"']
         if claim['before']:
             lines.append(f'   Preceded by: "{claim["before"]}"')
         for s in claim['sources']:
@@ -1109,8 +1327,8 @@ def factcheck_cmd(wiki: Path, page: str) -> str:
     meta = read_front_matter(path)[0] or {}
     title = str(meta.get('title') or path.stem.replace('_', ' '))
     uncited = [
-        f'U{n}. "{s["marked"]}"' + (f'\n   Preceded by: "{s["before"]}"' if s['before'] else '')
-        for n, s in enumerate(change.get('uncited', []), 1)
+        f'{s["id"]}. "{s["marked"]}"' + (f'\n   Preceded by: "{s["before"]}"' if s['before'] else '')
+        for s in new_uncited
     ]
     if uncited:
         items += ['--- UNCITED NEW SENTENCES ---', *uncited]
@@ -1529,6 +1747,7 @@ def open_cmd(
             topics_missing = True
         elif info['description'] != WIKI_DESCRIPTION.format(topics=info['topics']):
             _write_wiki_skill(reg_name, wiki, read_only)
+    pending = pending_reviews(wiki, **cfg['subagents'])
     report = check_cmd(
         wiki,
         int(cfg['max_words']),
@@ -1539,7 +1758,7 @@ def open_cmd(
         max_list_item_words=int(cfg['max_list_item_words']),
         ignore_warnings=cfg['ignore_warnings'],
         error_on_warnings=cfg['error_on_warnings'],
-        types=cfg['types'],
+        types=cfg['types'], subagents=cfg['subagents'], pending=pending,
     )
     if config_warnings:
         report['warnings'] = config_warnings + report['warnings']
@@ -1591,9 +1810,17 @@ def open_cmd(
     else:
         if git is not None and not git['has_remote']:
             steps.append(f'No remote: when you finish, offer to connect one with: git -C "{wiki}" remote add origin <url>')
+        if git is not None and not (wiki / LOCK_NAME).exists() and not _lock_deleted(wiki) and any(
+            p.name not in RESERVED for p in iter_markdown_files(wiki)
+        ):
+            steps.append(f'No {LOCK_NAME}, so every edit is reviewed before its commit: after answering, offer once to start one, which '
+                         f'moves reviews to before a push and never repeats them: uv run "{script}" reviewed --init -w "{wiki}"')
+    edited = [page for page, p in pending.items() if not p['draft']]
+    result['unreviewed'] = {'pages': edited, 'drafts': len(pending) - len(edited)}
     result['next'] = steps
-    result['footer'] = footer_line(reg_name or wiki.name, updated_from=(result['update'] or {}).get('updated_from'), git=git)
-    items = index_cmd(wiki)
+    result['footer'] = footer_line(reg_name or wiki.name, updated_from=(result['update'] or {}).get('updated_from'), git=git,
+                                   unreviewed=len(edited))
+    items = index_cmd(wiki, pending=pending)
     if len(items) <= OPEN_INDEX_LIMIT:
         result['index'] = items
         result['index_truncated'] = False
@@ -1659,10 +1886,13 @@ def check_cmd(
     error_on_warnings: list[str] | None = None,
     types: list[str] | None = None,
     render_timelines: bool = False,
+    subagents: dict[str, bool] | None = None,
+    pending: dict[str, dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Validate OKF conformance, citations, relative links, anchors, and Wikipedia-style health.
 
-    With render_timelines, redraw the SVG of every timeline table whose table changed, instead of warning.
+    With render_timelines, redraw the SVG of every timeline table whose table changed, instead of warning. pending is
+    what pending_reviews returns for the reads in subagents, when the caller already has it.
     """
     if not wiki.is_dir():
         raise FileNotFoundError(f'Wiki directory not found: {wiki}.')
@@ -2247,6 +2477,20 @@ def check_cmd(
                     'message': f'Footnote [^{fid}] URL {reason}: {url}',
                 })
 
+    # The review gate: a page says it is a draft, or its text has passed review. It reads the lock and runs no agent.
+    for page, p in (pending_reviews(wiki, **(subagents or {})) if pending is None else pending).items():
+        if not p['draft']:
+            warnings.append({'code': 'unreviewed_claims', 'page': page,
+                             'message': f'{_pending_text(p)}. Run `review` before a push or merge, or mark the page `status: draft`.'})
+    lock_path = wiki / LOCK_NAME
+    if lock_path.is_file():
+        if re.search(r'^(?:<{7}|={7}|>{7})', lock_path.read_text(encoding='utf-8', errors='replace'), re.M):
+            errors.append({'code': 'lock_conflict', 'page': LOCK_NAME,
+                           'message': 'Merge conflict: run `reviewed` without pages, which keeps the reviews of both sides, then `git add` it.'})
+    elif 'unreviewed_claims' in (error_on_warnings or []) or _lock_deleted(wiki):
+        errors.append({'code': 'lock_missing', 'page': LOCK_NAME,
+                       'message': 'Without it unreviewed text goes unnoticed. Restore it from Git; if this wiki never had one, run `reviewed --init`.'})
+
     # Wiki-level codes from podarcis.yaml, plus per-page codes from each page's frontmatter.
     wiki_codes = {key: {s.strip() for s in (vals or []) if s.strip()}
                   for key, vals in (('ignore_warnings', ignore_warnings), ('error_on_warnings', error_on_warnings))}
@@ -2297,6 +2541,13 @@ def _git_changed(wiki: Path) -> list[str]:
         skip = entry[0] in 'RC'  # rename/copy: the next entry is the old path
         paths.append(entry[3:].removeprefix(prefix.stdout.strip()))
     return paths
+
+
+def _git_unpushed(wiki: Path) -> set[str] | None:
+    """Wiki-relative paths that differ from the upstream branch, uncommitted ones included, or None without an upstream."""
+    diff = subprocess.run(['git', '-C', str(wiki), 'diff', '--name-only', '-z', '--relative', '@{u}', '--', '.'],
+                          capture_output=True, text=True, check=False)
+    return {*filter(None, diff.stdout.split('\0')), *_git_changed(wiki)} if diff.returncode == 0 else None
 
 
 def _filter_report(report: dict[str, object], wiki: Path, paths: list[str]) -> dict[str, object]:
@@ -2391,9 +2642,10 @@ def main() -> None:
     p_cold = commands.add_parser('coldread', help="Print a cold reader's brief for one page (run by the reader subagent)")
     p_cold.add_argument('page', help='Wiki-relative or absolute page path')
     p_cold.add_argument('--no-factcheck', action='store_true', help='Omit the fact check the brief hands on after the cold read')
+    p_cold.add_argument('--flagged', action='store_true', help='Hand on the statements an earlier fact check flagged as well')
     p_cold.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
 
-    p_review = commands.add_parser('review', help='List the cold reads and fact checks uncommitted edits need')
+    p_review = commands.add_parser('review', help='List the cold reads and fact checks that text which has not passed review needs')
     p_review.add_argument('paths', nargs='*', help='Optional relative files or folders: review only these pages')
     p_review.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
 
@@ -2401,6 +2653,15 @@ def main() -> None:
     p_fact = commands.add_parser('factcheck', help="Print a fact-checker's brief for one page (run by the checker subagent)")
     p_fact.add_argument('page', help='Wiki-relative or absolute page path')
     p_fact.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
+
+    p_fact.add_argument('--flagged', action='store_true', help='List again the statements an earlier fact check flagged')
+
+    p_done = commands.add_parser('reviewed', help=f'Record in {LOCK_NAME} that pages passed review')
+    p_done.add_argument('pages', nargs='*', help=f'Pages a reviewer has read; without any, only rewrite {LOCK_NAME} (resolves a merge conflict in it)')
+    p_done.add_argument('--flagged', default='', help='Comma-separated ids of the statements whose verdict was not supported or ok')
+    p_done.add_argument('--cleared', default='', help='Comma-separated ids of statements flagged earlier that a new fact check supports')
+    p_done.add_argument('--init', action='store_true', help=f'Start {LOCK_NAME} in an existing wiki, counting committed pages that are not drafts as reviewed')
+    p_done.add_argument('-w', '--wiki', default=None, help='Registered wiki name or path (optional inside a wiki, or when a path argument leads into one)')
 
     p_mv = commands.add_parser(
         'mv', help='Move page(s) or folder(s), rewriting links and index.md entries',
@@ -2507,6 +2768,10 @@ def main() -> None:
                     if h['error_codes'] else ''
                 )
                 print(f'health: {h["pages"]} pages | {h["errors"]} errors{err_detail} | {h["warnings"]} warnings')
+                un = st['unreviewed']
+                if un['pages'] or un['drafts']:
+                    print(f'unreviewed: pages with edits no review has passed: {len(un["pages"])} | drafts: {un["drafts"]} '
+                          '(say so when an answer rests on one)')
                 for step in st['next']:
                     print(f'next: {step}')
                 if 'index' in st:
@@ -2533,7 +2798,8 @@ def main() -> None:
                     sys.exit(1)
         elif args.command == 'index':
             wiki_path, sub = wiki_and_paths([args.path] if args.path else [])
-            items = index_cmd(wiki_path, subpath=next(iter(sub), None))
+            items = index_cmd(wiki_path, subpath=next(iter(sub), None),
+                              pending=pending_reviews(wiki_path, **load_config(cfg_path, wiki_path)['subagents']))
             if args.json:
                 print(json.dumps(items, ensure_ascii=False, indent=2))
             else:
@@ -2541,10 +2807,31 @@ def main() -> None:
                     print(index_line(item))
         elif args.command == 'coldread':
             wiki_path, (page,) = wiki_and_paths([args.page])
-            print(coldread_cmd(wiki_path, page, factcheck=not args.no_factcheck), end='')
+            print(coldread_cmd(wiki_path, page, factcheck=not args.no_factcheck, flagged=args.flagged), end='')
         elif args.command == 'factcheck':
             wiki_path, (page,) = wiki_and_paths([args.page])
-            print(factcheck_cmd(wiki_path, page), end='')
+            print(factcheck_cmd(wiki_path, page, flagged=args.flagged), end='')
+        elif args.command == 'reviewed':
+            wiki_path, pages = wiki_and_paths(args.pages)
+            if any(i['read_only'] and Path(i['path']).expanduser().resolve() == wiki_path.resolve() for i in load_registry().values()):
+                raise ValueError('This wiki is read-only.')
+            if args.init:
+                if pages or args.flagged or args.cleared:
+                    raise ValueError('--init takes no pages or ids.')
+                res = init_lock_cmd(wiki_path)
+                print(f'started {wiki_path / LOCK_NAME}: committed pages that are not drafts count as reviewed; '
+                      f'{len(res["pending"])} pages (drafts and uncommitted edits) still need a review')
+                if res['ignored']:
+                    print(f'WARN: .gitignore excludes {LOCK_NAME}; un-ignore it, or reviews are lost outside this folder')
+                print(f'next: commit {LOCK_NAME}')
+            else:
+                ids = lambda text: [i for i in re.split(r'[,\s]+', text) if i]
+                sub = load_config(cfg_path, wiki_path)['subagents']
+                done = reviewed_cmd(wiki_path, pages, ids(args.flagged), ids(args.cleared), **sub)
+                for page, left in done.items():
+                    print(f'{page}: {_pending_text(left)}; keep it draft until fixed' if left else f'{page}: nothing left to review')
+                if not done:
+                    print(f'rewrote {wiki_path / LOCK_NAME}')
         elif args.command == 'review':
             wiki_path, paths = wiki_and_paths(args.paths)
             sub = load_config(cfg_path, wiki_path)['subagents']
@@ -2565,7 +2852,18 @@ def main() -> None:
             unchecked = [f'{t["page"]} ({t["claims"]})' for t in tasks if t['task'] == 'unchecked']
             if unchecked:
                 print(f'claims not fact-checked (footnote has no link): {", ".join(unchecked)}')
-            if any(t['task'] in ('coldread', 'factcheck') for t in tasks):
+            backlog = [t['page'] for t in tasks if t['task'] == 'backlog']
+            if backlog:
+                print(f'drafts pushed earlier, not listed (name one to review it): {len(backlog)}')
+            locked = (wiki_path / LOCK_NAME).is_file()
+            spawn = sum(t['task'] in ('coldread', 'factcheck') for t in tasks)
+            if locked and spawn > MAX_REVIEWERS:
+                print(f'Stop: this needs {spawn} reviewers. Tell the user, and ask which pages to review now; then run review with those pages.')
+            if locked and (spawn or unchecked):
+                script = Path(__file__).resolve()
+                print(LOCK_REVIEW_STEPS.format(reviewed=f'uv run "{script}" reviewed -w "{wiki_path}"',
+                                               factcheck=f'uv run "{script}" factcheck -w "{wiki_path}"'), end='')
+            elif spawn:
                 print(REVIEW_STEPS, end='')
             elif not disabled:
                 print('Nothing to review.')
@@ -2592,11 +2890,13 @@ def main() -> None:
                     wiki_path, int(cfg['max_words']), int(cfg['max_sections']), cfg['allowed_sources'],
                     max_pages_per_dir=int(cfg['max_pages_per_dir']), search_mode=str(cfg['search_mode']),
                     max_list_item_words=int(cfg['max_list_item_words']), ignore_warnings=cfg['ignore_warnings'],
-                    error_on_warnings=cfg['error_on_warnings'], types=cfg['types'],
+                    error_on_warnings=cfg['error_on_warnings'], types=cfg['types'], subagents=cfg['subagents'],
                 )
                 errors = len(_filter_report(report, wiki_path, changed)['errors'])
             after = ', with the git counts from the status after your commit' if dirty else ''
-            print(f'next: end your final report with this line; {FOOTER_HOWTO}{after}. {GIT_HOWTO}:\n{footer_line(name, errors, git=info, committing=dirty)}')
+            unreviewed = sum(not p['draft'] for p in pending_reviews(wiki_path, **sub).values())
+            print(f'next: end your final report with this line; {FOOTER_HOWTO}{after}. {GIT_HOWTO}:\n'
+                  f'{footer_line(name, errors, git=info, committing=dirty, unreviewed=unreviewed)}')
         elif args.command == 'mv':
             if len(args.paths) < 2:
                 parser.error('mv takes <src>... <dst>')
@@ -2649,7 +2949,7 @@ def main() -> None:
                 max_list_item_words=int(cfg['max_list_item_words']),
                 ignore_warnings=cfg['ignore_warnings'],
                 error_on_warnings=cfg['error_on_warnings'],
-                types=cfg['types'],
+                types=cfg['types'], subagents=cfg['subagents'],
                 render_timelines=not any(i['read_only'] and Path(i['path']).expanduser().resolve() == wiki_path.resolve()
                                          for i in load_registry().values()),
             )
@@ -2682,7 +2982,7 @@ def main() -> None:
                 if report['errors']:
                     print('next: fix every error above, including pre-existing ones (any error fails CI), then re-run check')
                 else:
-                    if args.changed and report['warnings'] and not args.errors_only:
+                    if args.changed and any(w['code'] != 'unreviewed_claims' for w in report['warnings']) and not args.errors_only:
                         print('next: fix the warnings in passages you wrote; leave the others for gardening and list them in your report. '
                               'Leave one only when fixing it would make the page worse, say why, and ask before suppressing it')
                     try:
@@ -2692,6 +2992,19 @@ def main() -> None:
                     if dirty:
                         w = f' -w "{args.wiki}"' if args.wiki else ''
                         scope = ''.join(f' "{p}"' for p in filter_paths)
+                    if dirty and (wiki_path / LOCK_NAME).is_file():
+                        pending = pending_reviews(wiki_path, **cfg['subagents'])
+                        print(COMMIT_STEP, end='')
+                        if pending:
+                            print(f'next: pages with text no review has passed: {len(pending)}. Commits do not wait for it: review once, before a push '
+                                  f'or merge or when the user asks, never after each edit: uv run "{Path(__file__).resolve()}" review{w}')
+                        name = next((n for n, i in load_registry().items()
+                                     if Path(i['path']).expanduser().resolve() == wiki_path.resolve()), wiki_path.resolve().name)
+                        footer = footer_line(name, git=_git_info(wiki_path), committing=True,
+                                             unreviewed=sum(not p['draft'] for p in pending.values()))
+                        print(f'next: end your final report with this line; {FOOTER_HOWTO}, with the git counts from the status after '
+                              f'your commit. {GIT_HOWTO}:\n{footer}')
+                    elif dirty:
                         print('NOT DONE: run review before you report back (it lists the reviewers to spawn and ends by committing your pages locally, '
                               f'whatever else is uncommitted): uv run "{Path(__file__).resolve()}" review{w}{scope}')
             if not report['ok']:

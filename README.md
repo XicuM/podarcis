@@ -53,13 +53,14 @@ Once installed, just talk to your agent in plain English:
 | **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml for my machine learning notes"* | Creates the folder with `index.md`, `AGENTS.md`, `podarcis.yaml`, and Git, and registers it as a [skill](#every-wiki-is-a-skill) so agents in any project can consult it. |
 | **Join a team wiki** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the wiki's health. |
 | **Follow a wiki read-only** | *"Add ~/wikis/lab as a read-only wiki"* | Only pulls and reads it; never edits, commits, or pushes. |
-| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks and reviews the result, and commits locally. |
+| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks the result, and commits locally. |
 | **Compare sources** | *"Synthesize these three papers on LoRA into one page comparing them"* | Digests each source separately (in parallel subagents if available), then writes one coherent, cited page. |
 | **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the wiki and saves the source and its version in the wiki's `AGENTS.md`, so the next sync only reads what changed. |
 | **Draw a timeline** | *"Make a timeline of the milestones of our accelerator projects"* | Writes a table of dated, cited milestones with one `Track` per line of work and a `Builds on` column for what each one takes work from; `check` draws it as an SVG figure, one lane per track, and redraws it whenever the table changes. |
 | **Ask your wiki** | *"What does my ml wiki say about attention scaling? Cite the pages"* | Answers only from the wiki, linking the pages it used; changes nothing. You rarely need to name the wiki: a question on its topics usually finds it. |
 | **Garden** | *"Garden my ml wiki: split overgrown pages and fix broken links"* | Runs the checks, splits or merges pages, and moves them with link rewriting. |
 | **Restrict sources** | *"In the lab wiki, only cite doi.org and our GitLab—no web search"* | Sets `search_mode: academic` and `allowed_sources` in `podarcis.yaml`. |
+| **Review what changed** | *"Review my ml wiki"*, or any request to push it | Has fresh subagents cold-read and fact-check all text that has not passed review yet, and fixes what they flag. |
 | **Maintain it on a schedule** | *"Set up scheduled maintenance for the lab wiki"* | Configures CI to run an unattended agent that brings in source changes and fixes what the checks report, then opens a merge request for you to review ([guide](references/maintenance.md)). |
 
 ### Updating
@@ -90,6 +91,7 @@ A wiki is a plain folder. Open it directly in Obsidian (every wiki is a valid va
 ```text
 my-wiki/
 ├── podarcis.yaml            # Marks a Podarcis wiki; optional per-wiki rules (page size limits, search policy)
+├── podarcis.lock            # Text that passed review, written by the script: commit it, never edit it
 ├── AGENTS.md                # Tells agents to load the podarcis skill; holds saved sources & wiki-specific rules
 ├── index.md                 # Entry map linking top-level concepts and topic folders
 ├── <concept>.md             # Clean snake_case concept pages with footnote citations
@@ -129,7 +131,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `topics` | none | What the wiki covers; becomes its [skill](#every-wiki-is-a-skill) description. `podarcis.yaml` only, set by `wiki add` or `wiki set --topics`. |
 | `types` | `[]` (any) | Restrict frontmatter `type` values to this list (exact match); others trigger `unknown_type`. |
 | `ignore_warnings` | `[]` | YAML list of warning codes to suppress (e.g. `[orphan_page]`, or `[title_h1]` to stop requiring a `# <title>` H1 after the frontmatter); never suppresses errors. |
-| `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI, or `[missing_type, frontmatter_missing]` to require OKF frontmatter on every page). |
+| `error_on_warnings` | `[]` | YAML list of warning codes to treat as errors, so `check` exits with code 1 (e.g. `[uncited_paragraph, disallowed_source]` for CI, `[unreviewed_claims]` to block text no review has passed, or `[missing_type, frontmatter_missing]` to require OKF frontmatter on every page). |
 | `check_updates` | `true` | Check the version on GitHub's `main` once every 24h during `open`; user config only, refused in `podarcis.yaml` (also disabled by `PODARCIS_NO_UPDATE_CHECK=1`). |
 | `source_cache_mb` | `2048` | Size cap of the paper cache in `~/.cache/podarcis/sources` (`$XDG_CACHE_HOME`); `open` deletes the least recently used papers above it. Papers without a free public copy (such as PDFs you supplied) are never deleted and don't count toward it. Lower it on shared servers. User config only, refused in `podarcis.yaml`. Deleting the folder is safe. |
 
@@ -151,11 +153,13 @@ flowchart TD
     SRC@{ shape: docs, label: "Sources: papers,<br/>docs, code" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| S
     S --> I["4. Integrate"]
     I --> V["5. Check, fix errors"]
-    V --> R@{ shape: procs, label: "<b>One subagent per edited page</b><br/>cold read, then fact check" }
-    R --> B{"Clear and<br/>supported?"}
-    B -->|no, under 3 reads| I
-    B -->|yes, or 3rd read| C["6. Commit pages"]
-    C --> P(["Report and ask to push"])
+    V --> C["6. Commit pages"]
+    C --> D{"Push, merge, or<br/>review asked?"}
+    D -->|no| a2(["Report what awaits review"])
+    D -->|yes| R@{ shape: procs, label: "7. <b>One subagent per unreviewed page</b><br/>cold read, then fact check" }
+    R --> L["Record what passed,<br/>fix what was flagged"]
+    L -->|fix cites a new source| R
+    L --> P(["Commit and push"])
     classDef sub stroke-dasharray: 6 4
     class R sub
 ```
@@ -164,8 +168,11 @@ flowchart TD
 2. **Map:** finds the pages that already cover the topic, so new knowledge extends them instead of duplicating them. A question stops here: the agent answers from the wiki and links the pages it used.
 3. **Read sources:** reads only the relevant sections and figures, from temporary copies that are never committed.
 4. **Integrate:** rewrites or creates pages, citing every claim in a footnote.
-5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then a fresh subagent, which has none of the writer's context, **cold-reads** each page with new text. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost in the new text; problems in older text are left for gardening. Then each new citation on any edited page is **fact-checked** against its source, along with each new uncited sentence, so a conclusion stronger than the sources allow cannot slip through without a footnote. The agent fixes what the reads report in one round, and gets a second fact check only when the fix cites a new source.
-6. **Commit:** commits only the files it changed, then asks before pushing.
+5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages).
+6. **Commit:** commits only the files it changed. Later edits pile up unreviewed, and answers that rest on them say so.
+7. **Review:** once, before a push or merge or when you ask. A fresh subagent, which has none of the writer's context, **cold-reads** each page with new text. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost in the new text; problems in older text are left for gardening. Then each new citation on any edited page is **fact-checked** against its source, along with each new uncited sentence, so a conclusion stronger than the sources allow cannot slip through without a footnote. The agent fixes what the reads report in one round, and gets a second fact check, of the rewritten statements only, when a fix cites a new source.
+
+`podarcis.lock` keeps a short hash of every sentence that passed review, so nothing is read twice, whether you move, squash, or rebase it. CI can then require reviews without running any: with `error_on_warnings: [unreviewed_claims]`, `check` fails on unreviewed text outside drafts. It trusts the agent to record verdicts honestly; it catches forgotten reviews, not faked ones. New wikis start with the file. In an older wiki, ask your agent to start it (`podarcis.py reviewed --init`); until then every edit is reviewed before its commit.
 
 ### Scheduled Maintenance
 

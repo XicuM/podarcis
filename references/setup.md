@@ -24,7 +24,7 @@ Install Podarcis globally (if needed) and create, clone, or register a wiki in o
 
    | `<path>` | Without `--remote` | With `--remote <url>` |
    |---|---|---|
-   | New or empty | Scaffolds `index.md`, `README.md`, `AGENTS.md`, and `podarcis.yaml` | Clones `<url>`; an empty remote gets the same scaffold |
+   | New or empty | Scaffolds `index.md`, `README.md`, `AGENTS.md`, `podarcis.yaml`, and `podarcis.lock` | Clones `<url>`; an empty remote gets the same scaffold |
    | Existing | Keeps existing files as they are | Same, and adds `<url>` as `origin` |
 
    - **Git:** `wiki add` runs `git init` on writable wikis unless `<path>` is already inside a Git repo (nested wikis reuse the enclosing repo, and `--remote` refuses to alter its remote). After scaffolding a new wiki or empty remote, commit the initial scaffold files so the working tree starts clean; never push automatically (ask if a remote was connected).
@@ -55,7 +55,7 @@ uv run scripts/podarcis.py wiki remove <name>            # unregisters; the wiki
 User defaults live in `~/.config/podarcis/config.yaml` (override with `PODARCIS_CONFIG`). `<wiki-path>/podarcis.yaml` overrides them per wiki and accepts only the keys below (no custom keys such as `sources:`). Setting a key in `podarcis.yaml` replaces the user value wholesale, lists included, so copy any user entries you want to keep. Edit the user config for all wikis, and `podarcis.yaml` (committed with the wiki) for one wiki or a team policy:
 
 - `max_words` (8000, readable prose as Wikipedia counts it), `max_sections` (6), `max_pages_per_dir` (10), `max_list_item_words` (40): structural warning thresholds for `check`.
-- `subagents` (`coldread: true`, `factcheck: true`): which reviewer subagents `review` asks for. The cold read covers the new text on every edited page; the fact check covers any page with new claims or new uncited sentences. Set either to `false` (for example when the agent runs on a weak model, where reviews cost much and catch little); `review` then lists the affected pages as unreviewed. Merged key by key, so a wiki's `podarcis.yaml` can override one switch.
+- `subagents` (`coldread: true`, `factcheck: true`): which reviewer subagents `review` asks for. The cold read covers the new text on every edited page; the fact check covers any page with new claims or new uncited sentences. Reads that are off are not recorded in `podarcis.lock`, so switching one on later asks for it on all text it missed. Set either to `false` (for example when the agent runs on a weak model, where reviews cost much and catch little); `review` then lists the affected pages as unreviewed. Merged key by key, so a wiki's `podarcis.yaml` can override one switch.
 - `search_mode`: `none`, `academic`, or `open` (default). Under `academic`, `check` rejects `abstract-only` and `retracted_paper` citations. Because `check` cannot observe web searches, teams that need enforcement also set `allowed_sources`.
 - `allowed_sources`: allowlist of what footnotes may cite: domains (`git.example.com`), URL prefixes (`git.example.com/team/docs`), regexes (`re:...` / `^...`), and local folders relative to the wiki root (`path:../lab-wiki`; `path:.` for the wiki's own pages). URLs must match a domain, prefix, or regex; local links are restricted only once a `path:` entry is listed. Body links and a footnote's `[PDF](...)` link (a copy of the cited work) are never restricted.
 - `topics`: what the wiki covers, as a string or list; becomes its skill description (set with `wiki add` or `wiki set --topics`). Only in `podarcis.yaml`.

@@ -25,7 +25,7 @@ stale_after: 2027-01-15      # optional review date (YYYY-MM-DD or date-time wit
 
 `type` is an open vocabulary. Reuse a type the wiki already uses (`open` shows the `types` allowlist if set) and add a new lowercase type only when none fits; if `types` is set, ask the user before extending it. Every page opens with a single `# <title>` H1 matching `title`, and no two pages may share a title.
 
-`status: draft` marks a page that has not passed review. Give it to every page you create and to every page you rewrite substantially; `podarcis.py review` says when a page may leave it. Never remove `draft` or set another status on your own.
+`status: draft` marks a page that has not passed review. Give it to every page you create and to every page you rewrite substantially; following `podarcis.py review` settles when a page may leave it. Never remove `draft` or set another status on your own.
 
 ## Footnote citations
 

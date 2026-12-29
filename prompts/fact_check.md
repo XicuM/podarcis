@@ -11,8 +11,8 @@ Verify whether each listed claim is supported by its cited sources, and whether 
 **Uncited sentences:** Check each against the sources you opened (or on its own if no claims are listed). Transitions, definitions, restatements of a cited claim, and marked inferences that stay within the evidence are `ok`.
 
 Keep any cold-read sections you were asked to write first, then write:
-- `## Verdicts`: one numbered line per claim — `supported`, or `<verdict> — "<short source quote>" (<locator>) — <gap>`.
-- `## Uncited` (only if uncited sentences are listed): one line per sentence (`U1`, `U2`, …) — `ok`, or `<verdict> — <what lacks support>`.
+- `## Verdicts`: one line per claim, starting with its id (`3fa9c21e`) — `supported`, or `<verdict> — "<short source quote>" (<locator>) — <gap>`.
+- `## Uncited` (only if uncited sentences are listed): one line per sentence, starting with its id — `ok`, or `<verdict> — <what lacks support>`.
 
 Verdicts:
 - `supported`: the source says this at the locator.
