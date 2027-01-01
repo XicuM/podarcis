@@ -81,6 +81,7 @@ def test_index_json_and_text_skips_reserved(wiki, tmp_path):
         'path': 'no_desc.md',
         'type': 'protocol',
         'status': 'draft',
+        'unpushed': False,
         'title': 'no desc',
         'description': 'First body sentence.',
     }
@@ -165,27 +166,21 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
         GLOSSARY.replace('A term no page uses.', 'A term no page uses, ' + 'kept here for later pages and ' * 8 + 'tests.'),
         encoding='utf-8')
     tasks = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki)}
-    # Every page with new prose gets one reviewer (cold read, then fact check); a glossary definition gets neither.
-    assert sorted(tasks) == [('beta.md', 'coldread'), ('gamma.md', 'coldread')]
-    assert (tasks[('beta.md', 'coldread')]['claims'], tasks[('beta.md', 'coldread')]['uncited']) == (0, 1)
+    # Every page with new prose gets a cold read and a place in the fact check; a glossary definition gets neither.
+    assert sorted(tasks) == [(p, t) for p in ('beta.md', 'gamma.md') for t in ('coldread', 'factcheck')]
+    assert [(tasks[(p, 'factcheck')]['claims'], tasks[(p, 'factcheck')]['uncited']) for p in ('beta.md', 'gamma.md')] == [(0, 1), (1, 2)]
     new = podarcis.coldread_cmd(wiki, 'beta.md').split('--- NEW OR CHANGED TEXT ---')[1].split('--- END ---')[0]
     assert new.strip() == '- Beta extends Alpha.'  # on an edited page only the new text is the writer's to fix
-    assert '--- NEW OR CHANGED TEXT ---' not in podarcis.coldread_cmd(wiki, 'gamma.md')  # a new page is all new
-    assert 'U1. "Beta extends Alpha."' in podarcis.factcheck_cmd(wiki, 'beta.md')
-    assert tasks[('gamma.md', 'coldread')]['claims'] == 1  # one subagent: the cold-read brief hands on the fact check
     brief = podarcis.coldread_cmd(wiki, 'gamma.md')
-    assert brief.split('--- END ---')[1].strip().startswith('Next: this page also has claims to fact-check.')
-    assert f'factcheck -w "{wiki.resolve()}" "gamma.md"`' in brief
-    assert 'Next:' not in podarcis.coldread_cmd(wiki, 'gamma.md', factcheck=False)
-    assert 'Next:' not in run_cli('coldread', '--no-factcheck', '-w', str(wiki), 'gamma.md').stdout
+    assert '--- NEW OR CHANGED TEXT ---' not in brief  # a new page is all new
+    assert 'factcheck' not in brief and brief.endswith('--- END ---\n')  # the fact check is another subagent's
+    assert 'U1. "Beta extends Alpha."' in podarcis.factcheck_cmd(wiki, ['beta.md'])
     off = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki, coldread=False)}  # config subagents.coldread
     assert sorted(off) == [('beta.md', 'disabled'), ('beta.md', 'factcheck'), ('gamma.md', 'disabled'), ('gamma.md', 'factcheck')]
     assert off[('gamma.md', 'disabled')]['reads'] == ['cold read']
     off = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki, factcheck=False)}
     assert sorted(off) == [('beta.md', 'coldread'), ('beta.md', 'disabled'), ('gamma.md', 'coldread'), ('gamma.md', 'disabled')]
-    assert off[('gamma.md', 'coldread')]['message'].endswith('coldread --no-factcheck -w "' + str(wiki.resolve()) + '" "gamma.md"` and follow its output.')
-    assert [t['page'] for t in podarcis.review_cmd(wiki, paths=['gamma.md'])] == ['gamma.md']  # others' edits stay out
-    assert tasks[('gamma.md', 'coldread')]['message'].endswith(f'coldread -w "{wiki.resolve()}" "gamma.md"` and follow its output.')
+    assert {t['page'] for t in podarcis.review_cmd(wiki, paths=['gamma.md'])} == {'gamma.md'}  # others' edits stay out
 
     # A claim whose footnote has no link cannot be opened: it is listed as unchecked, and alone it starts no fact check.
     (wiki / 'topic' / 'delta.md').write_text(
@@ -194,13 +189,16 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     tasks = {(t['page'], t['task']): t for t in podarcis.review_cmd(wiki)}
     assert tasks[('topic/delta.md', 'unchecked')]['claims'] == 1 and ('topic/delta.md', 'factcheck') not in tasks
     out = run_cli('review', '-w', str(wiki)).stdout
-    assert 'claims not fact-checked (footnote has no link): topic/delta.md (1)' in out and 'Next:' in out
-    assert 'beta.md — one reviewer: cold read of 3 new words, then fact check of 1 uncited sentence. Its whole message:' in out
-    assert 'gamma.md — one reviewer: cold read of this new page, then fact check of 1 claim and 2 uncited sentences. Its whole message:\n> Run `uv run' in out
+    assert 'claims not fact-checked (footnote has no link): topic/delta.md (1)' in out and 'Next (skip' in out
+    message = f'> Run `uv run "{SCRIPT}" {{}} -w "{wiki.resolve()}" {{}}` and follow its output.\n'
+    assert "beta.md — cold read of 3 new words. The reader's whole message:\n" + message.format('coldread', '"beta.md"') in out
+    assert 'gamma.md — cold read of this new page.' in out
+    assert ('one fact check after the cold-read fixes — beta.md: 1 uncited sentence, gamma.md: 1 claim and 2 uncited sentences. '
+            "The checker's whole message:\n" + message.format('factcheck', '"beta.md" "gamma.md"')) in out
     (wiki / 'podarcis.yaml').write_text('subagents:\n  coldread: false\n  factcheck: false\n', encoding='utf-8')
     out = run_cli('review', '-w', str(wiki)).stdout
     assert 'not reviewed (switched off in config subagents; report these as unreviewed): beta.md (cold read, fact check), gamma.md (cold read, fact check)' in out
-    assert 'Next:' not in out and 'Nothing to review.' not in out
+    assert 'Next (skip' not in out and 'Nothing to review.' not in out
     (wiki / 'podarcis.yaml').unlink()
     assert f'Made-With: Podarcis {podarcis.VERSION}' in out  # unreviewed pages still get committed
     assert 'push' not in out  # no remote: no push step, no push count in the footer
@@ -233,7 +231,55 @@ def test_review_cold_reads_new_text_and_fact_checks_new_claims(wiki):
     assert podarcis._git_info(wiki)['ahead'] == 0
     commit_all(wiki)
     assert podarcis._git_info(wiki)['ahead'] == 1
-    assert run_cli('review', '-w', str(wiki)).stdout.endswith(' · Git: 1 to push_\n')  # nothing left to commit: counted here
+    assert run_cli('review', '-w', str(wiki)).stdout.endswith(' · Git: <n> uncommitted, <n> to push · Status: 1 check error_\n')  # committed pages still count until pushed
+
+
+def test_review_covers_everything_unpushed(wiki):
+    commit_all(wiki)
+    git = lambda repo, *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+    edit = lambda repo, page, a, b: (repo / page).write_text((repo / page).read_text(encoding='utf-8').replace(a, b), encoding='utf-8')
+    pages = lambda: {t['page'] for t in podarcis.review_cmd(wiki)}
+    edit(wiki, 'beta.md', 'Beta builds on', 'Beta extends')
+    assert podarcis._remote_base(wiki) is None and pages() == {'beta.md'}
+    assert 'NOT DONE: run review' in run_cli('check', '-w', str(wiki), '--changed').stdout
+    git(wiki, 'commit', '-qam', 'beta')
+    assert pages() == set()  # without a remote branch, review compares with the last commit
+
+    remote, other = wiki.parent / 'remote.git', wiki.parent / 'other'
+    git(wiki.parent, 'init', '--bare', '-q', str(remote))
+    branch = git(wiki, 'branch', '--show-current')
+    git(remote, 'symbolic-ref', 'HEAD', f'refs/heads/{branch}')
+    git(wiki, 'remote', 'add', 'origin', str(remote))
+    git(wiki, 'push', '-qu', 'origin', 'HEAD')
+    edit(wiki, 'beta.md', 'Beta extends', 'Beta refines')
+    out = run_cli('check', '-w', str(wiki), '--changed').stdout  # commit first; the review waits for the push
+    assert 'NOT DONE' not in out and out.index('next: commit only') < out.index('next: then ask the user whether to push')
+    assert out.endswith(' · Git: <n> uncommitted, <n> to push_\n')
+    git(wiki, 'commit', '-qam', 'beta again')
+    assert pages() == {'beta.md'} and 'Beta refines Alpha.' in podarcis.factcheck_cmd(wiki, ['beta.md'])
+    out = run_cli('review', '-w', str(wiki)).stdout
+    assert 'Made-With:' in out  # the fixes will need a commit, though the tree is clean now
+    (wiki / 'new.md').write_text('---\ntype: concept\ntitle: New\n---\n\n# New\n', encoding='utf-8')
+    assert [(i['path'], i['unpushed']) for i in podarcis.index_cmd(wiki)] == [('alpha.md', False), ('beta.md', True), ('new.md', True)]
+    assert 'beta.md — [concept · unpushed] Beta' in run_cli('index', '-w', str(wiki)).stdout
+    (wiki / 'new.md').unlink()
+
+    # What others pushed is theirs to review, pulled or not.
+    git(wiki.parent, 'clone', '-q', str(remote), str(other))
+    edit(other, 'alpha.md', 'Alpha is a foundational concept.', 'Alpha is a basic concept.')
+    git(other, '-c', 'user.name=o', '-c', 'user.email=o@o', 'commit', '-qam', 'alpha')
+    git(other, 'push', '-q')
+    git(wiki, 'fetch', '-q')
+    assert pages() == {'beta.md'}
+    git(wiki, 'pull', '-q', '--rebase')
+    assert pages() == {'beta.md'}
+
+    # A merge request branch has no upstream yet: compare it with the remote's default branch.
+    git(wiki, 'remote', 'set-head', 'origin', branch)
+    git(wiki, 'switch', '-qc', 'topic', '--no-track')
+    assert podarcis._git_info(wiki)['has_upstream'] is False and pages() == {'beta.md'}
+    git(wiki, 'push', '-qu', 'origin', 'HEAD')
+    assert pages() == set() and 'Nothing to review.' in run_cli('review', '-w', str(wiki)).stdout
 
 
 def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
@@ -243,7 +289,7 @@ def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
         '---\ntype: concept\ntitle: Gamma\ndescription: Third.\n---\n\n# Gamma\n\n'
         + NEW_PROSE.replace('./assets', '../assets').replace('\n\n[^g]', '\n\n| Model | Score |\n|---|---|\n| A | 0.9[^g] |\n\nGamma runs nightly.[^n]\n\n[^n]: Team notes (2026)\n[^g]'),
         encoding='utf-8')
-    brief = podarcis.factcheck_cmd(wiki, 'topic/gamma.md')
+    brief = podarcis.factcheck_cmd(wiki, ['topic/gamma.md'])
     assert brief.startswith('# Fact check') and '<scripts>' not in brief
     claims = brief.split('--- CLAIMS: Gamma (topic/gamma.md) ---')[1]
     assert claims == (
@@ -260,7 +306,14 @@ def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
         '--- END ---\n'
     )
     with pytest.raises(ValueError, match='alpha.md has no new claims with a linked source or new uncited sentences'):
-        podarcis.factcheck_cmd(wiki, 'alpha.md')
+        podarcis.factcheck_cmd(wiki, ['alpha.md'])
+
+    # One brief covers several pages: numbering runs on, and a page with nothing to check is left out.
+    beta = (wiki / 'beta.md').read_text(encoding='utf-8')
+    (wiki / 'beta.md').write_text(beta.replace('Beta builds on', 'Beta extends'), encoding='utf-8')
+    both = run_cli('factcheck', '-w', str(wiki), 'topic/gamma.md', 'alpha.md', 'beta.md').stdout
+    assert both.count('# Fact check') == 1 and '(alpha.md)' not in both
+    assert both.split('--- CLAIMS: Beta (beta.md) ---')[1].startswith('\n\n--- UNCITED NEW SENTENCES ---\n\nU3. "Beta extends Alpha."')
 
 
 @pytest.mark.parametrize('ref,key', [
@@ -316,18 +369,18 @@ def test_factcheck_points_to_local_copies(wiki):
         encoding='utf-8')
     text = podarcis.sources_dir() / '10.48550_arxiv.2401.00001.md'
     text.write_text('## Page 2\n\nDelta is fast.\n', encoding='utf-8')
-    brief = podarcis.factcheck_cmd(wiki, 'delta.md')
+    brief = podarcis.factcheck_cmd(wiki, ['delta.md'])
     assert f'(p. 2, full-text)\n   Local copy: {text}\n' in brief
     assert brief.count('Local copy:') == 1
 
     pdf = podarcis.sources_dir() / '10.48550_arxiv.2401.00001.pdf'
     pdf.write_bytes(b'%PDF-1.4\n')
-    brief = podarcis.factcheck_cmd(wiki, 'delta.md')
+    brief = podarcis.factcheck_cmd(wiki, ['delta.md'])
     assert f'(p. 2, full-text)\n   Local copy: {text}, {pdf}\n' in brief
     assert brief.count('Local copy:') == 1
 
     os.utime(pdf, (0, 0))  # listing a local copy marks it as used
-    podarcis.factcheck_cmd(wiki, 'delta.md')
+    podarcis.factcheck_cmd(wiki, ['delta.md'])
     assert pdf.stat().st_mtime > time.time() - 60
 
 
@@ -2427,8 +2480,8 @@ def test_status_index_normal_and_empty(tmp_path, wiki):
     st = json.loads(run_cli('open', '-w', str(wiki), '--json', config=cfg).stdout)
     assert st['index_truncated'] is False
     assert st['index'] == [
-        {'path': 'alpha.md', 'type': 'concept', 'status': '', 'title': 'Alpha', 'description': 'First concept in the wiki.'},
-        {'path': 'beta.md', 'type': 'concept', 'status': '', 'title': 'Beta', 'description': 'Second concept in the wiki.'},
+        {'path': 'alpha.md', 'type': 'concept', 'status': '', 'unpushed': False, 'title': 'Alpha', 'description': 'First concept in the wiki.'},
+        {'path': 'beta.md', 'type': 'concept', 'status': '', 'unpushed': False, 'title': 'Beta', 'description': 'Second concept in the wiki.'},
     ]
     text = run_cli('open', '-w', str(wiki), config=cfg).stdout
     assert 'index:\n' in text
@@ -2686,7 +2739,7 @@ def test_factcheck_cmd_preserves_existing_absolute_local_path(wiki, tmp_path):
         '[^ast]: Internal (2025) — [Figure](./assets/fig.png)\n',
         encoding='utf-8',
     )
-    brief = podarcis.factcheck_cmd(wiki, 'alpha.md')
+    brief = podarcis.factcheck_cmd(wiki, ['alpha.md'])
     assert f'[Local]({local_pdf})' in brief
     assert f'[Figure]({wiki}/assets/fig.png)' in brief
 
@@ -2787,17 +2840,17 @@ def test_review_drafts_whole(wiki):
     commit_all(wiki)
     assert podarcis.review_cmd(wiki) == []  # an untouched draft is not reviewed unasked...
     named = podarcis.review_cmd(wiki, paths=['alpha.md'])  # ...but naming it reviews all of it
-    assert [(t['page'], t['task'], t['whole']) for t in named] == [('alpha.md', 'coldread', 'draft')]
-    assert named[0]['claims'] == 2
+    assert [(t['page'], t['task'], t['whole']) for t in named] == [('alpha.md', 'coldread', 'draft'), ('alpha.md', 'factcheck', 'draft')]
+    assert named[1]['claims'] == 2
     assert '--- NEW OR CHANGED TEXT ---' not in podarcis.coldread_cmd(wiki, 'alpha.md')
 
     # Editing a draft that stays draft reviews only the edit, and the page stays draft...
     draft = alpha.replace('type: concept\n', 'type: concept\nstatus: draft\n')
     (wiki / 'alpha.md').write_text(draft.replace('Alpha is a foundational concept.', 'Alpha is a basic concept.'), encoding='utf-8')
     tasks = podarcis.review_cmd(wiki)
-    assert [(t['page'], t['whole'], t['stays_draft'], t['claims']) for t in tasks] == [('alpha.md', None, True, 1)]
+    assert [(t['page'], t['whole'], t['stays_draft'], t['claims']) for t in tasks if t['task'] == 'factcheck'] == [('alpha.md', None, True, 1)]
     out = run_cli('review', '-w', str(wiki)).stdout
-    assert 'alpha.md (stays draft) — one reviewer: cold read of 5 new words' in out and 'not marked `(stays draft)`' in out
+    assert 'alpha.md (stays draft) — cold read of 5 new words' in out and 'not marked `(stays draft)`' in out
 
     # ...while a new draft page, or a stable page the writer marks draft, is reviewed whole and may be settled stable.
     (wiki / 'gamma.md').write_text('---\ntype: concept\ntitle: Gamma\ndescription: Third.\nstatus: draft\n---\n\n# Gamma\n\n' + NEW_PROSE, encoding='utf-8')
@@ -2811,13 +2864,14 @@ def test_review_drafts_whole(wiki):
     # Promoting a draft with a one-line status edit reviews the whole page.
     (wiki / 'alpha.md').write_text(alpha.replace('type: concept\n', 'type: concept\nstatus: stable\n'), encoding='utf-8')
     tasks = podarcis.review_cmd(wiki)
-    assert [(t['page'], t['whole'], t['claims']) for t in tasks] == [('alpha.md', 'draft', 2)]
-    assert 'cold read of this draft, then fact check of 2 claims' in run_cli('review', '-w', str(wiki)).stdout
+    assert [(t['page'], t['whole'], t['claims']) for t in tasks if t['task'] == 'factcheck'] == [('alpha.md', 'draft', 2)]
+    out = run_cli('review', '-w', str(wiki)).stdout
+    assert 'cold read of this draft.' in out and 'alpha.md: 2 claims' in out
 
     # Once stable is committed, an edit is reviewed as a diff again.
     commit_all(wiki)
     (wiki / 'alpha.md').write_text(alpha.replace('Alpha is a foundational concept.', 'Alpha is a basic concept.'), encoding='utf-8')
-    assert [t['whole'] for t in podarcis.review_cmd(wiki)] == [None]
+    assert {t['whole'] for t in podarcis.review_cmd(wiki)} == {None}
 
 
 def test_check_unknown_status(wiki):

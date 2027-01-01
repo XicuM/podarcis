@@ -53,7 +53,7 @@ Once installed, just talk to your agent in plain English:
 | **Create a wiki** | *"Set up a Podarcis wiki in ~/wikis/ml for my machine learning notes"* | Creates the folder with `index.md`, `AGENTS.md`, `podarcis.yaml`, and Git, and registers it as a [skill](#every-wiki-is-a-skill) so agents in any project can consult it. |
 | **Join a team wiki** | *"Clone our team wiki from git@gitlab.example.com:lab/wiki.git into ~/wikis/lab"* | Clones, registers, and reports the wiki's health. |
 | **Follow a wiki read-only** | *"Add ~/wikis/lab as a read-only wiki"* | Only pulls and reads it; never edits, commits, or pushes. |
-| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks and reviews the result, and commits locally. |
+| **Add a paper** | *"Add https://doi.org/10.48550/arXiv.1706.03762 to my ml wiki, under architectures"* | Reads the relevant sections, weaves them into existing pages with `(p. N, full-text)` footnotes, checks the result, and commits locally; the review runs before you push. |
 | **Compare sources** | *"Synthesize these three papers on LoRA into one page comparing them"* | Digests each source separately (in parallel subagents if available), then writes one coherent, cited page. |
 | **Track a recurring source** | *"Pull our GitLab design docs into hardware/ and remember that source"* | Syncs them into the wiki and saves the source and its version in the wiki's `AGENTS.md`, so the next sync only reads what changed. |
 | **Draw a timeline** | *"Make a timeline of the milestones of our accelerator projects"* | Writes a table of dated, cited milestones with one `Track` per line of work and a `Builds on` column for what each one takes work from; `check` draws it as an SVG figure, one lane per track, and redraws it whenever the table changes. |
@@ -123,7 +123,7 @@ Optional user defaults live in `~/.config/podarcis/config.yaml` (`PODARCIS_CONFI
 | `max_sections` | `6` | Warn (`too_many_sections`) when a concept page exceeds this many `##` sections (excluding `## See also`). |
 | `max_pages_per_dir` | `10` | Warn (`folder_too_crowded`) when a folder exceeds this many direct concept pages. |
 | `max_list_item_words` | `40` | Warn (`prose_list_item`) when a list item exceeds this many words. |
-| `subagents` | `{coldread: true, factcheck: true}` | Reviewer subagents `podarcis.py review` asks for: a cold read of the new text on each page, and a fact check of each page with new claims or new uncited sentences. Set either to `false`, for example when the agent runs on a weak model; `review` then lists those pages as unreviewed. A wiki can override one switch and inherit the other. |
+| `subagents` | `{coldread: true, factcheck: true}` | Reviewer subagents `podarcis.py review` asks for: a cold read of the new text on each page, and one fact check of all new claims and new uncited sentences. Set either to `false`, for example when the agent runs on a weak model; `review` then lists those pages as unreviewed. A wiki can override one switch and inherit the other. |
 | `search_mode` | `open` | Search policy: `none` (no web search or `openalex_cli.py`), `academic` (`openalex_cli.py` only), or `open` (web search + `openalex_cli.py`). |
 | `allowed_sources` | `[]` (any) | Restrict what footnotes cite to listed domains, URL prefixes (e.g. `git.example.com/team/docs`), regexes (`re:...` / `^...`), or local folders (e.g. `path:../lab-wiki`, relative to the wiki root); others trigger `disallowed_source`. |
 | `topics` | none | What the wiki covers; becomes its [skill](#every-wiki-is-a-skill) description. `podarcis.yaml` only, set by `wiki add` or `wiki set --topics`. |
@@ -151,21 +151,24 @@ flowchart TD
     SRC@{ shape: docs, label: "Sources: papers,<br/>docs, code" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| S
     S --> I["4. Integrate"]
     I --> V["5. Check, fix errors"]
-    V --> R@{ shape: procs, label: "<b>One subagent per edited page</b><br/>cold read, then fact check" }
-    R --> B{"Clear and<br/>supported?"}
-    B -->|no, under 3 reads| I
-    B -->|yes, or 3rd read| C["6. Commit pages"]
-    C --> P(["Report and ask to push"])
+    V --> C["6. Commit locally"]
+    C --> P{"Push?"}
+    P -->|not yet| b(["Report"])
+    P -->|yes| R@{ shape: procs, label: "<b>7. One cold reader per edited page</b><br/>then fix what they report" }
+    R --> FC["<b>One fact checker for the whole edit</b><br/>then fix its verdicts"]
+    FC --> G(["8. Commit fixes and push,<br/>or open a merge request"])
     classDef sub stroke-dasharray: 6 4
-    class R sub
+    class R,FC sub
 ```
 
 1. **Open and sync:** pulls the latest wiki (only if your working tree is clean) and loads its rules, page index, and health.
 2. **Map:** finds the pages that already cover the topic, so new knowledge extends them instead of duplicating them. A question stops here: the agent answers from the wiki and links the pages it used.
 3. **Read sources:** reads only the relevant sections and figures, from temporary copies that are never committed.
 4. **Integrate:** rewrites or creates pages, citing every claim in a footnote.
-5. **Verify:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages). Then a fresh subagent, which has none of the writer's context, **cold-reads** each page with new text. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost in the new text; problems in older text are left for gardening. Then each new citation on any edited page is **fact-checked** against its source, along with each new uncited sentence, so a conclusion stronger than the sources allow cannot slip through without a footnote. The agent fixes what the reads report in one round, and gets a second fact check only when the fix cites a new source.
-6. **Commit:** commits only the files it changed, then asks before pushing.
+5. **Check:** fixes every error a deterministic check finds (broken links and anchors, out-of-sync footnotes, orphan pages).
+6. **Commit:** commits only the files it changed, then asks whether to push. You can keep refining a page over several commits before any review runs.
+7. **Review:** before a push, a fresh subagent per page with new text, which has none of the writer's context, **cold-reads** it. It sees only the page and the descriptions of the pages it links, and reports where a reader would get lost in the new text; problems in older text are left for gardening. Once those fixes are in, one more subagent **fact-checks** every new citation in the edit against its source, along with each new uncited sentence, so a conclusion stronger than the sources allow cannot slip through without a footnote. The agent fixes what each read reports in one round, and gets a second fact check only when a fix cites a new source or goes beyond its verdict. A wiki without a remote branch is reviewed before each commit instead.
+8. **Push:** commits the fixes and pushes, or opens a merge request if the wiki's `AGENTS.md` says so.
 
 ### Scheduled Maintenance
 
@@ -178,15 +181,13 @@ flowchart TD
     O -->|no| F["Fresh checkout of main"] --> K
     SRC@{ shape: docs, label: "Sources" } -.->|OpenAlex<br>GDrive MCP<br>Webfetch| K["Sync changed sources,<br/>fix warnings, review drafts"]
     K --> CH{"Anything<br/>changed?"} -->|no| X
-    CH -->|yes| R@{ shape: procs, label: "<b>One subagent per edited page</b><br/>cold read, then fact check" }
-    R --> B{"Clear and<br/>supported?"}
-    B -->|no, under 3 reads| FX["Fix the articles<br/>and re-run check"]
-    FX --> R
-    B -->|yes, or 3rd read| E["Run check and fix errors<br/>(at most 5 rounds)"]
+    CH -->|yes| R@{ shape: procs, label: "<b>One cold reader per edited page</b><br/>then fix what they report" }
+    R --> FC["<b>One fact checker for the whole edit</b><br/>then fix its verdicts"]
+    FC --> E["Run check and fix errors<br/>(at most 5 rounds)"]
     E --> MR@{ shape: doc, label: "Separate job opens a<br/>merge request with a report" }
     MR --> CI["CI check job"] --> HU@{ shape: sl-rect, label: "Human reviews and merges" }
     classDef sub stroke-dasharray: 6 4
-    class R sub
+    class R,FC sub
 ```
 
 The report lists the errors `check` still finds and the issues the last cold reads and fact checks still flag. The agent never holds a token that can push or merge: a separate job opens the merge request, CI runs `check` on it, and you decide whether to merge.
