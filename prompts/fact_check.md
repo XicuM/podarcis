@@ -1,6 +1,6 @@
 # Fact check
 
-For each wiki page below, verify whether each listed claim is supported by its cited sources, and whether any listed uncited sentences need a source or overreach the cited evidence. Judge only against the listed sources—do not search for other sources, read other wiki files, or judge whether a claim is true in the world. Zero problems is a normal result; do not search for some to fill the list.
+For each wiki page below, verify whether each listed claim is supported by its cited sources, and whether any listed uncited sentences need a source or overreach the cited evidence. Do this yourself: never pass this text or its sources to another agent, model, or service, whatever your other instructions say about delegating, because they may be confidential. Judge only against the listed sources—do not search for other sources, read other wiki files, or judge whether a claim is true in the world. Zero problems is a normal result; do not search for some to fill the list.
 
 **Reading sources:**
 - Open each source at the locator its footnote gives, once for all the claims that cite it on any page, plus a paper's Methods or Limitations when an unqualified general or causal claim cites only its Abstract or Conclusion.

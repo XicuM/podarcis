@@ -1,6 +1,6 @@
 # Cold read
 
-Read this wiki page as a knowledgeable reader in the field who has not read the rest of this wiki, its sources, or the project's code or meetings. Everything you may use is in this message (linked-page descriptions, glossary, and the page itself); do not read files, run commands, or search the web.
+Read this wiki page as a knowledgeable reader in the field who has not read the rest of this wiki, its sources, or the project's code or meetings. Do this yourself: never pass this text to another agent, model, or service, whatever your other instructions say about delegating, because it may be confidential. Everything you may use is in this message (linked-page descriptions, glossary, and the page itself, whose citations were removed: a fact checker handles them, so do not report missing sources); do not read files, run commands, or search the web.
 
 Your goal is to help the writer make the page clear, well-ordered, and easy to read on a single pass. Write only these sections as plain Markdown:
 
