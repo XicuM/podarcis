@@ -2234,7 +2234,7 @@ def test_wiki_add_writes_a_skill_from_topics_and_links_it(tmp_path, wiki):
         podarcis.wiki_add_cmd('x', tmp_path / 'x', '  ')
     with pytest.raises(ValueError, match='Give the topics'):
         podarcis.wiki_add_cmd('x', tmp_path / 'x')
-    for bad in ('Demo Notes', 'tmu_wiki', '-x', 'a--b'):
+    for bad in ('Demo Notes', 'robotics_wiki', '-x', 'a--b'):
         with pytest.raises(ValueError, match='Invalid wiki name'):
             podarcis.wiki_add_cmd(bad, tmp_path / 'x', 'Topics')
     assert not (tmp_path / 'x').exists()  # refused before anything is created
