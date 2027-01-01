@@ -39,6 +39,7 @@ WIKI_DESCRIPTION = (
 )
 SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
 VERSION_LINE_RE = re.compile(r"^VERSION = '(\d+\.\d+\.\d+)'$", re.MULTILINE)
+MAX_REVIEWERS = 10  # more cold readers than this in one review needs the user's word
 RESERVED = {'index.md', '_index.md', 'log.md', 'README.md', 'AGENTS.md'}
 KNOWN_CONFIG_KEYS = frozenset({
     'max_words',
@@ -975,6 +976,7 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
         stays_draft = was_draft and is_draft and changed
         draft = (was_draft or is_draft) and not stays_draft
         seen_text, seen_claims = (set(), set()) if draft else (base_text, base_claims)
+        glossary = read_glossary(path) is not None
         claims = []
         for s in sentences:
             sources = tuple(defs.get(r, '') for r in s['refs'])
@@ -992,8 +994,8 @@ def _review_changes(wiki: Path) -> dict[str, dict[str, object]]:
             'new_words': new_words,
             'new': [s for s in sentences if s['text'] not in seen_text],
             'claims': claims,
-            'uncited': [s for s in sentences if not s['refs'] and s['text'] not in seen_text],
-            'glossary': read_glossary(path) is not None,
+            'uncited': [s for s in sentences if not s['refs'] and s['text'] not in seen_text and not glossary],  # glossary definitions cite nothing by design
+            'glossary': glossary,
         }
     return changes
 
@@ -1039,7 +1041,7 @@ def review_cmd(
             continue
         checkable = sum(any(s['key'] for s in c['sources']) for c in claims)
         wants_cold = bool(change['new_words']) and not change['glossary']
-        wants_fact = bool(checkable or (change['uncited'] and not change['glossary']))  # glossary definitions cite nothing by design
+        wants_fact = bool(checkable or change['uncited'])
         if wants_cold and coldread:
             tasks.append({'page': page, 'task': 'coldread', 'whole': change['whole'], 'stays_draft': change['stays_draft'], 'new_words': change['new_words']})
         if wants_fact and factcheck:
@@ -2579,6 +2581,9 @@ def main() -> None:
             if unchecked:
                 print(f'claims not fact-checked (footnote has no link): {", ".join(unchecked)}')
             reviewing = any(t['task'] in ('coldread', 'factcheck') for t in tasks)
+            if (readers := sum(t['task'] == 'coldread' for t in tasks)) > MAX_REVIEWERS:
+                print(f'Stop: this needs {readers} cold readers. Ask the user whether to review every page or which ones now, then run review with those pages '
+                      'and report the rest as unreviewed. When nobody is there to ask, review every page.')
             if reviewing:
                 print(REVIEW_STEPS, end='')
             elif not disabled:

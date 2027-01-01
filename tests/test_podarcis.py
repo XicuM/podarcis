@@ -282,6 +282,26 @@ def test_review_covers_everything_unpushed(wiki):
     assert pages() == set() and 'Nothing to review.' in run_cli('review', '-w', str(wiki)).stdout
 
 
+def test_review_asks_before_many_cold_readers(wiki):
+    commit_all(wiki)
+    for i in range(podarcis.MAX_REVIEWERS + 1):
+        (wiki / f'p{i}.md').write_text(f'---\ntype: concept\ntitle: P{i}\n---\n\n# P{i}\n\nPage number {i} is new.\n', encoding='utf-8')
+    assert 'Stop: this needs 11 cold readers.' in run_cli('review', '-w', str(wiki)).stdout
+    (wiki / 'p0.md').unlink()
+    assert 'Stop:' not in run_cli('review', '-w', str(wiki)).stdout
+
+
+def test_factcheck_skips_uncited_glossary_definitions(wiki):
+    (wiki / 'glossary.md').write_text(GLOSSARY, encoding='utf-8')
+    commit_all(wiki)
+    (wiki / 'glossary.md').write_text(
+        GLOSSARY.replace('A term no page uses.', 'A new definition. A cited one.[^z]').rstrip() + '\n\n%%END%%\n\n[^z]: Z (2024) — [Z](https://example.com/z) (p. 1, full-text)\n',
+        encoding='utf-8')
+    assert [(t['task'], t['claims'], t['uncited']) for t in podarcis.review_cmd(wiki)] == [('factcheck', 1, 0)]
+    brief = podarcis.factcheck_cmd(wiki, ['glossary.md'])
+    assert '1. "A cited one.[^z]"' in brief and 'UNCITED NEW' not in brief
+
+
 def test_factcheck_brief_lists_new_claims_with_context_and_sources(wiki):
     commit_all(wiki)
     (wiki / 'topic').mkdir()
